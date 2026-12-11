@@ -17,6 +17,8 @@ OTVDM integration preference:
 
 No OTVDM source or binary is included yet. Its required modules, resources, process lifecycle, 16/32-bit interfaces and redistribution/license obligations need an upstream audit before selecting an integration method. No claim is made that OTVDM can be reduced to a single library without substantial changes. The multimedia bridge's ABI and implementation are not yet selected.
 
+See [the upstream OTVDM integration audit](docs/development/otvdm-audit.md) for verified module boundaries, lifecycle constraints, licensing review and staged validation. Static integration remains the preferred goal, not an established build configuration.
+
 ## Planned portable layout
 
 ```text
