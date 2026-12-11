@@ -47,6 +47,34 @@ fn prepare_directory(path: &Path) -> io::Result<()> {
     }
 }
 
+// JOTOFix has its own private Director configuration. Skip the upstream
+// compatibility prompt, without changing detection flags or error handling.
+fn direct_start_config(input: &str) -> String {
+    const KEY: &str = "enable_unsupported_game_warning";
+    const SETTING: &str = "enable_unsupported_game_warning=false";
+    let mut output = String::new();
+    let mut global_found = false;
+    for line in input.split_inclusive('\n') {
+        let trimmed = line.trim();
+        if trimmed.eq_ignore_ascii_case("[scummvm]") {
+            global_found = true;
+            output.push_str(line);
+            if !line.ends_with('\n') { output.push('\n'); }
+            output.push_str(SETTING);
+            output.push('\n');
+        } else if trimmed.split_once('=').is_some_and(|(key, _)| key.trim().eq_ignore_ascii_case(KEY)) {
+            // Remove stale overrides from this dedicated configuration.
+            continue;
+        } else {
+            output.push_str(line);
+        }
+    }
+    if !global_found {
+        output = format!("[scummvm]\n{SETTING}\n{output}");
+    }
+    output
+}
+
 pub fn launch() -> io::Result<u8> {
     let root = root()?;
     let engine = engine_path(&root);
@@ -76,6 +104,15 @@ pub fn launch() -> io::Result<u8> {
             fs::OpenOptions::new().create_new(true).write(true).open(&config)
                 .and_then(|mut file| std::io::Write::write_all(&mut file, engine_ini.as_bytes()))?;
         }
+    }
+    let current = match fs::read_to_string(&config) {
+        Ok(value) => value,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e),
+    };
+    let updated = direct_start_config(&current);
+    if updated != current {
+        fs::write(&config, updated)?;
     }
     let resources = root.join("runtime-data");
     let resources = if resources.is_dir() {
@@ -112,6 +149,15 @@ pub fn automatic() -> io::Result<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn compatibility_prompt_is_disabled_without_losing_settings() {
+        let original = "[scummvm]\nfullscreen=true\nenable_unsupported_game_warning=true\n[jewels1]\nvolume=42\nenable_unsupported_game_warning=true\n";
+        let expected = "[scummvm]\nenable_unsupported_game_warning=false\nfullscreen=true\n[jewels1]\nvolume=42\n";
+        assert_eq!(direct_start_config(original), expected);
+        assert_eq!(direct_start_config(expected), expected);
+        assert_eq!(direct_start_config(""), "[scummvm]\nenable_unsupported_game_warning=false\n");
+    }
+
     #[test]
     fn target_always_follows_all_options() {
         for resources in [None, Some(Path::new("runtime data"))] {
