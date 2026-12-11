@@ -11,50 +11,75 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
-    name: Windows x86 (Windows 11 / Wine)
-    runs-on: windows-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        shell: pwsh
+  linux:
+    name: Linux x86_64 (development baseline)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           persist-credentials: false
-
-      - name: Rust toolchain
+      - name: Install build dependencies
         run: |
-          rustup target add i686-pc-windows-msvc --toolchain stable
-          rustc +stable --version
-          cargo +stable --version
-
-      - name: Unit tests
-        run: cargo +stable test --locked --offline --release --target i686-pc-windows-msvc
-
-      - name: Release build
-        run: cargo +stable build --locked --offline --release --target i686-pc-windows-msvc --bin JOTOFix
-
-      - name: Smoke test
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libsdl2-dev libfreetype6-dev libpng-dev libjpeg-dev zlib1g-dev libgif-dev
+      - name: Build Rust ISO inspector
         run: |
-          $exe = ".\target\i686-pc-windows-msvc\release\JOTOFix.exe"
-          & $exe --version
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & $exe --help
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $report = & $exe --inspect-runtime
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $report
-          foreach ($line in @("host=windows", "process_bits=32", "win16_backend=otvdm", "otvdm_required=1", "otvdm_embedded=0", "backend_ready=0")) {
-            if ($report -notcontains $line) { throw "Missing runtime assertion: $line" }
-          }
-
-      - name: Upload executable
-        uses: actions/upload-artifact@v4
+          cargo +stable test --locked --offline --release
+          cargo +stable build --locked --offline --release
+      - name: Build pinned Director runtime
+        run: bash tools/build-engine.sh
+      - name: Stage development artifact
+        run: |
+          cp target/release/JOTOFix build/engine/
+          cp engine/source.lock README.md build/engine/
+          ldd build/engine/JOTOFixEngine
+      - uses: actions/upload-artifact@v4
         with:
-          name: JOTOFix-windows-x86
-          path: target/i686-pc-windows-msvc/release/JOTOFix.exe
+          name: JOTOFix-linux-x86_64-dev
+          path: build/engine/
           if-no-files-found: error
           retention-days: 3
-          compression-level: 0
+  windows:
+    name: Windows x64 (development baseline)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build Rust ISO inspector
+        shell: pwsh
+        run: |
+          cargo +stable test --locked --offline --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +stable build --locked --offline --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            git make mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-pkgconf
+            mingw-w64-x86_64-SDL2
+            mingw-w64-x86_64-freetype
+            mingw-w64-x86_64-libpng
+            mingw-w64-x86_64-libjpeg-turbo
+            mingw-w64-x86_64-zlib
+            mingw-w64-x86_64-giflib
+      - name: Build pinned Director runtime
+        shell: msys2 {0}
+        run: bash tools/build-engine.sh
+      - name: Stage development artifact
+        shell: msys2 {0}
+        run: |
+          bash tools/package-engine-windows.sh
+          cp target/release/JOTOFix.exe build/engine/
+          cp engine/source.lock README.md build/engine/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JOTOFix-windows-x64-dev
+          path: build/engine/
+          if-no-files-found: error
+          retention-days: 3

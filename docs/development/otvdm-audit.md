@@ -1,3 +1,5 @@
+> Historical analysis. This architecture was superseded by the native Director-derived runtime; OTVDM is no longer planned.
+
 # OTVDM integration audit
 
 Scope: Windows x86 launcher, Wine's own Win16 runtime under Wine, no Apple QuickTime. Upstream inspected at [b88d7f8](https://github.com/otya128/winevdm/commit/b88d7f8736d77baa5710eb0c35f81b489540c1a0). This is an analysis of source, not a successful build or game test.

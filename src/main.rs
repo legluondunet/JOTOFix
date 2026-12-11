@@ -1,6 +1,5 @@
 mod iso;
 mod ne;
-mod runtime;
 
 use std::env;
 use std::fs::{self, File};
@@ -104,12 +103,8 @@ fn run() -> io::Result<u8> {
             println!("JOTOFix {} (ISO inspection prototype)", env!("CARGO_PKG_VERSION"));
             Ok(0)
         }
-        [arg] if arg == "--inspect-runtime" => {
-            runtime::report();
-            Ok(0)
-        }
         [arg] if arg == "--help" => {
-            println!("Usage: JOTOFix [--inspect-iso PATH | --inspect-imports PATH | --inspect-runtime | --version | --help]");
+            println!("Usage: JOTOFix [--inspect-iso PATH | --inspect-imports PATH | --version | --help]");
             Ok(0)
         }
         [arg, path] if arg == "--inspect-iso" => inspect_iso(Path::new(path)),
