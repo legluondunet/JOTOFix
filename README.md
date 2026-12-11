@@ -14,7 +14,7 @@ A dedicated native Jewels of the Oracle runtime derived from the GPL-3.0-or-late
 
 The exact previously tested Director-only source revision is pinned in [engine/source.lock](engine/source.lock). The build fetches its source into the ignored build directory and compiles only Director. This is intentionally a transitional source bootstrap: other engine sources are still present in the checkout, and shared ScummVM infrastructure and entry point are still used. It is not yet a physically extracted independent engine or a single combined installer/runtime.
 
-The development artifacts contain a Rust ISO inspector and a separate native JOTOFixEngine executable. The Windows artifact may include its required MinGW/SDL libraries. These are not final release packages.
+The development artifacts contain a Rust ISO inspector and a separate native JOTOFixEngine executable. CI currently builds Linux x86_64 only; Windows x64 remains a future target and its full build job is temporarily disabled. Artifacts expire after two days. This retention applies to uploaded binaries, not workflow run history. These are not final release packages.
 
 ### Test the baseline
 

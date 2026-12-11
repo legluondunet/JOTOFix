@@ -33,9 +33,6 @@ jobs:
           - os: ubuntu-24.04
             binary: JOTOFix
             artifact: JOTOFix-installer-linux-x86_64
-          - os: windows-latest
-            binary: JOTOFix.exe
-            artifact: JOTOFix-installer-windows-x64
     env:
       JOTOFIX_BUILD_REVISION: ${{ github.sha }}
     defaults:
@@ -56,5 +53,5 @@ jobs:
         with:
           name: ${{ matrix.artifact }}
           path: target/release/${{ matrix.binary }}
-          retention-days: 3
+          retention-days: 2
           if-no-files-found: error

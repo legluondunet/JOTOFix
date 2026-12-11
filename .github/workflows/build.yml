@@ -50,8 +50,10 @@ jobs:
           name: JOTOFix-linux-x86_64-dev
           path: build/engine/
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 2
   windows:
+    # Temporarily disabled during Linux development.
+    if: ${{ false }}
     name: Windows x64 (development baseline)
     runs-on: windows-latest
     timeout-minutes: 60
@@ -93,4 +95,4 @@ jobs:
           name: JOTOFix-windows-x64-dev
           path: build/engine/
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 2
