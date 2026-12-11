@@ -4,42 +4,69 @@ Independent compatibility project for Jewels of the Oracle (original Windows edi
 
 ## Goal
 
-One executable and an original user-supplied ISO. The program will identify the edition, extract the required game data and run the original Director projector through a Win16 compatibility layer. No ScummVM code. No Apple QuickTime components may be installed, bundled or executed. QuickTime-format media will be decoded independently.
+One Windows x86 executable and an original user-supplied ISO, usable on Windows 11 x64 and Linux through Wine. No native Linux release. Preserve the original Win16 Director projector. No ScummVM code and no Apple QuickTime components installed, bundled or executed. Decode the original media independently.
+
+## Runtime architecture
+
+Detect Wine through the wine_get_version export of the already loaded ntdll.dll. On Wine select its Win16 backend; on native Windows select OTVDM. Selection is implemented, but neither backend launches the game yet. Wine's actual Win16 compatibility must be tested with the game. A 32-bit launcher is the initial target to match OTVDM's architecture.
+
+OTVDM integration preference:
+1. Static integration into JOTOFix.exe through a C-compatible interface, if feasible.
+2. A portable otvdm.dll in game/, loaded only on native Windows, if feasible.
+3. An embedded/extracted upstream executable only as a last resort and subject to review of the distribution layout.
+
+No OTVDM source or binary is included yet. Its required modules, resources, process lifecycle, 16/32-bit interfaces and redistribution/license obligations need an upstream audit before selecting an integration method. No claim is made that OTVDM can be reduced to a single library without substantial changes. The multimedia bridge's ABI and implementation are not yet selected.
+
+## Planned portable layout
+
+```text
+JOTOFix.exe
+JEWELS.iso
+JOTOFix.ini
+game/
+    jewels.exe
+    original game data and DLLs
+    compatibility DLLs if needed
+saves/
+state/
+docs/
+```
+
+All top-level directories are siblings. No jotofix/ subdirectory. DLLs belong in game/. Configuration and optional non-cumulative logs are beside the launcher; logging defaults to off. OTVDM is not loaded or extracted under Wine. This is the intended layout, not an implemented installer.
 
 ## Development stage
 
-The initial prototype inspects ISO9660 images; extraction and launch are not implemented yet. The initial reference edition is French Windows v2.00. Filenames alone do not authenticate an edition.
+The prototype inspects ISO9660 images, inventories static NE imports and reports the intended Win16 backend. Extraction, identification by verified hashes, runtime integration and launch are not implemented. The initial reference edition is French Windows v2.00; filenames alone do not authenticate an edition.
 
-Build with Rust 1.70 or later and Cargo. The inspection prototype has no external Cargo or native library dependencies:
+Build on Windows with Rust 1.70 or later, Cargo and the MSVC C++ build tools:
 
-```sh
-cargo test --locked
-cargo build --release --locked
-./target/release/JOTOFix --inspect-iso /path/to/JEWELS.iso
+```powershell
+rustup target add i686-pc-windows-msvc
+cargo test --locked --target i686-pc-windows-msvc
+cargo build --release --locked --target i686-pc-windows-msvc
+.\target\i686-pc-windows-msvc\release\JOTOFix.exe --inspect-runtime
 ```
 
-With no arguments, the prototype looks for exactly one ISO beside the executable. Use an explicit ISO path otherwise. The reader currently uses the ISO9660 primary volume, with 2048-byte logical blocks. Joliet and Rock Ridge alternate names, raw BIN images and multi-extent files are not supported. It is read-only. The game runtime and its eventual packaging remain separate future work.
-
-## Win16 dependency diagnostics
+On Linux use the Windows artifact through Wine:
 
 ```sh
-./target/release/JOTOFix --inspect-imports /path/to/JEWELS.iso
+wine JOTOFix.exe --inspect-runtime
+wine JOTOFix.exe --inspect-iso JEWELS.iso
+wine JOTOFix.exe --inspect-imports JEWELS.iso
 ```
 
-Reads NE module names and named/ordinal imports from segment relocation records. Skips the original QuickTime distribution and video drivers. It does not execute, extract, or modify any CD file. Static imports are not proof that a function is called, and dynamically loaded modules/functions are not covered. The parser is based on the documented NE format (https://msarchive.pcjs.org/mspl13/msdos/encyclopedia/appendix-k/).
+On Windows use the same commands without the wine prefix. With no arguments, the prototype looks for exactly one ISO beside the executable. The reader uses the ISO9660 primary volume, with 2048-byte logical blocks. Joliet and Rock Ridge alternate names, raw BIN images and multi-extent files are not supported. The inspection is read-only. NE diagnostics skip the original QuickTime distribution and video drivers; static imports do not cover dynamically loaded modules/functions.
 
 ## GitHub Actions
 
-Open **Actions → Build JOTOFix → Run workflow** and select the branch. Builds run manually only. Each run tests and builds the release executable for Linux x86_64 and Windows x64, then checks `--version` and `--help`. Successful jobs publish one executable each as a downloadable artifact retained for three days. GitHub wraps each artifact in a ZIP; after extracting it on Linux, use `chmod +x JOTOFix` if needed.
-
-No original game files or ISO images are uploaded. The prototype has no external Cargo dependencies, so Cargo tests and builds use `--locked --offline`.
+Open **Actions → Build JOTOFix → Run workflow**. Manual builds only. The workflow tests and builds the Windows x86 release and checks version, help and native Windows backend selection. Successful builds upload one JOTOFix.exe artifact, retained three days. No native Linux artifact or original game files. Cargo tests and builds use --locked --offline; the runner may download the Rust target toolchain during setup.
 
 ## Roadmap
 
-- Original ISO inspection, edition identification and safe extraction.
-- Investigate original Win16 projector compatibility using Wine on Linux and OTVDM on Windows.
-- Inventory actual multimedia imports and implement only required compatibility functions, with independent media decoding.
-- Portable configuration, saves, optional diagnostics, single-executable distribution.
-- Manual Windows and Linux builds during development.
+- Validate the original ISO inventory and NE imports.
+- Identify editions by verified hashes; extract only needed files, excluding Apple QuickTime.
+- Validate Wine Win16 execution and assess upstream OTVDM integration.
+- Implement independent media decoding and required compatibility functions.
+- Implement portable configuration, saves, optional diagnostics, installation and launch.
 
 No game assets are included. Jewels of the Oracle belongs to its respective rights holders.

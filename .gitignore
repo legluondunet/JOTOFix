@@ -1,8 +1,9 @@
 /target/
 /build/
 /build-*/
-/jewels/
-/jotofix/
+/game/
+/saves/
+/state/
 *.iso
 *.ISO
 *.log

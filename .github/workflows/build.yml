@@ -12,24 +12,12 @@ concurrency:
 
 jobs:
   build:
-    name: ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
+    name: Windows x86 (Windows 11 / Wine)
+    runs-on: windows-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: Linux x86_64
-            os: ubuntu-24.04
-            binary: JOTOFix
-            artifact: JOTOFix-linux-x86_64
-          - name: Windows x64
-            os: windows-latest
-            binary: JOTOFix.exe
-            artifact: JOTOFix-windows-x64
     defaults:
       run:
-        shell: bash
+        shell: pwsh
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -38,25 +26,35 @@ jobs:
 
       - name: Rust toolchain
         run: |
+          rustup target add i686-pc-windows-msvc --toolchain stable
           rustc +stable --version
           cargo +stable --version
 
       - name: Unit tests
-        run: cargo +stable test --locked --offline --release
+        run: cargo +stable test --locked --offline --release --target i686-pc-windows-msvc
 
       - name: Release build
-        run: cargo +stable build --locked --offline --release --bin JOTOFix
+        run: cargo +stable build --locked --offline --release --target i686-pc-windows-msvc --bin JOTOFix
 
       - name: Smoke test
         run: |
-          ./target/release/${{ matrix.binary }} --version
-          ./target/release/${{ matrix.binary }} --help
+          $exe = ".\target\i686-pc-windows-msvc\release\JOTOFix.exe"
+          & $exe --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $exe --help
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $report = & $exe --inspect-runtime
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $report
+          foreach ($line in @("host=windows", "process_bits=32", "win16_backend=otvdm", "otvdm_required=1", "otvdm_embedded=0", "backend_ready=0")) {
+            if ($report -notcontains $line) { throw "Missing runtime assertion: $line" }
+          }
 
       - name: Upload executable
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact }}
-          path: target/release/${{ matrix.binary }}
+          name: JOTOFix-windows-x86
+          path: target/i686-pc-windows-msvc/release/JOTOFix.exe
           if-no-files-found: error
           retention-days: 3
           compression-level: 0
