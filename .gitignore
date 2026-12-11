@@ -1,0 +1,9 @@
+/build/
+/build-*/
+/jewels/
+/jotofix/
+*.iso
+*.ISO
+*.log
+*.exe
+JOTOFix.ini
