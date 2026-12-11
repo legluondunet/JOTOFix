@@ -45,6 +45,10 @@ The **Build installer only** workflow runs automatically on branch pushes affect
 
 Place both Linux executables from the full development artifact next to the original ISO. Replace the Rust launcher with the latest installer-only artifact when testing newer installer commits. `./JOTOFix` installs if game/ does not exist, verifies all 187 reference file sizes, and starts the dedicated native engine. An existing incomplete installation is reported, not overwritten. `--verify` checks installed data without starting the game; `--launch-only` starts only an already installed and verified game. Saves and state directories are created at the root; the native engine receives an absolute configuration path, game path and save path. The current two-executable layout is transitional; linking them into a single executable is still outstanding. Runtime behaviour with the extracted data remains to be tested.
 
+## Diagnostic logging
+
+`JOTOFix.ini` beside the executable contains `[JOTOFix]` and `Log=0` by default. Change it to `Log=1` to enable `JOTOFix.log`, or use `./JOTOFix --log` (the option precedes other commands) for a single diagnostic session. When enabled the log is truncated at startup and records installer output, engine stdout/stderr and the exit status while retaining terminal output. With logging disabled no new log is written; an existing log is left intact. Engine configuration is now stored in `state/director.ini`, with legacy settings copied from the old root INI on first launch without overwriting existing state. The original root INI is preserved.
+
 ## Planned portable layout
 
 ```text

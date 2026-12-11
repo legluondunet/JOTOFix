@@ -44,13 +44,34 @@ pub fn launch() -> io::Result<u8> {
     let saves = root.join("saves");
     prepare_directory(&saves)?;
     prepare_directory(&root.join("state"))?;
-    let status = Command::new(&engine)
+    let config = root.join("state").join("director.ini");
+    if !config.exists() {
+        // Migrate old engine settings, without changing the existing JOTOFix.ini.
+        let old = fs::read_to_string(root.join("JOTOFix.ini"))?;
+        let mut engine_ini = String::new();
+        let mut skip = false;
+        for line in old.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('[') && trimmed.ends_with(']') {
+                skip = trimmed[1..trimmed.len()-1].trim().eq_ignore_ascii_case("JOTOFix");
+            }
+            if !skip { engine_ini.push_str(line); engine_ini.push('\n'); }
+        }
+        if !engine_ini.trim().is_empty() {
+            fs::OpenOptions::new().create_new(true).write(true).open(&config)
+                .and_then(|mut file| std::io::Write::write_all(&mut file, engine_ini.as_bytes()))?;
+        }
+    }
+    let mut command = Command::new(&engine);
+    command
         .current_dir(&root)
         .arg(option("--path=", &game))
-        .arg(option("--config=", &root.join("JOTOFix.ini")))
+        .arg(option("--config=", &config))
         .arg(option("--savepath=", &saves))
-        .arg("director:jewels1")
-        .status()?;
+        .arg("director:jewels1");
+    println!("Starting native Director runtime");
+    let status = crate::logging::run_engine(&mut command)?;
+    println!("engine_exit={status}");
     if status.success() {
         Ok(0)
     } else {

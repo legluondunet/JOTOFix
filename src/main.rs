@@ -1,3 +1,10 @@
+macro_rules! println {
+    ($($arg:tt)*) => { crate::logging::line(false, &format!($($arg)*)) };
+}
+macro_rules! eprintln {
+    ($($arg:tt)*) => { crate::logging::line(true, &format!($($arg)*)) };
+}
+mod logging;
 mod iso;
 mod install;
 mod launcher;
@@ -98,7 +105,12 @@ fn inspect_imports(path: &Path) -> io::Result<u8> {
 }
 
 fn run() -> io::Result<u8> {
-    let args: Vec<_> = env::args_os().skip(1).collect();
+    let mut args: Vec<_> = env::args_os().skip(1).collect();
+    let force_log = args.first().map_or(false, |arg| arg == "--log");
+    if force_log { args.remove(0); }
+    if force_log || !matches!(args.as_slice(), [arg] if arg == "--help" || arg == "--version") {
+        logging::init(force_log)?;
+    }
     match args.as_slice() {
         [] => launcher::automatic(),
         [arg] if arg == "--version" => {
@@ -108,7 +120,7 @@ fn run() -> io::Result<u8> {
         [arg] if arg == "--verify" => { install::verify_installed()?; Ok(0) }
         [arg] if arg == "--launch-only" => launcher::launch(),
         [arg] if arg == "--help" => {
-            println!("Usage: JOTOFix [--inspect-iso PATH | --inspect-imports PATH | --plan-install PATH | --install-only PATH | --verify | --launch-only | --version | --help]");
+            println!("Usage: JOTOFix [--log] [--inspect-iso PATH | --inspect-imports PATH | --plan-install PATH | --install-only PATH | --verify | --launch-only | --version | --help]");
             Ok(0)
         }
         [arg, path] if arg == "--inspect-iso" => inspect_iso(Path::new(path)),
