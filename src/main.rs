@@ -1,8 +1,9 @@
 mod iso;
+mod ne;
 
 use std::env;
 use std::fs::{self, File};
-use std::io;
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -48,6 +49,52 @@ fn inspect_iso(path: &Path) -> io::Result<u8> {
     Ok(if candidate { 0 } else { 2 })
 }
 
+fn inspect_imports(path: &Path) -> io::Result<u8> {
+    let mut file = File::open(path)?;
+    let entries = iso::inspect(&mut file)?;
+    let mut parsed = 0;
+    let mut errors = 0;
+    let mut skipped = 0;
+    println!("ISO import inventory: {}", path.display());
+    for entry in entries {
+        let relative = entry.path.to_ascii_lowercase();
+        if !(relative.ends_with(".exe") || relative.ends_with(".dll") ||
+             relative.ends_with(".x16") || relative.ends_with(".x32") || relative.ends_with(".qtw")) {
+            continue;
+        }
+        if relative.starts_with("qtime/") || relative.starts_with("drivers/") {
+            skipped += 1;
+            continue;
+        }
+        println!("\n[{}] ({} bytes)", entry.path, entry.size);
+        if entry.size > 16 * 1024 * 1024 {
+            println!("Skipped: exceeds diagnostic size limit");
+            skipped += 1;
+            continue;
+        }
+        file.seek(SeekFrom::Start(entry.offset))?;
+        let mut data = vec![0; entry.size as usize];
+        file.read_exact(&mut data)?;
+        match ne::inspect(&data) {
+            Ok(Some(imports)) => {
+                parsed += 1;
+                println!("NE modules: {}", imports.modules.join(", "));
+                for (module, symbol) in imports.symbols {
+                    match symbol {
+                        ne::Symbol::Ordinal(n) => println!("  {module}!#{n}"),
+                        ne::Symbol::Name(name) => println!("  {module}!{name}"),
+                    }
+                }
+            }
+            Ok(None) => { skipped += 1; println!("Not an NE executable"); }
+            Err(error) => { errors += 1; println!("NE parse error: {error}"); }
+        }
+    }
+    println!("\nNE parsed: {parsed}\nSkipped: {skipped}\nParse errors: {errors}");
+    println!("Static imports only; dynamically loaded modules and calls are not covered.");
+    Ok(if parsed == 0 || errors != 0 { 2 } else { 0 })
+}
+
 fn run() -> io::Result<u8> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     match args.as_slice() {
@@ -57,10 +104,11 @@ fn run() -> io::Result<u8> {
             Ok(0)
         }
         [arg] if arg == "--help" => {
-            println!("Usage: JOTOFix [--inspect-iso PATH | --version | --help]");
+            println!("Usage: JOTOFix [--inspect-iso PATH | --inspect-imports PATH | --version | --help]");
             Ok(0)
         }
         [arg, path] if arg == "--inspect-iso" => inspect_iso(Path::new(path)),
+        [arg, path] if arg == "--inspect-imports" => inspect_imports(Path::new(path)),
         _ => Err(io::Error::new(io::ErrorKind::InvalidInput, "Invalid arguments. See --help.")),
     }
 }

@@ -10,6 +10,7 @@ const MAX_ENTRIES: usize = 100_000;
 pub struct Entry {
     pub path: String,
     pub size: u32,
+    pub offset: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -118,11 +119,11 @@ impl<R: Read + Seek> Scanner<'_, R> {
             if self.paths.len() >= MAX_ENTRIES || !self.paths.insert(path.to_ascii_lowercase()) {
                 return Err(invalid("Too many entries or duplicate ISO path"));
             }
-            self.check_extent(child)?;
+            let offset = self.check_extent(child)?;
             if child.directory {
                 self.walk(child, &path, depth + 1)?;
             } else {
-                self.files.push(Entry { path, size: child.size });
+                self.files.push(Entry { path, size: child.size, offset });
             }
         }
         Ok(())
