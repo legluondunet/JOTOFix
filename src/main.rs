@@ -1,5 +1,6 @@
 mod iso;
 mod install;
+mod launcher;
 mod ne;
 
 use std::env;
@@ -99,13 +100,15 @@ fn inspect_imports(path: &Path) -> io::Result<u8> {
 fn run() -> io::Result<u8> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     match args.as_slice() {
-        [] => inspect_iso(&find_iso()?),
+        [] => launcher::automatic(),
         [arg] if arg == "--version" => {
             println!("JOTOFix {} (installer prototype; revision {})", env!("CARGO_PKG_VERSION"), option_env!("JOTOFIX_BUILD_REVISION").unwrap_or("local"));
             Ok(0)
         }
+        [arg] if arg == "--verify" => { install::verify_installed()?; Ok(0) }
+        [arg] if arg == "--launch-only" => launcher::launch(),
         [arg] if arg == "--help" => {
-            println!("Usage: JOTOFix [--inspect-iso PATH | --inspect-imports PATH | --plan-install PATH | --install-only PATH | --version | --help]");
+            println!("Usage: JOTOFix [--inspect-iso PATH | --inspect-imports PATH | --plan-install PATH | --install-only PATH | --verify | --launch-only | --version | --help]");
             Ok(0)
         }
         [arg, path] if arg == "--inspect-iso" => inspect_iso(Path::new(path)),

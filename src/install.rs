@@ -101,6 +101,52 @@ pub fn install(path: &Path, dry_run: bool) -> io::Result<()> {
     Ok(())
 }
 
+// Check the selected resources before launching, without touching an existing installation.
+pub fn verify(game: &Path) -> io::Result<()> {
+    verify_inventory(game, REFERENCE)
+}
+
+fn verify_inventory(game: &Path, manifest: &str) -> io::Result<()> {
+    let meta = fs::symlink_metadata(game)?;
+    if !meta.is_dir() || meta.file_type().is_symlink() {
+        return Err(invalid("game/ must be a regular directory"));
+    }
+    let mut issues = Vec::new();
+    let mut count = 0;
+    for line in manifest.lines() {
+        let (relative, size) = line.split_once('\t').ok_or_else(|| invalid("Invalid built-in inventory"))?;
+        let expected = size.parse::<u64>().map_err(|_| invalid("Invalid built-in size"))?;
+        let path = game.join(relative);
+        // Reject symlinked intermediate directories and files.
+        let mut current = game.to_path_buf();
+        let mut safe = true;
+        for component in Path::new(relative).components() {
+            current.push(component);
+            match fs::symlink_metadata(&current) {
+                Ok(m) if !m.file_type().is_symlink() => {},
+                _ => { safe = false; break; }
+            }
+        }
+        match fs::symlink_metadata(&path) {
+            Ok(m) if safe && m.is_file() && m.len() == expected => count += 1,
+            Ok(m) => issues.push(format!("{relative}: expected regular file of {expected} bytes, found {} bytes or invalid path", m.len())),
+            Err(e) => issues.push(format!("{relative}: {e}")),
+        }
+    }
+    if !issues.is_empty() {
+        return Err(invalid(format!("Installation verification failed ({} entries):\n{}",
+            issues.len(), issues.join("\n"))));
+    }
+    println!("verified_files={count}\nverification=path_and_size_match");
+    Ok(())
+}
+
+pub fn verify_installed() -> io::Result<()> {
+    let exe = env::current_exe()?;
+    let root = exe.parent().ok_or_else(|| invalid("Executable directory unavailable"))?;
+    verify(&root.join("game"))
+}
+
 fn ensure_absent(path: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path) {
         Ok(_) => Err(io::Error::new(io::ErrorKind::AlreadyExists,
@@ -168,6 +214,18 @@ mod tests {
         let entries = [item("JEWELS.EXE", 4)];
         assert!(plan(&entries, "jewels.exe\t3\n").is_err());
         assert!(plan(&entries, "cipher/navload.dxr\t5\n").is_err());
+    }
+
+    #[test]
+    fn installed_inventory_detects_wrong_size_and_missing_files() {
+        let dir = env::temp_dir().join(format!("jotofix-verify-{}-{}",
+            std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("sample.bin"), b"abc").unwrap();
+        assert!(verify_inventory(&dir, "sample.bin\t3\n").is_ok());
+        assert!(verify_inventory(&dir, "sample.bin\t4\n").is_err());
+        assert!(verify_inventory(&dir, "missing.bin\t3\n").is_err());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

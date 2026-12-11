@@ -41,6 +41,10 @@ The experimental installer accepts an explicit ISO. `--plan-install JEWELS.iso` 
 
 The **Build installer only** workflow runs automatically on branch pushes affecting Rust sources, reference data, Cargo configuration or its own workflow configuration. Manual runs remain available from Actions → Build installer only → Run workflow. Documentation-only changes trigger neither build. Each workflow cancels its own superseded runs on the same branch. This produces the current Rust executable without rebuilding the C++ engine. Use `--version` to confirm the build revision and `--help` to verify available options.
 
+## Automatic development launch
+
+Place both Linux executables from the full development artifact next to the original ISO. Replace the Rust launcher with the latest installer-only artifact when testing newer installer commits. `./JOTOFix` installs if game/ does not exist, verifies all 187 reference file sizes, and starts the dedicated native engine. An existing incomplete installation is reported, not overwritten. `--verify` checks installed data without starting the game; `--launch-only` starts only an already installed and verified game. Saves and state directories are created at the root; the native engine receives an absolute configuration path, game path and save path. The current two-executable layout is transitional; linking them into a single executable is still outstanding. Runtime behaviour with the extracted data remains to be tested.
+
 ## Planned portable layout
 
 ```text
