@@ -1,5 +1,5 @@
-//! Read-only ISO9660 primary volume directory inventory.
-use std::collections::HashSet;
+//! Read-only ISO9660 primary / Joliet directory inventory.
+use std::collections::{HashMap, HashSet};
 use std::io::{self, Read, Seek, SeekFrom};
 
 const BLOCK: u64 = 2048;
@@ -13,7 +13,7 @@ pub struct Entry {
     pub offset: u64,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Record {
     extent: u32,
     size: u32,
@@ -57,8 +57,23 @@ fn record(bytes: &[u8]) -> io::Result<(Record, &[u8])> {
     ))
 }
 
-fn file_name(raw: &[u8]) -> io::Result<String> {
-    let name = std::str::from_utf8(raw).map_err(|_| invalid("Non-UTF8 primary ISO identifier"))?;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Encoding { Primary, Joliet }
+
+fn file_name(raw: &[u8], encoding: Encoding) -> io::Result<String> {
+    let decoded = match encoding {
+        Encoding::Primary => std::str::from_utf8(raw)
+            .map_err(|_| invalid("Non-UTF8 primary ISO identifier"))?.to_owned(),
+        Encoding::Joliet => {
+            if raw.len() % 2 != 0 {
+                return Err(invalid("Odd-length Joliet identifier"));
+            }
+            let units: Vec<_> = raw.chunks_exact(2)
+                .map(|pair| u16::from_be_bytes([pair[0], pair[1]])).collect();
+            String::from_utf16(&units).map_err(|_| invalid("Invalid Joliet identifier"))?
+        }
+    };
+    let name = decoded.as_str();
     let name = match name.rsplit_once(';') {
         Some((base, version)) if !version.is_empty() && version.bytes().all(|b| b.is_ascii_digit()) => base,
         _ => name,
@@ -75,7 +90,8 @@ struct Scanner<'a, R> {
     reader: &'a mut R,
     volume_size: u64,
     directories: HashSet<(u32, u32)>,
-    paths: HashSet<String>,
+    encoding: Encoding,
+    paths: HashMap<String, (String, Record)>,
     files: Vec<Entry>,
 }
 
@@ -114,12 +130,24 @@ impl<R: Read + Seek> Scanner<'_, R> {
             if raw == [0] || raw == [1] {
                 continue;
             }
-            let name = file_name(raw)?;
+            let name = file_name(raw, self.encoding)?;
             let path = if parent.is_empty() { name } else { format!("{parent}/{name}") };
-            if self.paths.len() >= MAX_ENTRIES || !self.paths.insert(path.to_ascii_lowercase()) {
-                return Err(invalid("Too many entries or duplicate ISO path"));
-            }
+            let key = path.to_ascii_lowercase();
+            let raw_name = format!("{raw:?}");
             let offset = self.check_extent(child)?;
+            if let Some((previous, existing)) = self.paths.get(&key) {
+                if *existing == child {
+                    // Two records for exactly the same bytes/type are harmless.
+                    continue;
+                }
+                return Err(invalid(&format!(
+                    "Conflicting ISO path ({:?}): {path}; first identifier={previous}, extent={}, size={}; second identifier={raw_name}, extent={}, size={}",
+                    self.encoding, existing.extent, existing.size, child.extent, child.size)));
+            }
+            if self.paths.len() >= MAX_ENTRIES {
+                return Err(invalid("ISO directory entry limit exceeded"));
+            }
+            self.paths.insert(key, (raw_name, child));
             if child.directory {
                 self.walk(child, &path, depth + 1)?;
             } else {
@@ -134,6 +162,8 @@ pub fn inspect<R: Read + Seek>(reader: &mut R) -> io::Result<Vec<Entry>> {
     let image_size = reader.seek(SeekFrom::End(0))?;
     let mut sector = [0u8; BLOCK as usize];
     let mut primary = None;
+    let mut joliet = None;
+    let mut terminated = false;
     for index in 16..=255u64 {
         reader.seek(SeekFrom::Start(index * BLOCK))?;
         reader.read_exact(&mut sector)?;
@@ -141,9 +171,13 @@ pub fn inspect<R: Read + Seek>(reader: &mut R) -> io::Result<Vec<Entry>> {
             return Err(invalid("Not a supported ISO9660 volume descriptor"));
         }
         if sector[0] == 255 {
+            terminated = true;
             break;
         }
-        if sector[0] == 1 && primary.is_none() {
+        let joliet_level = if sector[0] == 2 && &sector[88..90] == b"%/" {
+            match sector[90] { b'@' => 1, b'C' => 2, b'E' => 3, _ => 0 }
+        } else { 0 };
+        if (sector[0] == 1 && primary.is_none()) || joliet_level > 0 {
             if sector[128..132] != [0, 8, 8, 0] {
                 return Err(invalid("Only 2048-byte ISO logical blocks are supported"));
             }
@@ -153,13 +187,24 @@ pub fn inspect<R: Read + Seek>(reader: &mut R) -> io::Result<Vec<Entry>> {
             }
             let len = sector[156] as usize;
             let (root, _) = record(&sector[156..156 + len])?;
-            primary = Some((volume_size, root));
+            if joliet_level == 0 {
+                primary = Some((volume_size, root));
+            } else if joliet.as_ref().map_or(true, |(level, _, _)| joliet_level > *level) {
+                joliet = Some((joliet_level, volume_size, root));
+            }
         }
     }
-    let (volume_size, root) = primary.ok_or_else(|| invalid("Missing ISO9660 primary volume"))?;
+    if !terminated {
+        return Err(invalid("Missing ISO9660 descriptor terminator"));
+    }
+    let (primary_size, primary_root) = primary.ok_or_else(|| invalid("Missing ISO9660 primary volume"))?;
+    let (volume_size, root, encoding) = match joliet {
+        Some((_, size, root)) => (size, root, Encoding::Joliet),
+        None => (primary_size, primary_root, Encoding::Primary),
+    };
     let mut scanner = Scanner {
-        reader, volume_size, directories: HashSet::new(),
-        paths: HashSet::new(), files: Vec::new(),
+        reader, volume_size, encoding, directories: HashSet::new(),
+        paths: HashMap::new(), files: Vec::new(),
     };
     scanner.walk(root, "", 0)?;
     scanner.files.sort_by(|a, b| a.path.cmp(&b.path));
@@ -221,6 +266,45 @@ mod tests {
     }
 
     #[test]
+    fn prefers_joliet_long_names() {
+        let mut iso = image();
+        let mut svd = iso[16*2048..17*2048].to_vec();
+        svd[0] = 2;
+        svd[88..91].copy_from_slice(b"%/E");
+        let root = make_record(&[0], 22, 2048, true);
+        svd[156..156+root.len()].copy_from_slice(&root);
+        iso[17*2048..18*2048].copy_from_slice(&svd);
+        iso[18*2048..18*2048+7].copy_from_slice(b"\xffCD001\x01");
+        let name: Vec<u8> = "mapnavigator.xobj;1".encode_utf16()
+            .flat_map(u16::to_be_bytes).collect();
+        let records = [root, make_record(&name, 23, 100, false)].concat();
+        iso[22*2048..23*2048].fill(0);
+        iso[22*2048..22*2048+records.len()].copy_from_slice(&records);
+        let files = inspect(&mut Cursor::new(iso)).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path, "mapnavigator.xobj");
+    }
+
+    #[test]
+    fn identical_alias_is_accepted_but_conflict_is_reported() {
+        let mut iso = image();
+        let records = [
+            make_record(&[0], 20, 2048, true),
+            make_record(b"JEWELS.EXE;1", 21, 100, false),
+            make_record(b"JEWELS.EXE;2", 21, 100, false),
+        ].concat();
+        iso[20*2048..21*2048].fill(0);
+        iso[20*2048..20*2048+records.len()].copy_from_slice(&records);
+        assert_eq!(inspect(&mut Cursor::new(&iso)).unwrap().len(), 1);
+        let last = make_record(b"JEWELS.EXE;2", 23, 100, false);
+        let at = 20*2048+records.len()-last.len();
+        iso[at..at+last.len()].copy_from_slice(&last);
+        let err = inspect(&mut Cursor::new(iso)).unwrap_err();
+        assert!(err.to_string().contains("Conflicting ISO path"));
+        assert!(err.to_string().contains("JEWELS.EXE"));
+    }
+
+    #[test]
     fn truncated_volume() {
         let mut iso = image();
         iso.truncate(23*2048);
@@ -229,8 +313,8 @@ mod tests {
 
     #[test]
     fn rejects_invalid_names() {
-        assert!(file_name(b"../escape").is_err());
-        assert!(file_name(b"X\\Y").is_err());
-        assert_eq!(file_name(b"README.;1").unwrap(), "README");
+        assert!(file_name(b"../escape", Encoding::Primary).is_err());
+        assert!(file_name(b"X\\Y", Encoding::Primary).is_err());
+        assert_eq!(file_name(b"README.;1", Encoding::Primary).unwrap(), "README");
     }
 }

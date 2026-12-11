@@ -1,0 +1,44 @@
+name: Build installer only
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            binary: JOTOFix
+            artifact: JOTOFix-installer-linux-x86_64
+          - os: windows-latest
+            binary: JOTOFix.exe
+            artifact: JOTOFix-installer-windows-x64
+    env:
+      JOTOFIX_BUILD_REVISION: ${{ github.sha }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: cargo +stable test --locked --offline --release
+      - run: cargo +stable build --locked --offline --release
+      - name: Check installer commands
+        run: |
+          ./target/release/${{ matrix.binary }} --version
+          ./target/release/${{ matrix.binary }} --help | grep -- --plan-install
+          ./target/release/${{ matrix.binary }} --help | grep -- --install-only
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: target/release/${{ matrix.binary }}
+          retention-days: 3
+          if-no-files-found: error

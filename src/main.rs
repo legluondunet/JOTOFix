@@ -101,7 +101,7 @@ fn run() -> io::Result<u8> {
     match args.as_slice() {
         [] => inspect_iso(&find_iso()?),
         [arg] if arg == "--version" => {
-            println!("JOTOFix {} (ISO inspection prototype)", env!("CARGO_PKG_VERSION"));
+            println!("JOTOFix {} (installer prototype; revision {})", env!("CARGO_PKG_VERSION"), option_env!("JOTOFIX_BUILD_REVISION").unwrap_or("local"));
             Ok(0)
         }
         [arg] if arg == "--help" => {

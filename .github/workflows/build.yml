@@ -6,6 +6,9 @@ on:
 permissions:
   contents: read
 
+env:
+  JOTOFIX_BUILD_REVISION: ${{ github.sha }}
+
 concurrency:
   group: jotofix-build-${{ github.ref }}
   cancel-in-progress: true
