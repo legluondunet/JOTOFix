@@ -22,6 +22,21 @@ fn option(name: &str, path: &Path) -> OsString {
     value
 }
 
+fn engine_arguments(game: &Path, config: &Path, saves: &Path, resources: Option<&Path>) -> Vec<OsString> {
+    let mut args = vec![
+        option("--path=", game),
+        option("--config=", config),
+        option("--savepath=", saves),
+    ];
+    if let Some(path) = resources {
+        args.push(option("--extrapath=", path));
+        args.push(option("--themepath=", path));
+    }
+    // The pinned Director command-line parser requires the target to be last.
+    args.push(OsString::from("director:jewels1"));
+    args
+}
+
 fn prepare_directory(path: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => Ok(()),
@@ -62,20 +77,15 @@ pub fn launch() -> io::Result<u8> {
                 .and_then(|mut file| std::io::Write::write_all(&mut file, engine_ini.as_bytes()))?;
         }
     }
-    let mut command = Command::new(&engine);
-    command
-        .current_dir(&root)
-        .arg(option("--path=", &game))
-        .arg(option("--config=", &config))
-        .arg(option("--savepath=", &saves))
-        .arg("director:jewels1");
     let resources = root.join("runtime-data");
-    if resources.is_dir() {
-        command.arg(option("--extrapath=", &resources));
-        command.arg(option("--themepath=", &resources));
+    let resources = if resources.is_dir() {
+        Some(resources.as_path())
     } else {
         eprintln!("JOTOFix: runtime-data/ missing; engine may use fallback graphics and fonts");
-    }
+        None
+    };
+    let mut command = Command::new(&engine);
+    command.current_dir(&root).args(engine_arguments(&game, &config, &saves, resources));
     println!("Starting native Director runtime");
     let status = crate::logging::run_engine(&mut command)?;
     println!("engine_exit={status}");
@@ -102,6 +112,20 @@ pub fn automatic() -> io::Result<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn target_always_follows_all_options() {
+        for resources in [None, Some(Path::new("runtime data"))] {
+            let args = engine_arguments(Path::new("game"), Path::new("state/director.ini"),
+                Path::new("saves"), resources);
+            assert_eq!(args.last().unwrap(), &OsString::from("director:jewels1"));
+            assert!(args[..args.len()-1].iter().all(|arg| arg.to_string_lossy().starts_with("--")));
+            if resources.is_some() {
+                assert!(args.contains(&OsString::from("--extrapath=runtime data")));
+                assert!(args.contains(&OsString::from("--themepath=runtime data")));
+            }
+        }
+    }
+
     #[test]
     fn path_option_is_single_argument() {
         assert_eq!(option("--path=", Path::new("a b/game")), OsString::from("--path=a b/game"));
