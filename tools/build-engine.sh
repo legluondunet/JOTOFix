@@ -42,6 +42,206 @@ elif ! shutdown_patch | git apply --reverse --check; then
     echo "JOTOFix shutdown patch does not match pinned source" >&2
     exit 1
 fi
+# Native replacement for the French Jewels Message XObject.
+message_patch() {
+    cat <<'PATCH'
+diff --git a/engines/director/lingo/lingo-object.cpp b/engines/director/lingo/lingo-object.cpp
+--- a/engines/director/lingo/lingo-object.cpp
++++ b/engines/director/lingo/lingo-object.cpp
+@@ -34,5 +34,6 @@
+ #include "director/lingo/xlibs/a/aiff.h"
+ #include "director/lingo/xlibs/a/applecdxobj.h"
+ #include "director/lingo/xlibs/a/askuser.h"
++#include "director/lingo/xlibs/m/jewelsmessage.h"
+ #include "director/lingo/xlibs/b/backdrop.h"
+ #include "director/lingo/xlibs/b/barakeobj.h"
+@@ -271,5 +272,6 @@
+ 	XLIBDEF(AiffXObj,			kXObj,			400),	// D4
+ 	XLIBDEF(AppleCDXObj,		kXObj,			300),	// D3
+ 	XLIBDEF(AskUser,			kXObj,			400),	// D4
++	XLIBDEF(JewelsMessage,		kXObj,			400),
+ 	XLIBDEF(AudioXtra,			kXtraObj,					500),	// D5
+ 	XLIBDEF(BackdropXObj,		kXObj,			400),	// D4
+diff --git a/engines/director/module.mk b/engines/director/module.mk
+--- a/engines/director/module.mk
++++ b/engines/director/module.mk
+@@ -66,5 +66,6 @@
+ 	lingo/xlibs/a/aiff.o \
+ 	lingo/xlibs/a/applecdxobj.o \
+ 	lingo/xlibs/a/askuser.o \
++	lingo/xlibs/m/jewelsmessage.o \
+ 	lingo/xlibs/b/backdrop.o \
+ 	lingo/xlibs/b/barakeobj.o \
+diff --git a/engines/director/lingo/xlibs/m/jewelsmessage.h b/engines/director/lingo/xlibs/m/jewelsmessage.h
+new file mode 100644
+--- /dev/null
++++ b/engines/director/lingo/xlibs/m/jewelsmessage.h
+@@ -0,0 +1,40 @@
++/* ScummVM - Graphic Adventure Engine
++ *
++ * ScummVM is the legal property of its developers, whose names
++ * are too numerous to list here. Please refer to the COPYRIGHT
++ * file distributed with this source distribution.
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation, either version 3 of the License, or
++ * (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
++ *
++ */
++
++#ifndef DIRECTOR_LINGO_XLIBS_JEWELSMESSAGE_H
++#define DIRECTOR_LINGO_XLIBS_JEWELSMESSAGE_H
++
++namespace Director {
++class JewelsMessageObject : public Object<JewelsMessageObject> {
++public:
++	explicit JewelsMessageObject(ObjectType type);
++};
++
++namespace JewelsMessage {
++extern const XlibFileDesc fileNames[];
++void open(ObjectType type, const Common::Path &path);
++void close(ObjectType type);
++void m_new(int nargs);
++void m_dispose(int nargs);
++void m_yesOrNo(int nargs);
++}
++}
++#endif
+diff --git a/engines/director/lingo/xlibs/m/jewelsmessage.cpp b/engines/director/lingo/xlibs/m/jewelsmessage.cpp
+new file mode 100644
+--- /dev/null
++++ b/engines/director/lingo/xlibs/m/jewelsmessage.cpp
+@@ -0,0 +1,112 @@
++/* ScummVM - Graphic Adventure Engine
++ *
++ * ScummVM is the legal property of its developers, whose names
++ * are too numerous to list here. Please refer to the COPYRIGHT
++ * file distributed with this source distribution.
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation, either version 3 of the License, or
++ * (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
++ *
++ */
++
++#include "common/system.h"
++#include "director/types.h"
++#include "gui/message.h"
++#include "director/director.h"
++#include "director/lingo/lingo.h"
++#include "director/lingo/lingo-object.h"
++#include "director/lingo/xlibs/m/jewelsmessage.h"
++
++namespace Director {
++
++const XlibFileDesc JewelsMessage::fileNames[] = {
++	{ "Message", nullptr },
++	{ nullptr, nullptr }
++};
++
++static const MethodProto messageMethods[] = {
++	{ "new", JewelsMessage::m_new, 0, 0, 400 },
++	{ "dispose", JewelsMessage::m_dispose, 0, 0, 400 },
++	{ "yesorno", JewelsMessage::m_yesOrNo, 1, 1, 400 },
++	{ nullptr, nullptr, 0, 0, 0 }
++};
++
++JewelsMessageObject::JewelsMessageObject(ObjectType type) : Object<JewelsMessageObject>("Message") {
++	_objType = type;
++}
++
++void JewelsMessage::open(ObjectType type, const Common::Path &path) {
++	if (type != kXObj)
++		return;
++	JewelsMessageObject::initMethods(messageMethods);
++	g_lingo->exposeXObject("Message", new JewelsMessageObject(type));
++}
++
++void JewelsMessage::close(ObjectType type) {
++	if (type != kXObj)
++		return;
++	JewelsMessageObject::cleanupMethods();
++	g_lingo->_globalvars["Message"] = Datum();
++}
++
++void JewelsMessage::m_new(int nargs) {
++	g_lingo->dropStack(nargs);
++	g_lingo->push(g_lingo->_state->me);
++}
++
++void JewelsMessage::m_dispose(int nargs) {
++	g_lingo->dropStack(nargs);
++}
++
++// The French v2.00 resource 128 has two buttons, not a cancel choice.
++// Escape must not silently become a decision to discard the saved game.
++class JewelsSaveQuestion : public GUI::MessageDialog {
++public:
++	JewelsSaveQuestion() : GUI::MessageDialog(Common::String("Enregistrer la partie?"),
++		Common::String("OUI"), Common::String("NON")) {}
++	void handleKeyDown(Common::KeyState state) override {
++		if (state.keycode != Common::KEYCODE_ESCAPE)
++			GUI::MessageDialog::handleKeyDown(state);
++	}
++};
++
++void JewelsMessage::m_yesOrNo(int nargs) {
++	if (nargs != 1) {
++		g_lingo->dropStack(nargs);
++		g_lingo->lingoError("Message.mYesOrNo: expected one dialog ID");
++		g_lingo->pushVoid();
++		return;
++	}
++	Datum id = g_lingo->pop();
++	if (id.type != INT || id.u.i != 128 ||
++		Common::String(g_director->getGameId()) != "jewels1" ||
++		g_director->getLanguage() != Common::FR_FRA) {
++		g_lingo->lingoError("Message.mYesOrNo: unsupported dialog or game edition");
++		g_lingo->pushVoid();
++		return;
++	}
++	g_director->_wm->clearHandlingWidgets();
++	JewelsSaveQuestion dialog;
++	int result = dialog.runModal();
++	if (result != GUI::kMessageOK && result != GUI::kMessageAlt) {
++		g_lingo->lingoError("Message.mYesOrNo: dialog interrupted without a choice");
++		g_lingo->pushVoid();
++		return;
++	}
++	// The caller branches on truthiness: affirmative saves; negative does not.
++	const int answer = result == GUI::kMessageOK ? 1 : 0;
++	debug("Message.mYesOrNo: dialog=128 answer=%d", answer);
++	g_lingo->push(Datum(answer));
++}
++
++} // namespace Director
+PATCH
+}
+if message_patch | git apply --check; then
+    message_patch | git apply
+elif ! message_patch | git apply --reverse --check; then
+    echo "JOTOFix Message patch does not match pinned source" >&2
+    exit 1
+fi
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 DWP=false ./configure --disable-all-engines --enable-engine-static=director \
