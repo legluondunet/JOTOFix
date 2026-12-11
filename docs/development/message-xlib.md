@@ -52,3 +52,5 @@ not be modified by the diagnostic itself; avoid overwriting them in the game.
 - Linux runtime tests on a932def: two negative responses recorded, no missing Message handler, clean process exit (status 0) in two consecutive logs. The earlier font-loading errors no longer appear.
 - Two new portable save files were observed in saves/, each approximately 6 KiB. File creation is validated, but restoration of actual progression and the affirmative Message branch have not yet been explicitly confirmed.
 - A single b_do warning occurred around loading. The original loader also passes its end-of-file marker to do(); this is a plausible explanation, not a proven diagnosis. Do not change the Lingo compiler merely to suppress this warning.
+
+- Subsequent user confirmation: saved progression is restored correctly on Linux. The affirmative Message branch remains unconfirmed separately.
