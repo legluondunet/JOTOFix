@@ -75,3 +75,13 @@ All top-level directories are siblings. Required runtime DLLs, if any, belong in
 ## Licensing
 
 The reused code is GPL-3.0-or-later, with component-specific notices. Preserve upstream copyright and license files. Corresponding source for the transitional engine is identified by the immutable revision in engine/source.lock, together with the build scripts in this repository. Before a public release, provide complete corresponding source including any modifications, build scripts and required license notices for bundled dependencies. The final linked project must comply with the applicable GPL terms. The original game data remain the property of their respective rights holders.
+
+## Director runtime diagnostics
+
+The full development artifact includes `runtime-data/` with the original free engine resources (`classicmacfonts.dat`, `macgui.dat`, `translations.dat`, `gui-icons.dat`, `scummremastered.zip`). Keep it beside both executables. The launcher passes it as both extra and theme path. The current build retains debug symbols. If a pure virtual call aborts the engine, capture a backtrace using GDB from the portable directory:
+
+```sh
+gdb -q -batch -ex 'set pagination off' -ex 'break __cxa_pure_virtual' -ex run -ex 'thread apply all bt' --args ./JOTOFixEngine --path=game --config=state/director.ini --savepath=saves --extrapath=runtime-data --themepath=runtime-data director:jewels1 > JOTOFix-backtrace.log 2>&1
+```
+
+Reproduce the exit problem in the game window. The known missing `Message` XObject affects the save confirmation/quit scripts; its implementation and the cause of the C++ abort are not resolved by packaging resources.

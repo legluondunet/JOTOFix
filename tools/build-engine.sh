@@ -20,7 +20,7 @@ test "$(git rev-parse HEAD)" = "$revision"
     --disable-detection-full --enable-gif --disable-mikmod \
     --disable-cloud --disable-libcurl --disable-eventrecorder --disable-tts \
     --disable-mt32emu --disable-lua --disable-nuked-opl --disable-discord \
-    --disable-sdlnet --enable-optimizations
+    --disable-sdlnet --enable-debug --enable-optimizations
 case "$(uname -s)" in
     MINGW*|MSYS*|UCRT*) exe=JOTOFixEngine.exe ;;
     *) exe=JOTOFixEngine ;;
@@ -29,5 +29,11 @@ make -j"${JOBS:-$(getconf _NPROCESSORS_ONLN)}" EXECUTABLE="$exe"
 mkdir -p "$root/build/engine"
 cp "$exe" "$root/build/engine/"
 cp COPYING COPYRIGHT "$root/build/engine/"
+# These upstream resources are required by the retained MacGUI and fallback UI.
+mkdir -p "$root/build/engine/runtime-data"
+cp dists/engine-data/classicmacfonts.dat dists/engine-data/macgui.dat \
+   gui/themes/translations.dat gui/themes/gui-icons.dat gui/themes/scummremastered.zip \
+   "$root/build/engine/runtime-data/"
+# Keep DWARF symbols in development builds for reproducible crash backtraces.
 "$root/build/engine/$exe" --version
 "$root/build/engine/$exe" --list-engines

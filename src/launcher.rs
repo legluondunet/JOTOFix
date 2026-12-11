@@ -69,6 +69,13 @@ pub fn launch() -> io::Result<u8> {
         .arg(option("--config=", &config))
         .arg(option("--savepath=", &saves))
         .arg("director:jewels1");
+    let resources = root.join("runtime-data");
+    if resources.is_dir() {
+        command.arg(option("--extrapath=", &resources));
+        command.arg(option("--themepath=", &resources));
+    } else {
+        eprintln!("JOTOFix: runtime-data/ missing; engine may use fallback graphics and fonts");
+    }
     println!("Starting native Director runtime");
     let status = crate::logging::run_engine(&mut command)?;
     println!("engine_exit={status}");
