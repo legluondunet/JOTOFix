@@ -242,6 +242,58 @@ elif ! message_patch | git apply --reverse --check; then
     echo "JOTOFix Message patch does not match pinned source" >&2
     exit 1
 fi
+# Development-only sound lookup diagnostics (no changes to resource selection).
+sound_probe_patch() {
+    cat <<'PATCH'
+diff --git a/engines/director/sound.cpp b/engines/director/sound.cpp
+--- a/engines/director/sound.cpp
++++ b/engines/director/sound.cpp
+@@ -35,5 +35,6 @@
+ 
+ #include "director/director.h"
+-#include "director/movie.h"
++#include "director/movie.h"
++#include "director/cast.h"
+ #include "director/sound.h"
+ #include "director/window.h"
+@@ -159,5 +160,13 @@
+ }
+ 
+-void DirectorSound::playCastMember(CastMemberID memberID, int soundChannel, bool forPuppet) {
++// Observe the cast table without loading resources or changing playback.
++static const char *soundCandidateType(Cast *cast, int member) {
++	if (!cast || !cast->_loadedCast || !cast->_loadedCast->contains(member))
++		return "missing";
++	CastMember *candidate = cast->_loadedCast->getVal(member);
++	return candidate ? castType2str(candidate->_type) : "missing";
++}
++
++void DirectorSound::playCastMember(CastMemberID memberID, int soundChannel, bool forPuppet) {
+ 	if (!assertChannel(soundChannel))
+ 		return;
+@@ -186,5 +195,13 @@
+ 		}
+ 	} else {
+-		CastMember *soundCast = _window->getCurrentMovie()->getCastMember(memberID);
++		Movie *movie = _window->getCurrentMovie();
++		CastMember *soundCast = movie->getCastMember(memberID);
++		if (!soundCast || soundCast->_type != kCastSound) {
++			debug(1, "JOTO sound lookup: movie=%s member=%d lib=%d channel=%d puppet=%d resolved=%s requested=%s shared=%s",
++				movie->getMacName().c_str(), memberID.member, memberID.castLib, soundChannel, (int)forPuppet,
++				soundCast ? castType2str(soundCast->_type) : "missing",
++				soundCandidateType(movie->getCast(memberID), memberID.member),
++				soundCandidateType(movie->getSharedCast(), memberID.member));
++		}
+ 		if (soundCast) {
+ 			if (soundCast->_type != kCastSound) {
+PATCH
+}
+if sound_probe_patch | git apply --check; then
+    sound_probe_patch | git apply
+elif ! sound_probe_patch | git apply --reverse --check; then
+    echo "JOTOFix sound probe patch does not match pinned source" >&2
+    exit 1
+fi
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 DWP=false ./configure --disable-all-engines --enable-engine-static=director \
