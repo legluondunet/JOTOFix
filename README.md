@@ -10,15 +10,15 @@ One executable and an original user-supplied ISO. The program will identify the 
 
 The initial prototype inspects ISO9660 images; extraction and launch are not implemented yet. The initial reference edition is French Windows v2.00. Filenames alone do not authenticate an edition.
 
-Build with a C++17 compiler, CMake and libarchive development headers:
+Build with Rust 1.70 or later and Cargo. The inspection prototype has no external Cargo or native library dependencies:
 
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel
-./build/JOTOFix --inspect-iso /path/to/JEWELS.iso
+cargo test --locked
+cargo build --release --locked
+./target/release/JOTOFix --inspect-iso /path/to/JEWELS.iso
 ```
 
-With no arguments, the prototype looks for exactly one ISO beside the executable. Use an explicit ISO path otherwise. The developer build may use shared libarchive; a self-contained release is a future goal.
+With no arguments, the prototype looks for exactly one ISO beside the executable. Use an explicit ISO path otherwise. The reader currently uses the ISO9660 primary volume, with 2048-byte logical blocks. Joliet and Rock Ridge alternate names, raw BIN images and multi-extent files are not supported. It is read-only. The game runtime and its eventual packaging remain separate future work.
 
 ## Roadmap
 
