@@ -242,13 +242,61 @@ elif ! message_patch | git apply --reverse --check; then
     echo "JOTOFix Message patch does not match pinned source" >&2
     exit 1
 fi
-# Development-only sound lookup diagnostics (no changes to resource selection).
-sound_probe_patch() {
+# Keep shared audio channels but resolve cast members in the issuing movie.
+sound_context_patch() {
     cat <<'PATCH'
+diff --git a/engines/director/sound.h b/engines/director/sound.h
+--- a/engines/director/sound.h
++++ b/engines/director/sound.h
+@@ -38,7 +38,9 @@
+ 
+ namespace Director {
+ 
+-class AudioDecoder;
++class AudioDecoder;
++class Window;
++class Movie;
+ 
+ struct FadeParams {
+ 	int startVol;
+@@ -150,7 +152,12 @@
+ 
+ 	// a non-zero sound ID if the channel is a puppet. i.e. it's controlled by lingo
+ 	SoundID puppet;
+-	bool newPuppet;
++	bool newPuppet;
++	// The stage owns the channels; member numbers belong to the issuing movie.
++	Window *puppetWindow = nullptr;
++	Movie *puppetMovie = nullptr;
++	Window *castWindow = nullptr;
++	Movie *castMovie = nullptr;
+ 
+ 	// this indicate whether the sound is playing across the movie. Because the cast name may be the same while the actual sounds are changing.
+ 	// And we will override the sound when ever the sound is changing. thus we use a flag to indicate whether the movie is changed.
+@@ -191,14 +198,15 @@
+ 	void playFile(Common::String filename, int soundChannel);
+ 	void playMCI(Audio::AudioStream &stream, uint32 from, uint32 to);
+ 	void playStream(Audio::AudioStream &stream, int soundChannel);
+-	void playSound(SoundID soundId, int soundChannel, bool forPuppet = false);
++	void playSound(SoundID soundId, int soundChannel, bool forPuppet = false, Window *sourceWindow = nullptr);
+-	void playCastMember(CastMemberID memberID, int soundChannel, bool forPuppet = false);
++	void playCastMember(CastMemberID memberID, int soundChannel, bool forPuppet = false, Window *sourceWindow = nullptr);
+ 	void playExternalSound(uint16 menu, uint16 submenu, int soundChannel);
+ 	void playFPlaySound(const Common::Array<Common::String> &fplayList);
+ 	void playFPlaySound();
+ 	void setSoundEnabled(bool enabled);
+ 	void systemBeep();
+-	void changingMovie();
++	void changingMovie();
++	void forgetCastSource(Window *sourceWindow);
+ 
+ 	void loadSampleSounds(uint type);
+ 	void unloadSampleSounds();
 diff --git a/engines/director/sound.cpp b/engines/director/sound.cpp
 --- a/engines/director/sound.cpp
 +++ b/engines/director/sound.cpp
-@@ -35,5 +35,6 @@
+@@ -34,7 +34,8 @@
+ #include "audio/decoders/aiff.h"
  
  #include "director/director.h"
 -#include "director/movie.h"
@@ -256,11 +304,33 @@ diff --git a/engines/director/sound.cpp b/engines/director/sound.cpp
 +#include "director/cast.h"
  #include "director/sound.h"
  #include "director/window.h"
-@@ -159,5 +160,13 @@
+ #include "director/castmember/sound.h"
+@@ -147,10 +148,17 @@
+ 	_channels[soundChannel]->fromLastMovie = false;
+ }
+ 
+-void DirectorSound::playSound(SoundID soundID, int soundChannel, bool forPuppet) {
++// The pointers identify a movie that is still owned by a registered window.
++static Movie *liveSoundMovie(Window *window, Movie *movie) {
++	if (!window || !movie || !g_director->isWindowRegistered(window) || window->getCurrentMovie() != movie)
++		return nullptr;
++	return movie;
++}
++
++void DirectorSound::playSound(SoundID soundID, int soundChannel, bool forPuppet, Window *sourceWindow) {
+ 	switch (soundID.type) {
+ 	case kSoundCast:
+-		playCastMember(CastMemberID(soundID.u.cast.member, soundID.u.cast.castLib), soundChannel, forPuppet);
++		playCastMember(CastMemberID(soundID.u.cast.member, soundID.u.cast.castLib), soundChannel, forPuppet, sourceWindow);
+ 		break;
+ 	case kSoundExternal:
+ 		playExternalSound(soundID.u.external.menu, soundID.u.external.submenu, soundChannel);
+@@ -158,7 +166,15 @@
+ 	}
  }
  
 -void DirectorSound::playCastMember(CastMemberID memberID, int soundChannel, bool forPuppet) {
-+// Observe the cast table without loading resources or changing playback.
++// Look at the cast table without loading a second resource for diagnostics.
 +static const char *soundCandidateType(Cast *cast, int member) {
 +	if (!cast || !cast->_loadedCast || !cast->_loadedCast->contains(member))
 +		return "missing";
@@ -268,14 +338,19 @@ diff --git a/engines/director/sound.cpp b/engines/director/sound.cpp
 +	return candidate ? castType2str(candidate->_type) : "missing";
 +}
 +
-+void DirectorSound::playCastMember(CastMemberID memberID, int soundChannel, bool forPuppet) {
++void DirectorSound::playCastMember(CastMemberID memberID, int soundChannel, bool forPuppet, Window *sourceWindow) {
  	if (!assertChannel(soundChannel))
  		return;
-@@ -186,5 +195,13 @@
+ 
+@@ -185,7 +201,18 @@
+ 			setLastPlayedSound(soundChannel, SoundID(), false);
  		}
  	} else {
 -		CastMember *soundCast = _window->getCurrentMovie()->getCastMember(memberID);
-+		Movie *movie = _window->getCurrentMovie();
++		Window *origin = sourceWindow ? sourceWindow : _window;
++		Movie *movie = origin->getCurrentMovie();
++		if (!movie)
++			return;
 +		CastMember *soundCast = movie->getCastMember(memberID);
 +		if (!soundCast || soundCast->_type != kCastSound) {
 +			debug(1, "JOTO sound lookup: movie=%s member=%d lib=%d channel=%d puppet=%d resolved=%s requested=%s shared=%s",
@@ -286,12 +361,191 @@ diff --git a/engines/director/sound.cpp b/engines/director/sound.cpp
 +		}
  		if (soundCast) {
  			if (soundCast->_type != kCastSound) {
+ 				warning("DirectorSound::playCastMember: attempted to play a non-SoundCastMember %s", memberID.asString().c_str());
+@@ -195,7 +222,8 @@
+ 
+ 				// For a non-puppet sound, if the sound is the same ID as the last
+ 				// played, do nothing.
+-				if (!forPuppet && isLastPlayedSound(soundChannel, memberID))
++				if (!forPuppet && _channels[soundChannel]->castWindow == origin &&
++					_channels[soundChannel]->castMovie == movie && isLastPlayedSound(soundChannel, memberID))
+ 					return;
+ 
+ 				if (!forPuppet && looping) {
+@@ -225,7 +253,11 @@
+ 					_channels[soundChannel]->loopPtr = nullptr;
+ 				playStream(*as, soundChannel);
+ 				debugC(5, kDebugSound, "DirectorSound::playCastMember(): playing cast ID %s, channel %d, looping %d, stopOnZero %d, forPuppet %d, volume %d", memberID.asString().c_str(), soundChannel, looping, stopOnZero, forPuppet, _channels[soundChannel]->volume);
+-				setLastPlayedSound(soundChannel, memberID, stopOnZero);
++				setLastPlayedSound(soundChannel, memberID, stopOnZero);
++				_channels[soundChannel]->castWindow = origin;
++				_channels[soundChannel]->castMovie = movie;
++				debug(1, "JOTO sound playback: movie=%s member=%d lib=%d channel=%d puppet=%d",
++					movie->getMacName().c_str(), memberID.member, memberID.castLib, soundChannel, (int)forPuppet);
+ 			}
+ 		} else {
+ 			warning("DirectorSound::playCastMember: couldn't find %s", memberID.asString().c_str());
+@@ -498,7 +530,8 @@
+ 			const SoundID &lastPlayedSound = it._value->lastPlayedSound;
+ 			if (lastPlayedSound.type == kSoundCast) {
+ 				CastMemberID memberID(lastPlayedSound.u.cast.member, lastPlayedSound.u.cast.castLib);
+-				CastMember *soundCast = _window->getCurrentMovie()->getCastMember(memberID);
++				Movie *movie = liveSoundMovie(it._value->castWindow, it._value->castMovie);
++				CastMember *soundCast = movie ? movie->getCastMember(memberID) : nullptr;
+ 				if (soundCast && soundCast->_type == kCastSound && static_cast<SoundCastMember *>(soundCast)->_looping) {
+ 					_mixer->loopChannel(it._value->handle);
+ 				}
+@@ -511,7 +544,24 @@
+ 	unloadSampleSounds(); // TODO: we can possibly keep this between movies
+ }
+ 
+-void DirectorSound::setLastPlayedSound(int soundChannel, SoundID soundId, bool stopOnZero) {
++void DirectorSound::forgetCastSource(Window *sourceWindow) {
++	for (auto &it : _channels) {
++		SoundChannel *channel = it._value;
++		if (channel->puppetWindow == sourceWindow)
++			disablePuppetSound(it._key);
++		if (channel->castWindow == sourceWindow) {
++			channel->castWindow = nullptr;
++			channel->castMovie = nullptr;
++			channel->fromLastMovie = true;
++			channel->movieChanged = true;
++		}
++	}
++}
++
++void DirectorSound::setLastPlayedSound(int soundChannel, SoundID soundId, bool stopOnZero) {
++	_channels[soundChannel]->castWindow = nullptr;
++	_channels[soundChannel]->castMovie = nullptr;
++	_channels[soundChannel]->lastCuePointIndex = -1;
+ 	_channels[soundChannel]->lastPlayedSound = soundId;
+ 	_channels[soundChannel]->stopOnZero = stopOnZero;
+ 	_channels[soundChannel]->movieChanged = false;
+@@ -585,7 +635,12 @@
+ 	} else {
+ 		// soundId is non-zero, set the puppet sound value to that.
+ 		_channels[soundChannel]->newPuppet = true;
+-		_channels[soundChannel]->puppet = soundId;
++		_channels[soundChannel]->puppet = soundId;
++		Window *origin = g_director->getCurrentWindow();
++		if (!origin)
++			origin = _window;
++		_channels[soundChannel]->puppetWindow = origin;
++		_channels[soundChannel]->puppetMovie = origin->getCurrentMovie();
+ 		_channels[soundChannel]->stopOnZero = true;
+ 	}
+ }
+@@ -594,7 +649,10 @@
+ 	if (!assertChannel(soundChannel))
+ 		return;
+ 
+-	_channels[soundChannel]->puppet = SoundID();
++	_channels[soundChannel]->puppet = SoundID();
++	_channels[soundChannel]->newPuppet = false;
++	_channels[soundChannel]->puppetWindow = nullptr;
++	_channels[soundChannel]->puppetMovie = nullptr;
+ }
+ 
+ void DirectorSound::playPuppetSound(int soundChannel) {
+@@ -608,7 +666,13 @@
+ 	debugC(5, kDebugSound, "DirectorSound::playPuppetSound(): playing on channel %d", soundChannel);
+ 
+ 	_channels[soundChannel]->newPuppet = false;
+-	playSound(_channels[soundChannel]->puppet, soundChannel, true);
++	SoundChannel *channel = _channels[soundChannel];
++	if (channel->puppet.type == kSoundCast && !liveSoundMovie(channel->puppetWindow, channel->puppetMovie)) {
++		debug(1, "JOTO sound lookup: queued sound source no longer active, channel=%d", soundChannel);
++		disablePuppetSound(soundChannel);
++		return;
++	}
++	playSound(channel->puppet, soundChannel, true, channel->puppetWindow);
+ }
+ 
+ void DirectorSound::playFPlaySound() {
+@@ -761,10 +825,13 @@
+ 		const SoundID &lastPlayedSound = channel->lastPlayedSound;
+ 		if (lastPlayedSound.type == kSoundCast) {
+ 			CastMemberID memberID(lastPlayedSound.u.cast.member, lastPlayedSound.u.cast.castLib);
+-			SoundCastMember *soundCast = (SoundCastMember *)_window->getCurrentMovie()->getCastMember(memberID);
+-
+-			if (!soundCast)
+-				continue;
++			Movie *movie = liveSoundMovie(channel->castWindow, channel->castMovie);
++			if (!movie)
++				continue;
++			CastMember *member = movie->getCastMember(memberID);
++			if (!member || member->_type != kCastSound)
++				continue;
++			SoundCastMember *soundCast = static_cast<SoundCastMember *>(member);
+ 
+ 			if (soundCast->_cuePoints.empty())
+ 				continue;
+@@ -782,7 +849,7 @@
+ 
+ 				debugC(5, kDebugSound, "DirectorSound::processCuePoints(): cue point %d reached on channel %d", cuePoint, it._key);
+ 
+-				_window->getCurrentMovie()->processEvent(kEventCuePassed, i);
++				movie->processEvent(kEventCuePassed, i);
+ 
+ 				channel->lastCuePointIndex = i;
+ 			}
+diff --git a/engines/director/score.cpp b/engines/director/score.cpp
+--- a/engines/director/score.cpp
++++ b/engines/director/score.cpp
+@@ -1878,7 +1878,7 @@
+ 		if (_currentFrame->_mainChannels.soundType1 >= kMinSampledMenu && _currentFrame->_mainChannels.soundType1 <= kMaxSampledMenu) {
+ 			sound->playExternalSound(_currentFrame->_mainChannels.soundType1, _currentFrame->_mainChannels.sound1.member, 1);
+ 		} else {
+-			sound->playCastMember(sound1, 1);
++			sound->playCastMember(sound1, 1, false, _window);
+ 		}
+ 	}
+ 
+@@ -1888,7 +1888,7 @@
+ 		if (_currentFrame->_mainChannels.soundType2 >= kMinSampledMenu && _currentFrame->_mainChannels.soundType2 <= kMaxSampledMenu) {
+ 			sound->playExternalSound(_currentFrame->_mainChannels.soundType2, _currentFrame->_mainChannels.sound2.member, 2);
+ 		} else {
+-			sound->playCastMember(sound2, 2);
++			sound->playCastMember(sound2, 2, false, _window);
+ 		}
+ 	}
+ 
+diff --git a/engines/director/window.cpp b/engines/director/window.cpp
+--- a/engines/director/window.cpp
++++ b/engines/director/window.cpp
+@@ -638,8 +638,9 @@
+ 	if (_currentMovie) {
+ 		debug(0, "@@@@   Unloading movie '%s' in '%s'", utf8ToPrintable(_currentMovie->getMacName()).c_str(), _currentPath.c_str());
+ 
+-		delete _currentMovie;
+-		_currentMovie = nullptr;
++		getSoundManager()->forgetCastSource(this);
++		delete _currentMovie;
++		_currentMovie = nullptr;
+ 	}
+ 
+ 	Common::SharedPtr<Archive> mov = g_director->openArchive(archivePath);
+diff --git a/engines/director/director.cpp b/engines/director/director.cpp
+--- a/engines/director/director.cpp
++++ b/engines/director/director.cpp
+@@ -221,8 +221,9 @@
+ 			return;
+ 	}
+ 	window->setVisible(false, true);
+-	window->getSoundManager()->stopSound();
+-	_windowsToForget.push_back(window);
++	window->getSoundManager()->stopSound();
++	window->getSoundManager()->forgetCastSource(window);
++	_windowsToForget.push_back(window);
+ }
+ 
+ bool DirectorEngine::isWindowRegistered(Window *window) const {
 PATCH
 }
-if sound_probe_patch | git apply --check; then
-    sound_probe_patch | git apply
-elif ! sound_probe_patch | git apply --reverse --check; then
-    echo "JOTOFix sound probe patch does not match pinned source" >&2
+if sound_context_patch | git apply --check; then
+    sound_context_patch | git apply
+elif ! sound_context_patch | git apply --reverse --check; then
+    echo "JOTOFix sound context patch does not match pinned source" >&2
     exit 1
 fi
 # Keep debug info in the executable itself (no unpackaged .dwo files).
