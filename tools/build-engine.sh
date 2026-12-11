@@ -32,6 +32,7 @@ cp COPYING COPYRIGHT "$root/build/engine/"
 # These upstream resources are required by the retained MacGUI and fallback UI.
 mkdir -p "$root/build/engine/runtime-data"
 cp dists/engine-data/classicmacfonts.dat dists/engine-data/macgui.dat \
+   dists/engine-data/fonts.dat \
    gui/themes/translations.dat gui/themes/gui-icons.dat gui/themes/scummremastered.zip \
    "$root/build/engine/runtime-data/"
 # Keep DWARF symbols in development builds for reproducible crash backtraces.
