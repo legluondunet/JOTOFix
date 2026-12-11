@@ -1,10 +1,26 @@
 name: Build installer only
 
 on:
+  push:
+    branches:
+      - '**'
+    paths:
+      - 'src/**'
+      - 'data/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'build.rs'
+      - 'rust-toolchain*'
+      - '.cargo/**'
+      - '.github/workflows/installer.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: jotofix-installer-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   installer:

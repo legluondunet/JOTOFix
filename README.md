@@ -18,7 +18,7 @@ The development artifacts contain a Rust ISO inspector and a separate native JOT
 
 ### Test the baseline
 
-Use **Actions → Build JOTOFix → Run workflow** to build both platforms manually. Extract the matching development artifact. Point the engine at a directory containing your own original CD files:
+The full **Build JOTOFix** workflow runs automatically on branch pushes affecting the engine source lock, engine build/package scripts or its workflow configuration. It can also be started manually from Actions → Build JOTOFix → Run workflow. Extract the matching development artifact. Point the engine at a directory containing your own original CD files:
 
 Linux:
 ```sh
@@ -39,7 +39,7 @@ Windows:
 
 The experimental installer accepts an explicit ISO. `--plan-install JEWELS.iso` checks the French Windows v2.00 reference inventory without writing anything; `--install-only JEWELS.iso` extracts the selected files into game/ beside the installer, through a fresh staging directory. Existing installations are not overwritten. The inventory is based on the original CD file paths and sizes (not cryptographic edition authentication). Original JEWELS.EXE and original game DLLs remain data for the Director engine and are never executed. Apple QuickTime, legacy drivers, the demo directory and legacy setup executables are excluded. The extracted directory has not yet been validated in gameplay. Use `JOTOFixEngine --path=game --detect` and `JOTOFixEngine --path=game` for the next tests. The Rust inspector reads ISO9660 primary and Joliet volume records (2048-byte blocks), preferring the highest available Joliet level. Exact aliases of the same extent/type/size are accepted; conflicting records are rejected with detailed paths and extents. Rock Ridge alternate names are not yet supported. It does not execute original binaries. The prior NE import diagnostic is retained as a development tool. Win16 runtime selection is removed from the launcher because it is no longer the intended architecture.
 
-For quick installer tests only, use **Actions → Build installer only → Run workflow**. This produces the current Rust executable without rebuilding the C++ engine. Use `--version` to confirm the build revision and `--help` to verify available options.
+The **Build installer only** workflow runs automatically on branch pushes affecting Rust sources, reference data, Cargo configuration or its own workflow configuration. Manual runs remain available from Actions → Build installer only → Run workflow. Documentation-only changes trigger neither build. Each workflow cancels its own superseded runs on the same branch. This produces the current Rust executable without rebuilding the C++ engine. Use `--version` to confirm the build revision and `--help` to verify available options.
 
 ## Planned portable layout
 

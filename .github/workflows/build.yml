@@ -1,6 +1,14 @@
 name: Build JOTOFix
 
 on:
+  push:
+    branches:
+      - '**'
+    paths:
+      - 'engine/**'
+      - 'tools/build-engine.sh'
+      - 'tools/package-engine-windows.sh'
+      - '.github/workflows/build.yml'
   workflow_dispatch:
 
 permissions:
