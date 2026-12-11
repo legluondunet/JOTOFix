@@ -1,0 +1,151 @@
+//! Explicit reference-CD extraction. Original executable/DLL files are data only.
+use crate::iso;
+use std::collections::BTreeMap;
+use std::env;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+
+const REFERENCE: &str = include_str!("../data/fr-v2-inventory.tsv");
+
+fn invalid(message: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message.into())
+}
+
+fn plan<'a>(entries: &'a [iso::Entry], manifest: &str) -> io::Result<Vec<(&'a iso::Entry, String)>> {
+    let index: BTreeMap<_, _> = entries.iter()
+        .map(|entry| (entry.path.to_ascii_lowercase(), entry)).collect();
+    let mut result = Vec::new();
+    let mut missing = Vec::new();
+    for line in manifest.lines() {
+        let (path, size) = line.split_once('\t').ok_or_else(|| invalid("Invalid built-in inventory"))?;
+        let size = size.parse::<u32>().map_err(|_| invalid("Invalid built-in size"))?;
+        match index.get(path) {
+            Some(entry) if entry.size == size => result.push((*entry, path.to_owned())),
+            Some(entry) => missing.push(format!("{path}: expected {size} bytes, found {}", entry.size)),
+            None => missing.push(format!("{path}: missing")),
+        }
+    }
+    if !missing.is_empty() {
+        return Err(invalid(format!("French v2.00 inventory mismatch ({} entries):\n{}",
+            missing.len(), missing.join("\n"))));
+    }
+    Ok(result)
+}
+
+fn copy_exact<R: Read + Seek>(reader: &mut R, entry: &iso::Entry, dest: &Path) -> io::Result<()> {
+    reader.seek(SeekFrom::Start(entry.offset))?;
+    let mut file = OpenOptions::new().write(true).create_new(true).open(dest)?;
+    let copied = io::copy(&mut reader.take(u64::from(entry.size)), &mut file)?;
+    if copied != u64::from(entry.size) {
+        return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "Truncated ISO file"));
+    }
+    file.sync_all()?;
+    Ok(())
+}
+
+pub fn install(path: &Path, dry_run: bool) -> io::Result<()> {
+    let mut image = File::open(path)?;
+    let entries = iso::inspect(&mut image)?;
+    let selected = plan(&entries, REFERENCE)?;
+    let total: u64 = selected.iter().map(|(entry, _)| u64::from(entry.size)).sum();
+    println!("reference=FR-Windows-2.00-size-inventory");
+    println!("identity=path_and_size_match_only");
+    println!("selected_files={}\nexcluded_files={}\nselected_bytes={total}",
+        selected.len(), entries.len() - selected.len());
+    println!("apple_quicktime_selected=0");
+    if dry_run {
+        for (entry, path) in selected {
+            println!("{}\t{path}", entry.size);
+        }
+        println!("result=plan_ok");
+        return Ok(());
+    }
+
+    let executable = env::current_exe()?;
+    let root = executable.parent().ok_or_else(|| invalid("Executable directory unavailable"))?;
+    let game = root.join("game");
+    let staging = root.join("game.installing");
+    ensure_absent(&game)?;
+    // Refuse existing staging paths rather than touching an unrelated directory.
+    fs::create_dir(&staging)?;
+    let result = extract(&mut image, &selected, &staging, total)
+        .and_then(|_| {
+            ensure_absent(&game)?;
+            fs::rename(&staging, &game)
+        });
+    if let Err(error) = result {
+        // Only clean the fresh staging directory created by this invocation.
+        if let Err(cleanup) = fs::remove_dir_all(&staging) {
+            eprintln!("Staging cleanup failed: {cleanup}");
+        }
+        return Err(error);
+    }
+    println!("\nresult=install_ok\ninstall_path={}", game.display());
+    println!("Original NE files are retained as data, not executed.");
+    Ok(())
+}
+
+fn ensure_absent(path: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Err(io::Error::new(io::ErrorKind::AlreadyExists,
+            format!("Refusing to overwrite {}", path.display()))),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+fn extract<R: Read + Seek>(image: &mut R, selected: &[(&iso::Entry, String)],
+    staging: &Path, total: u64) -> io::Result<()> {
+    let mut done = 0u64;
+    for (index, (entry, relative)) in selected.iter().enumerate() {
+        // Paths are supplied by the built-in reference inventory, not arbitrary ISO names.
+        let dest: PathBuf = staging.join(relative);
+        fs::create_dir_all(dest.parent().ok_or_else(|| invalid("Missing destination parent"))?)?;
+        copy_exact(image, entry, &dest)?;
+        done += u64::from(entry.size);
+        let percent = if total == 0 { 100 } else { done * 100 / total };
+        println!("[{percent:3}%] {}/{} {relative}", index + 1, selected.len());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    fn item(path: &str, size: u32) -> iso::Entry {
+        iso::Entry { path: path.into(), size, offset: 2 }
+    }
+
+    #[test]
+    fn only_manifest_entries_selected_case_insensitively() {
+        let entries = [item("JEWELS.EXE", 3), item("QTIME/BIN/QTIM.DLL", 5),
+            item("VIDEO/MOVIE1.CMV", 7)];
+        let selected = plan(&entries, "jewels.exe\t3\nvideo/movie1.cmv\t7\n").unwrap();
+        assert_eq!(selected.len(), 2);
+        assert_eq!(selected[0].1, "jewels.exe");
+    }
+
+    #[test]
+    fn mismatch_rejected_before_extraction() {
+        let entries = [item("JEWELS.EXE", 4)];
+        assert!(plan(&entries, "jewels.exe\t3\n").is_err());
+        assert!(plan(&entries, "cipher/navload.dxr\t5\n").is_err());
+    }
+
+    #[test]
+    fn extraction_exact_and_no_overwrite() {
+        let dir = env::temp_dir().join(format!("jotofix-test-{}-{}",
+            std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        fs::create_dir(&dir).unwrap();
+        let dest = dir.join("sample.bin");
+        let mut reader = Cursor::new(b"xxabcTAIL");
+        let entry = item("sample.bin", 3);
+        copy_exact(&mut reader, &entry, &dest).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"abc");
+        assert!(copy_exact(&mut reader, &entry, &dest).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

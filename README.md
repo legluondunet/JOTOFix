@@ -37,7 +37,7 @@ Windows:
 .\JOTOFixEngine.exe --path="D:\\"
 ```
 
-Installation from ISO is not implemented yet. The Rust inspector reads ISO9660 primary volume records (2048-byte blocks). It does not execute original binaries. The prior NE import diagnostic is retained as a development tool. Win16 runtime selection is removed from the launcher because it is no longer the intended architecture.
+The experimental installer accepts an explicit ISO. `--plan-install JEWELS.iso` checks the French Windows v2.00 reference inventory without writing anything; `--install-only JEWELS.iso` extracts the selected files into game/ beside the installer, through a fresh staging directory. Existing installations are not overwritten. The inventory is based on the original CD file paths and sizes (not cryptographic edition authentication). Original JEWELS.EXE and original game DLLs remain data for the Director engine and are never executed. Apple QuickTime, legacy drivers, the demo directory and legacy setup executables are excluded. The extracted directory has not yet been validated in gameplay. Use `JOTOFixEngine --path=game --detect` and `JOTOFixEngine --path=game` for the next tests. The Rust inspector reads ISO9660 primary volume records (2048-byte blocks). It does not execute original binaries. The prior NE import diagnostic is retained as a development tool. Win16 runtime selection is removed from the launcher because it is no longer the intended architecture.
 
 ## Planned portable layout
 

@@ -9,3 +9,5 @@
 *.log
 *.exe
 JOTOFix.ini
+
+/game.installing/

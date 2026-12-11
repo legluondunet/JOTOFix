@@ -1,4 +1,5 @@
 mod iso;
+mod install;
 mod ne;
 
 use std::env;
@@ -104,11 +105,13 @@ fn run() -> io::Result<u8> {
             Ok(0)
         }
         [arg] if arg == "--help" => {
-            println!("Usage: JOTOFix [--inspect-iso PATH | --inspect-imports PATH | --version | --help]");
+            println!("Usage: JOTOFix [--inspect-iso PATH | --inspect-imports PATH | --plan-install PATH | --install-only PATH | --version | --help]");
             Ok(0)
         }
         [arg, path] if arg == "--inspect-iso" => inspect_iso(Path::new(path)),
         [arg, path] if arg == "--inspect-imports" => inspect_imports(Path::new(path)),
+        [arg, path] if arg == "--plan-install" => { install::install(Path::new(path), true)?; Ok(0) }
+        [arg, path] if arg == "--install-only" => { install::install(Path::new(path), false)?; Ok(0) }
         _ => Err(io::Error::new(io::ErrorKind::InvalidInput, "Invalid arguments. See --help.")),
     }
 }
