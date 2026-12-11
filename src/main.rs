@@ -26,11 +26,11 @@ fn find_iso() -> io::Result<PathBuf> {
 
 fn inspect_iso(path: &Path) -> io::Result<u8> {
     let files = iso::inspect(&mut File::open(path)?)?;
-    println!("ISO: {}", path.display());
+    println!("ISO: {}\nInventory columns: size, path, byte offset", path.display());
     let (mut dxr, mut cmv, mut mov) = (0, 0, 0);
     let (mut jewels, mut navload, mut movieidx, mut catplayr) = (false, false, false, false);
     for entry in &files {
-        println!("{}\t{}", entry.size, entry.path);
+        println!("{}\t{}\t{}", entry.size, entry.path, entry.offset);
         let relative = entry.path.to_ascii_lowercase();
         let base = relative.rsplit('/').next().unwrap_or(&relative);
         dxr += usize::from(base.ends_with(".dxr"));

@@ -91,7 +91,8 @@ struct Scanner<'a, R> {
     volume_size: u64,
     directories: HashSet<(u32, u32)>,
     encoding: Encoding,
-    paths: HashMap<String, (String, Record)>,
+    paths: HashMap<String, Vec<Record>>,
+    entry_count: usize,
     files: Vec<Entry>,
 }
 
@@ -133,21 +134,23 @@ impl<R: Read + Seek> Scanner<'_, R> {
             let name = file_name(raw, self.encoding)?;
             let path = if parent.is_empty() { name } else { format!("{parent}/{name}") };
             let key = path.to_ascii_lowercase();
-            let raw_name = format!("{raw:?}");
             let offset = self.check_extent(child)?;
-            if let Some((previous, existing)) = self.paths.get(&key) {
-                if *existing == child {
-                    // Two records for exactly the same bytes/type are harmless.
-                    continue;
-                }
-                return Err(invalid(&format!(
-                    "Conflicting ISO path ({:?}): {path}; first identifier={previous}, extent={}, size={}; second identifier={raw_name}, extent={}, size={}",
-                    self.encoding, existing.extent, existing.size, child.extent, child.size)));
-            }
-            if self.paths.len() >= MAX_ENTRIES {
+            self.entry_count += 1;
+            if self.entry_count > MAX_ENTRIES {
                 return Err(invalid("ISO directory entry limit exceeded"));
             }
-            self.paths.insert(key, (raw_name, child));
+            let candidates = self.paths.entry(key).or_default();
+            if candidates.contains(&child) {
+                continue;
+            }
+            if !candidates.is_empty() {
+                if child.directory || candidates.iter().any(|r| r.directory) {
+                    return Err(invalid(&format!("Conflicting ISO directory path: {path}")));
+                }
+                // File aliases may have different sizes/extents on old CDs.
+                // Keep all candidates; installation resolves against its reference inventory.
+            }
+            candidates.push(child);
             if child.directory {
                 self.walk(child, &path, depth + 1)?;
             } else {
@@ -204,10 +207,10 @@ pub fn inspect<R: Read + Seek>(reader: &mut R) -> io::Result<Vec<Entry>> {
     };
     let mut scanner = Scanner {
         reader, volume_size, encoding, directories: HashSet::new(),
-        paths: HashMap::new(), files: Vec::new(),
+        paths: HashMap::new(), entry_count: 0, files: Vec::new(),
     };
     scanner.walk(root, "", 0)?;
-    scanner.files.sort_by(|a, b| a.path.cmp(&b.path));
+    scanner.files.sort_by(|a, b| a.path.cmp(&b.path).then(a.size.cmp(&b.size)).then(a.offset.cmp(&b.offset)));
     Ok(scanner.files)
 }
 
@@ -286,7 +289,7 @@ mod tests {
     }
 
     #[test]
-    fn identical_alias_is_accepted_but_conflict_is_reported() {
+    fn identical_alias_is_deduplicated_but_distinct_extents_are_retained() {
         let mut iso = image();
         let records = [
             make_record(&[0], 20, 2048, true),
@@ -299,9 +302,10 @@ mod tests {
         let last = make_record(b"JEWELS.EXE;2", 23, 100, false);
         let at = 20*2048+records.len()-last.len();
         iso[at..at+last.len()].copy_from_slice(&last);
-        let err = inspect(&mut Cursor::new(iso)).unwrap_err();
-        assert!(err.to_string().contains("Conflicting ISO path"));
-        assert!(err.to_string().contains("JEWELS.EXE"));
+        let files = inspect(&mut Cursor::new(iso)).unwrap();
+        assert_eq!(files.len(), 2);
+        assert!(files.iter().all(|f| f.path == "JEWELS.EXE"));
+        assert_ne!(files[0].offset, files[1].offset);
     }
 
     #[test]

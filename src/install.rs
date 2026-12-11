@@ -13,16 +13,31 @@ fn invalid(message: impl Into<String>) -> io::Error {
 }
 
 fn plan<'a>(entries: &'a [iso::Entry], manifest: &str) -> io::Result<Vec<(&'a iso::Entry, String)>> {
-    let index: BTreeMap<_, _> = entries.iter()
-        .map(|entry| (entry.path.to_ascii_lowercase(), entry)).collect();
+    let mut index: BTreeMap<String, Vec<&iso::Entry>> = BTreeMap::new();
+    for entry in entries {
+        index.entry(entry.path.to_ascii_lowercase()).or_default().push(entry);
+    }
     let mut result = Vec::new();
     let mut missing = Vec::new();
     for line in manifest.lines() {
         let (path, size) = line.split_once('\t').ok_or_else(|| invalid("Invalid built-in inventory"))?;
         let size = size.parse::<u32>().map_err(|_| invalid("Invalid built-in size"))?;
         match index.get(path) {
-            Some(entry) if entry.size == size => result.push((*entry, path.to_owned())),
-            Some(entry) => missing.push(format!("{path}: expected {size} bytes, found {}", entry.size)),
+            Some(candidates) => {
+                let mut matching: Vec<_> = candidates.iter().copied()
+                    .filter(|entry| entry.size == size).collect();
+                matching.sort_by_key(|entry| entry.offset);
+                matching.dedup_by_key(|entry| entry.offset);
+                let details = candidates.iter().map(|entry|
+                    format!("{} bytes at offset {}", entry.size, entry.offset))
+                    .collect::<Vec<_>>().join(", ");
+                match matching.as_slice() {
+                    [entry] => result.push((*entry, path.to_owned())),
+                    [] => missing.push(format!("{path}: expected {size} bytes, found {details}")),
+                    _ if size == 0 => result.push((matching[0], path.to_owned())),
+                    _ => missing.push(format!("{path}: ambiguous matching extents for {size} bytes ({details})")),
+                }
+            }
             None => missing.push(format!("{path}: missing")),
         }
     }
@@ -126,6 +141,26 @@ mod tests {
         let selected = plan(&entries, "jewels.exe\t3\nvideo/movie1.cmv\t7\n").unwrap();
         assert_eq!(selected.len(), 2);
         assert_eq!(selected[0].1, "jewels.exe");
+    }
+
+    #[test]
+    fn excluded_duplicate_is_ignored_and_required_size_selects_unique_record() {
+        let entries = [
+            item("CIPDEMO/JEWELS.MAP", 482), item("CIPDEMO/JEWELS.MAP", 646),
+            item("CIPHER/JEWELS.MAP", 100), item("CIPHER/JEWELS.MAP", 200),
+        ];
+        let selected = plan(&entries, "cipher/jewels.map\t200\n").unwrap();
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].0.size, 200);
+    }
+
+    #[test]
+    fn ambiguous_required_file_is_rejected() {
+        let entries = [item("JEWELS.EXE", 3), iso::Entry {
+            path: "JEWELS.EXE".into(), size: 3, offset: 100,
+        }];
+        let error = plan(&entries, "jewels.exe\t3\n").unwrap_err();
+        assert!(error.to_string().contains("ambiguous matching extents"));
     }
 
     #[test]
