@@ -10,7 +10,7 @@ with their sound. The log shows completed 640x320 and 108x60 sequences.
 OPEN1 was interrupted during playback, not a reported decoder failure.
 This validates the tested paths, not every sequence on the disc.
 
-## Outstanding: Director cast sounds
+## Director cast sounds — investigation and fix
 
 The separate Director sound subsystem reported missing members and members
 whose type is not SoundCastMember during puzzle 18 and navigation. This is
@@ -36,3 +36,18 @@ IDs requested by the score and Lingo with the loaded cast member types and
 the local/shared cast. Confirm audible missing effects before changing
 playback semantics. Keep the original CD data and private diagnostic logs
 out of the repository.
+
+## Sound context fix — validated on Linux, 2026-12-12
+
+The 5da3121 diagnostic identified 30 failed lookups, all in scrnsz1.dxr:
+4 absent members and 26 palette members instead of sounds. Shared mixer
+channels were incorrectly resolving cast IDs in the stage movie instead
+of the issuing movie. Commit 5423ebd preserves the shared channels but
+tracks the originating window and movie for queued sounds and playback,
+invalidating references when their source changes or is forgotten.
+
+The subsequent filtered runtime log shows 26 successful playback requests
+(jewels.exe: 1; navigate.dxr: 4; stone_18.dxr: 20; credits.dxr: 1), with
+no failed lookup or DirectorSound warning. The user confirmed hearing
+previously missing effects. The tested paths are validated; other puzzles
+and long-running playback remain to be tested. No substitute audio is used.
