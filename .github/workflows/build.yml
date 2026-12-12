@@ -43,7 +43,7 @@ jobs:
       - name: Build pinned static SDL3
         if: matrix.sdl == 3
         run: |
-          sudo apt-get install -y cmake ninja-build libasound2-dev libpulse-dev libpipewire-0.3-dev libwayland-dev wayland-protocols libdecor-0-dev libxkbcommon-dev libudev-dev libdbus-1-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev libgl1-mesa-dev libegl1-mesa-dev libdrm-dev libgbm-dev
+          sudo apt-get install -y xvfb xauth cmake ninja-build libasound2-dev libpulse-dev libpipewire-0.3-dev libwayland-dev wayland-protocols libdecor-0-dev libxkbcommon-dev libudev-dev libdbus-1-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev libgl1-mesa-dev libegl1-mesa-dev libdrm-dev libgbm-dev
           sdl_commit=829a65d769d935c4852f8159e964312c0957260a
           git init "$RUNNER_TEMP/sdl-source"
           git -C "$RUNNER_TEMP/sdl-source" fetch --depth=1 https://github.com/libsdl-org/SDL.git "$sdl_commit"
@@ -62,7 +62,13 @@ jobs:
           cargo +stable test --locked --offline --release
           cargo +stable build --locked --offline --release
       - name: Build pinned Director runtime
-        run: bash tools/build-engine.sh
+        run: |
+          if [[ "$JOTOFIX_SDL_MAJOR" == 3 ]]; then
+            # SDL3 initializes video before processing --version/--list-engines.
+            SDL_VIDEODRIVER=x11 xvfb-run -a bash tools/build-engine.sh
+          else
+            bash tools/build-engine.sh
+          fi
       - name: Stage development artifact
         run: |
           cp target/release/JOTOFix build/engine/
