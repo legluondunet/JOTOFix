@@ -42,5 +42,7 @@ User log JOTOFix(9).log, revision b393c46, confirms all six embedded assets
 restored (runtime_assets=embedded files=6 restored=6), 187 verified game
 files, single_executable launch mode, Director startup, Message response 0,
 and exit status 0. No new blocking warning was reported in this session.
-A second user launch with restored=0 remains to be confirmed. Windows
-integration is still pending.
+A second user launch (JOTOFix(10).log, same revision) confirms restored=0,
+187 verified files, single_executable mode, Message response 0 and clean
+exit status 0. Both first and subsequent launches are validated on Linux.
+Windows integration and exhaustive gameplay validation remain pending.
