@@ -23,9 +23,15 @@ concurrency:
 
 jobs:
   linux:
-    name: Linux x86_64 (development baseline)
+    name: Linux x86_64 (SDL${{ matrix.sdl }})
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        sdl: [2, 3]
+    env:
+      JOTOFIX_SDL_MAJOR: ${{ matrix.sdl }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,6 +40,23 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential pkg-config libsdl2-dev libfreetype6-dev libpng-dev libjpeg-dev zlib1g-dev libgif-dev
+      - name: Build pinned static SDL3
+        if: matrix.sdl == 3
+        run: |
+          sudo apt-get install -y cmake ninja-build libasound2-dev libpulse-dev libpipewire-0.3-dev libwayland-dev wayland-protocols libdecor-0-dev libxkbcommon-dev libudev-dev libdbus-1-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev libgl1-mesa-dev libegl1-mesa-dev libdrm-dev libgbm-dev
+          sdl_commit=829a65d769d935c4852f8159e964312c0957260a
+          git init "$RUNNER_TEMP/sdl-source"
+          git -C "$RUNNER_TEMP/sdl-source" fetch --depth=1 https://github.com/libsdl-org/SDL.git "$sdl_commit"
+          git -C "$RUNNER_TEMP/sdl-source" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/sdl-source" rev-parse HEAD)" = "$sdl_commit"
+          cmake -S "$RUNNER_TEMP/sdl-source" -B "$RUNNER_TEMP/sdl-build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/sdl-install" \
+            -DCMAKE_INSTALL_LIBDIR=lib -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TESTS=OFF -DSDL_TEST_LIBRARY=OFF
+          cmake --build "$RUNNER_TEMP/sdl-build" --parallel 2
+          cmake --install "$RUNNER_TEMP/sdl-build"
+          export PKG_CONFIG_PATH="$RUNNER_TEMP/sdl-install/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+          test "$(pkg-config --modversion sdl3)" = 3.4.18
+          echo "PKG_CONFIG_PATH=$PKG_CONFIG_PATH" >> "$GITHUB_ENV"
       - name: Build Rust ISO inspector
         run: |
           cargo +stable test --locked --offline --release
@@ -44,10 +67,19 @@ jobs:
         run: |
           cp target/release/JOTOFix build/engine/
           cp engine/source.lock README.md build/engine/
-          ldd build/engine/JOTOFixEngine
+          ldd build/engine/JOTOFixEngine | tee build/engine/linked-libraries.txt
+          if grep -F 'not found' build/engine/linked-libraries.txt; then exit 1; fi
+          if [[ "$JOTOFIX_SDL_MAJOR" == 3 ]]; then
+            if grep -Ei 'libSDL[23]' build/engine/linked-libraries.txt; then
+              echo "SDL3 must be linked statically" >&2
+              exit 1
+            fi
+            cp "$RUNNER_TEMP/sdl-source/LICENSE.txt" build/engine/SDL3-LICENSE.txt
+            printf 'SDL 3.4.18\ncommit=829a65d769d935c4852f8159e964312c0957260a\nlinkage=static\n' > build/engine/SDL-version.txt
+          fi
       - uses: actions/upload-artifact@v4
         with:
-          name: JOTOFix-linux-x86_64-dev
+          name: JOTOFix-linux-x86_64-sdl${{ matrix.sdl }}-dev
           path: build/engine/
           if-no-files-found: error
           retention-days: 2
