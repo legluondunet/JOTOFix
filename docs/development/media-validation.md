@@ -80,3 +80,15 @@ Hover over the left/right/forward hotspots, a clickable object and a neutral
 area. Compare actual appearance and behaviour; include the script dumps
 containing the cursor handlers if needed. No engine change was made during
 this audit. Keep original game script dumps out of the public repository.
+
+## Cursor and display validation — 2026-12-12
+
+The cursor trace shows original bitmap/mask pairs being resolved. The user
+reported no visible cursor or interaction defect. Missing metadata warnings
+remain an investigation note, not a confirmed gameplay bug; no cursor patch.
+
+Launcher revision 074df93 defaults to SDL desktop fullscreen with fit
+scaling, preserving the original 4:3 layout. Fullscreen=0 in the JOTOFix
+INI section selects windowed mode. Linux user validation passed all six
+checks: borderless fullscreen, 4:3 proportions, cursor positioning,
+Alt+Tab, return to gameplay, and clean exit. Windows is not yet validated.
