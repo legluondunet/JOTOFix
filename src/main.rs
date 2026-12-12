@@ -104,8 +104,7 @@ fn inspect_imports(path: &Path) -> io::Result<u8> {
     Ok(if parsed == 0 || errors != 0 { 2 } else { 0 })
 }
 
-fn run() -> io::Result<u8> {
-    let mut args: Vec<_> = env::args_os().skip(1).collect();
+fn run(mut args: Vec<std::ffi::OsString>) -> io::Result<u8> {
     let force_log = args.first().map_or(false, |arg| arg == "--log");
     if force_log { args.remove(0); }
     if force_log || !matches!(args.as_slice(), [arg] if arg == "--help" || arg == "--version") {
@@ -132,11 +131,39 @@ fn run() -> io::Result<u8> {
 }
 
 fn main() -> ExitCode {
-    match run() {
+    match run(env::args_os().skip(1).collect()) {
         Ok(code) => ExitCode::from(code),
         Err(error) => {
             eprintln!("JOTOFix: {error}");
             ExitCode::FAILURE
         }
     }
+}
+
+// Called once by the native C++ executable's main, before SDL is initialized.
+// argc/argv are the original POSIX arguments and remain valid for this call.
+#[cfg(all(feature = "integrated", target_os = "linux"))]
+#[no_mangle]
+pub unsafe extern "C" fn jotofix_rust_main(
+    argc: std::os::raw::c_int,
+    argv: *const *const std::os::raw::c_char,
+) -> std::os::raw::c_int {
+    use std::ffi::{CStr, OsString};
+    use std::os::unix::ffi::OsStringExt;
+    if argc < 1 || argv.is_null() {
+        return 2;
+    }
+    let result = std::panic::catch_unwind(|| {
+        let args = (1..argc as usize)
+            .map(|i| OsString::from_vec(unsafe { CStr::from_ptr(*argv.add(i)) }.to_bytes().to_vec()))
+            .collect();
+        match run(args) {
+            Ok(code) => i32::from(code),
+            Err(error) => {
+                eprintln!("JOTOFix: {error}");
+                1
+            }
+        }
+    });
+    result.unwrap_or(1)
 }

@@ -572,7 +572,45 @@ case "$(uname -s)" in
     MINGW*|MSYS*|UCRT*) exe=JOTOFixEngine.exe ;;
     *) exe=JOTOFixEngine ;;
 esac
-make -j"${JOBS:-$(getconf _NPROCESSORS_ONLN)}" EXECUTABLE="$exe"
+integrated="${JOTOFIX_INTEGRATED:-0}"
+if [[ "$integrated" == 1 ]]; then
+    [[ "$(uname -s)" == Linux ]]
+    # Compile the original entry point with a small Rust/Director dispatcher.
+    # Preserve the upstream build's own library order and append Rust's native dependencies.
+    entry=backends/platform/sdl/posix/posix-main.cpp
+    python3 - "$entry" <<'PY'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+s = p.read_text()
+needle = "int main(int argc, char *argv[]) {"
+replacement = """extern "C" int jotofix_rust_main(int argc, const char *const *argv);
+
+int main(int argc, char *argv[]) {
+    if (argc < 2 || strcmp(argv[1], "--internal-engine") != 0)
+        return jotofix_rust_main(argc, argv);
+    for (int i = 1; i < argc - 1; ++i)
+        argv[i] = argv[i + 1];
+    argv[--argc] = nullptr;
+"""
+if replacement not in s:
+    assert s.count(needle) == 1
+    p.write_text(s.replace(needle, replacement))
+PY
+    # Cargo reports the platform-specific native dependencies of the staticlib.
+    # Use a distinct target directory to avoid mixing standalone and integrated builds.
+    rust_output="$(cd "$root" && CARGO_TARGET_DIR="$root/build/rust-integrated" cargo +stable rustc --locked --offline --release --lib --features integrated -- --print native-static-libs 2>&1)" || { echo "$rust_output" >&2; exit 1; }
+    echo "$rust_output"
+    rust_lib="$root/build/rust-integrated/release/libjotofix.a"
+    rust_native_libs="$(printf '%s\n' "$rust_output" | sed -n 's/^.*native-static-libs: //p' | tail -n 1)"
+    test -f "$rust_lib"
+    test -n "$rust_native_libs"
+    exe=JOTOFix
+    make -f Makefile -f "$root/tools/integrated.mk" -j"${JOBS:-$(getconf _NPROCESSORS_ONLN)}" \
+        EXECUTABLE="$exe" JOTOFIX_RUST_LIB="$rust_lib" JOTOFIX_RUST_NATIVE_LIBS="$rust_native_libs"
+else
+    make -j"${JOBS:-$(getconf _NPROCESSORS_ONLN)}" EXECUTABLE="$exe"
+fi
 mkdir -p "$root/build/engine"
 cp "$exe" "$root/build/engine/"
 cp COPYING COPYRIGHT "$root/build/engine/"
@@ -583,5 +621,12 @@ cp dists/engine-data/classicmacfonts.dat dists/engine-data/macgui.dat \
    gui/themes/translations.dat gui/themes/gui-icons.dat gui/themes/scummremastered.zip \
    "$root/build/engine/runtime-data/"
 # Verify that the development executable still starts after packaging.
-"$root/build/engine/$exe" --version
-"$root/build/engine/$exe" --list-engines
+if [[ "$integrated" == 1 ]]; then
+    "$root/build/engine/$exe" --version
+    "$root/build/engine/$exe" --help | grep -- --install-only
+    "$root/build/engine/$exe" --internal-engine --version
+    "$root/build/engine/$exe" --internal-engine --list-engines
+else
+    "$root/build/engine/$exe" --version
+    "$root/build/engine/$exe" --list-engines
+fi

@@ -12,6 +12,7 @@ fn root() -> io::Result<PathBuf> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Executable directory missing"))
 }
 
+#[cfg(not(all(feature = "integrated", target_os = "linux")))]
 fn engine_path(root: &Path) -> PathBuf {
     root.join(if cfg!(windows) { "JOTOFixEngine.exe" } else { "JOTOFixEngine" })
 }
@@ -22,7 +23,7 @@ fn option(name: &str, path: &Path) -> OsString {
     value
 }
 
-// The existing SDL2 backend uses desktop fullscreen (no display mode switch).
+// SDL desktop fullscreen preserves the display mode.
 // Keep the game's 640x480 logical screen and preserve its aspect ratio.
 fn fullscreen_setting(input: &str) -> io::Result<bool> {
     let mut section = false;
@@ -104,6 +105,9 @@ fn direct_start_config(input: &str) -> String {
 
 pub fn launch() -> io::Result<u8> {
     let root = root()?;
+    #[cfg(all(feature = "integrated", target_os = "linux"))]
+    let engine = env::current_exe()?;
+    #[cfg(not(all(feature = "integrated", target_os = "linux")))]
     let engine = engine_path(&root);
     if !engine.is_file() {
         return Err(io::Error::new(io::ErrorKind::NotFound,
@@ -150,7 +154,15 @@ pub fn launch() -> io::Result<u8> {
     };
     let fullscreen = fullscreen_setting(&fs::read_to_string(root.join("JOTOFix.ini"))?)?;
     let mut command = Command::new(&engine);
-    command.current_dir(&root).args(engine_arguments(&game, &config, &saves, resources, fullscreen));
+    command.current_dir(&root);
+    // Re-enter the very same executable in runtime mode. The game retains
+    // main-thread SDL ownership, process isolation and existing log capture.
+    #[cfg(all(feature = "integrated", target_os = "linux"))]
+    command.arg("--internal-engine");
+    command.args(engine_arguments(&game, &config, &saves, resources, fullscreen));
+    println!("runtime_layout={}", if cfg!(all(feature = "integrated", target_os = "linux")) {
+        "single_executable"
+    } else { "external_engine" });
     println!("display_mode={} stretch=fit", if fullscreen { "desktop_fullscreen" } else { "windowed" });
     println!("Starting native Director runtime");
     let status = crate::logging::run_engine(&mut command)?;

@@ -5,6 +5,13 @@ edition = "2021"
 rust-version = "1.70"
 publish = false
 
+[features]
+integrated = []
+
+[lib]
+path = "src/lib.rs"
+crate-type = ["staticlib"]
+
 [[bin]]
 name = "JOTOFix"
 path = "src/main.rs"

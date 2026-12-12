@@ -7,6 +7,10 @@ on:
     paths:
       - 'engine/**'
       - 'tools/build-engine.sh'
+      - 'tools/integrated.mk'
+      - 'src/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
       - 'tools/package-engine-windows.sh'
       - '.github/workflows/build.yml'
   workflow_dispatch:
@@ -28,6 +32,7 @@ jobs:
     timeout-minutes: 60
     env:
       JOTOFIX_SDL_MAJOR: 3
+      JOTOFIX_INTEGRATED: 1
     steps:
       - uses: actions/checkout@v4
         with:
@@ -66,9 +71,10 @@ jobs:
           fi
       - name: Stage development artifact
         run: |
-          cp target/release/JOTOFix build/engine/
+          test -x build/engine/JOTOFix
+          test ! -e build/engine/JOTOFixEngine
           cp engine/source.lock README.md build/engine/
-          ldd build/engine/JOTOFixEngine | tee build/engine/linked-libraries.txt
+          ldd build/engine/JOTOFix | tee build/engine/linked-libraries.txt
           if grep -F 'not found' build/engine/linked-libraries.txt; then exit 1; fi
           if [[ "$JOTOFIX_SDL_MAJOR" == 3 ]]; then
             if grep -Ei 'libSDL[23]' build/engine/linked-libraries.txt; then
@@ -80,7 +86,7 @@ jobs:
           fi
       - uses: actions/upload-artifact@v4
         with:
-          name: JOTOFix-linux-x86_64-sdl3-dev
+          name: JOTOFix-linux-x86_64-single-dev
           path: build/engine/
           if-no-files-found: error
           retention-days: 2
