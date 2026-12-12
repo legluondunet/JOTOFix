@@ -22,11 +22,38 @@ fn option(name: &str, path: &Path) -> OsString {
     value
 }
 
-fn engine_arguments(game: &Path, config: &Path, saves: &Path, resources: Option<&Path>) -> Vec<OsString> {
+// The existing SDL2 backend uses desktop fullscreen (no display mode switch).
+// Keep the game's 640x480 logical screen and preserve its aspect ratio.
+fn fullscreen_setting(input: &str) -> io::Result<bool> {
+    let mut section = false;
+    let mut fullscreen = true;
+    for line in input.lines() {
+        let line = line.trim();
+        if line.starts_with('[') && line.ends_with(']') {
+            section = line[1..line.len()-1].trim().eq_ignore_ascii_case("JOTOFix");
+        } else if section {
+            if let Some((key, value)) = line.split_once('=') {
+                if key.trim().eq_ignore_ascii_case("Fullscreen") {
+                    fullscreen = match value.trim() {
+                        "0" => false,
+                        "1" => true,
+                        _ => return Err(io::Error::new(io::ErrorKind::InvalidData,
+                            "JOTOFix.ini: Fullscreen must be 0 or 1")),
+                    };
+                }
+            }
+        }
+    }
+    Ok(fullscreen)
+}
+
+fn engine_arguments(game: &Path, config: &Path, saves: &Path, resources: Option<&Path>, fullscreen: bool) -> Vec<OsString> {
     let mut args = vec![
         option("--path=", game),
         option("--config=", config),
         option("--savepath=", saves),
+        OsString::from(if fullscreen { "--fullscreen" } else { "--no-fullscreen" }),
+        OsString::from("--stretch-mode=fit"),
     ];
     if let Some(path) = resources {
         args.push(option("--extrapath=", path));
@@ -121,8 +148,10 @@ pub fn launch() -> io::Result<u8> {
         eprintln!("JOTOFix: runtime-data/ missing; engine may use fallback graphics and fonts");
         None
     };
+    let fullscreen = fullscreen_setting(&fs::read_to_string(root.join("JOTOFix.ini"))?)?;
     let mut command = Command::new(&engine);
-    command.current_dir(&root).args(engine_arguments(&game, &config, &saves, resources));
+    command.current_dir(&root).args(engine_arguments(&game, &config, &saves, resources, fullscreen));
+    println!("display_mode={} stretch=fit", if fullscreen { "desktop_fullscreen" } else { "windowed" });
     println!("Starting native Director runtime");
     let status = crate::logging::run_engine(&mut command)?;
     println!("engine_exit={status}");
@@ -162,13 +191,29 @@ mod tests {
     fn target_always_follows_all_options() {
         for resources in [None, Some(Path::new("runtime data"))] {
             let args = engine_arguments(Path::new("game"), Path::new("state/director.ini"),
-                Path::new("saves"), resources);
+                Path::new("saves"), resources, true);
             assert_eq!(args.last().unwrap(), &OsString::from("director:jewels1"));
             assert!(args[..args.len()-1].iter().all(|arg| arg.to_string_lossy().starts_with("--")));
             if resources.is_some() {
                 assert!(args.contains(&OsString::from("--extrapath=runtime data")));
                 assert!(args.contains(&OsString::from("--themepath=runtime data")));
             }
+        }
+    }
+
+    #[test]
+    fn fullscreen_defaults_to_desktop_and_can_be_disabled() {
+        assert!(fullscreen_setting("").unwrap());
+        assert!(fullscreen_setting("[scummvm]\nFullscreen=0\n").unwrap());
+        assert!(!fullscreen_setting("[JOTOFix]\nFullscreen=0\n").unwrap());
+        assert!(fullscreen_setting("[JOTOFix]\nFullscreen=1\n").unwrap());
+        assert!(fullscreen_setting("[JOTOFix]\nFullscreen=bad\n").is_err());
+        for fullscreen in [false, true] {
+            let args = engine_arguments(Path::new("game"), Path::new("state/director.ini"),
+                Path::new("saves"), None, fullscreen);
+            assert!(args.contains(&OsString::from(if fullscreen { "--fullscreen" } else { "--no-fullscreen" })));
+            assert!(args.contains(&OsString::from("--stretch-mode=fit")));
+            assert_eq!(args.last().unwrap(), &OsString::from("director:jewels1"));
         }
     }
 
