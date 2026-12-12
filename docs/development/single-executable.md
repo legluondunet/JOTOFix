@@ -33,3 +33,14 @@ or shipped. Only those six cache files are managed; original game data and
 saves are unchanged. This approach preserves existing filesystem-based
 Director/GUI lookups; it is not an in-memory archive. CI tests exact bytes,
 cache repair and verifies that the package has no external resource directory.
+
+## First embedded-resource gameplay validation (2026-12-12)
+
+Workflow 48958557643 completed successfully, including integrated Rust
+asset restoration/repair tests and the single-executable packaging checks.
+User log JOTOFix(9).log, revision b393c46, confirms all six embedded assets
+restored (runtime_assets=embedded files=6 restored=6), 187 verified game
+files, single_executable launch mode, Director startup, Message response 0,
+and exit status 0. No new blocking warning was reported in this session.
+A second user launch with restored=0 remains to be confirmed. Windows
+integration is still pending.
