@@ -92,3 +92,13 @@ scaling, preserving the original 4:3 layout. Fullscreen=0 in the JOTOFix
 INI section selects windowed mode. Linux user validation passed all six
 checks: borderless fullscreen, 4:3 proportions, cursor positioning,
 Alt+Tab, return to gameplay, and clean exit. Windows is not yet validated.
+
+## SDL3 migration — validated on Linux, 2026-12-12
+
+Workflow 48953133261 built SDL 3.4.18 statically, verified that ldd did
+not list a shared SDL library, and passed startup checks under Xvfb.
+User confirmed using SDL3 and passed all eight regression checks: startup,
+4:3 fullscreen, Alt+Tab, cursors/interactions, videos, music/sound effects,
+save/load, and clean exit. Revision 3d08a5f log records exit status 0 and
+Message dialog response 0; no new audio lookup error. The Linux workflow
+now produces only SDL3 (80b3906). Windows remains untested and disabled.
