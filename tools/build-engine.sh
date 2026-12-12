@@ -550,11 +550,24 @@ elif ! sound_context_patch | git apply --reverse --check; then
 fi
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
-DWP=false ./configure --disable-all-engines --enable-engine-static=director \
+sdl_major="${JOTOFIX_SDL_MAJOR:-2}"
+sdl_options=()
+case "$sdl_major" in
+    2) ;;
+    3)
+        pkg-config --exists sdl3
+        echo "Building with SDL3 $(pkg-config --modversion sdl3)"
+        sdl_options+=(--prefer-sdl3)
+        ;;
+    *) echo "Unsupported SDL major version: $sdl_major" >&2; exit 1 ;;
+esac
+DWP=false ./configure "${sdl_options[@]}" --disable-all-engines --enable-engine-static=director \
     --disable-detection-full --enable-gif --disable-mikmod \
     --disable-cloud --disable-libcurl --disable-eventrecorder --disable-tts \
     --disable-mt32emu --disable-lua --disable-nuked-opl --disable-discord \
     --disable-sdlnet --enable-debug --enable-optimizations
+# Do not silently fall back to another SDL version.
+grep -Eq "^USE_SDL${sdl_major}[[:space:]]*=[[:space:]]*1[[:space:]]*$" config.mk
 case "$(uname -s)" in
     MINGW*|MSYS*|UCRT*) exe=JOTOFixEngine.exe ;;
     *) exe=JOTOFixEngine ;;
