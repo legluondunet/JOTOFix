@@ -51,3 +51,32 @@ The subsequent filtered runtime log shows 26 successful playback requests
 no failed lookup or DirectorSound warning. The user confirmed hearing
 previously missing effects. The tested paths are validated; other puzzles
 and long-running playback remain to be tested. No substitute audio is used.
+
+## Next investigation: original navigation cursors
+
+The reference log maps hotspots to member IDs 2341, 2342 and 2343.
+CastMember::setField reports missing metadata for those IDs; that warning
+can arise when assigning fileName, name or scriptText, and does not by
+itself prove that the bitmap is absent. Director 4 Lingo also supports
+bitmap-based cursor arrays, standard cursor IDs and game-specific sprite
+cursors. Do not replace original art with generic cursors.
+
+The pinned Lingo::setTheCast media setter calls duplicateCastMember with
+null metadata, making runtime media replacement a plausible cause of the
+warnings. First establish the actual property assignments and cursor paths.
+
+Use the already validated 5423ebd Linux runtime, with existing saves intact:
+
+```sh
+./JOTOFixEngine --path="$PWD/game" --config="$PWD/state/director.ini" \\
+  --savepath="$PWD/saves" --extrapath="$PWD/runtime-data" \\
+  --themepath="$PWD/runtime-data" --debuglevel=3 \\
+  --debugflags=lingoexec,images --dump-scripts director:jewels1 2>&1 | \\
+  grep --line-buffered -iE '234[1-3]|Cursor::|call:cursor\\(|ColorCursor|CastMember::setField|updateCursor|cursorDir' \\
+  > cursor.log
+```
+
+Hover over the left/right/forward hotspots, a clickable object and a neutral
+area. Compare actual appearance and behaviour; include the script dumps
+containing the cursor handlers if needed. No engine change was made during
+this audit. Keep original game script dumps out of the public repository.
