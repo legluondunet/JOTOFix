@@ -73,6 +73,7 @@ jobs:
         run: |
           test -x build/engine/JOTOFix
           test ! -e build/engine/JOTOFixEngine
+          test ! -e build/engine/runtime-data
           cp engine/source.lock README.md build/engine/
           ldd build/engine/JOTOFix | tee build/engine/linked-libraries.txt
           if grep -F 'not found' build/engine/linked-libraries.txt; then exit 1; fi

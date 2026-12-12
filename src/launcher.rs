@@ -145,9 +145,16 @@ pub fn launch() -> io::Result<u8> {
     if updated != current {
         fs::write(&config, updated)?;
     }
-    let resources = root.join("runtime-data");
-    let resources = if resources.is_dir() {
-        Some(resources.as_path())
+    #[cfg(all(feature = "integrated", target_os = "linux"))]
+    let resources_dir = {
+        let path = root.join("state").join("runtime-data");
+        crate::runtime_data::prepare(&path)?;
+        path
+    };
+    #[cfg(not(all(feature = "integrated", target_os = "linux")))]
+    let resources_dir = root.join("runtime-data");
+    let resources = if resources_dir.is_dir() {
+        Some(resources_dir.as_path())
     } else {
         eprintln!("JOTOFix: runtime-data/ missing; engine may use fallback graphics and fonts");
         None

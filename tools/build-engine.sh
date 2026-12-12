@@ -599,6 +599,8 @@ if replacement not in s:
 PY
     # Cargo reports the platform-specific native dependencies of the staticlib.
     # Use a distinct target directory to avoid mixing standalone and integrated builds.
+    export JOTOFIX_ENGINE_SOURCE="$source_dir"
+    (cd "$root" && CARGO_TARGET_DIR="$root/build/rust-integrated" cargo +stable test --locked --offline --release --lib --features integrated)
     rust_output="$(cd "$root" && CARGO_TARGET_DIR="$root/build/rust-integrated" cargo +stable rustc --locked --offline --release --lib --features integrated -- --print native-static-libs 2>&1)" || { echo "$rust_output" >&2; exit 1; }
     echo "$rust_output"
     rust_lib="$root/build/rust-integrated/release/libjotofix.a"
@@ -614,12 +616,15 @@ fi
 mkdir -p "$root/build/engine"
 cp "$exe" "$root/build/engine/"
 cp COPYING COPYRIGHT "$root/build/engine/"
-# These upstream resources are required by the retained MacGUI and fallback UI.
-mkdir -p "$root/build/engine/runtime-data"
-cp dists/engine-data/classicmacfonts.dat dists/engine-data/macgui.dat \
-   dists/engine-data/fonts.dat \
-   gui/themes/translations.dat gui/themes/gui-icons.dat gui/themes/scummremastered.zip \
-   "$root/build/engine/runtime-data/"
+# The integrated build embeds these exact assets in Rust. Only the fallback
+# two-executable layout needs an external resource package.
+if [[ "$integrated" != 1 ]]; then
+    mkdir -p "$root/build/engine/runtime-data"
+    cp dists/engine-data/classicmacfonts.dat dists/engine-data/macgui.dat \
+       dists/engine-data/fonts.dat \
+       gui/themes/translations.dat gui/themes/gui-icons.dat gui/themes/scummremastered.zip \
+       "$root/build/engine/runtime-data/"
+fi
 # Verify that the development executable still starts after packaging.
 if [[ "$integrated" == 1 ]]; then
     "$root/build/engine/$exe" --version

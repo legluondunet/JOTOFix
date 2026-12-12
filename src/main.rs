@@ -8,6 +8,8 @@ mod logging;
 mod iso;
 mod install;
 mod launcher;
+#[cfg(all(feature = "integrated", target_os = "linux"))]
+mod runtime_data;
 mod ne;
 
 use std::env;
