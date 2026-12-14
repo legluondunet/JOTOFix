@@ -1,4 +1,4 @@
-# Windows native integration experiment
+# Windows native integration
 
 The Windows x64 GNU Rust target is linked into the same MinGW C++ executable
 as the Director engine. The Win32 Unicode entry point dispatches to Rust or
@@ -12,8 +12,8 @@ for tests; no MSYS2 installation should be required on the user's machine.
 CI runs the packaged program with only Windows system paths. The original
 ISO, JOTOFix.ini, game/, saves/ and state/ layout is unchanged.
 
-This is an experimental branch: Windows compilation, launch, gameplay and
-non-ASCII path handling require validation. Linux main is unchanged.
+Windows compilation, launch and the functional checklist below have passed.
+Non-ASCII path handling and exhaustive puzzle/edition coverage remain open.
 
 ## Windows 11 validation (2026-12-14)
 
@@ -26,5 +26,23 @@ stream opening/resume and corrects stream ownership on shutdown.
 The user confirmed audio works. The log shows WASAPI, mixer 0x8010 at
 44100 Hz stereo, hardware 0x8120 at 48000 Hz stereo, buffer 1024,
 stream started and exit code 0. Asset cache reuse (restored=0) and icon
-loading also succeeded. Save write calls appear in the log; actual save
-restoration and exhaustive gameplay remain to be confirmed on Windows.
+loading also succeeded. Save write calls appear in the log. The user subsequently confirmed actual
+save restoration and all ten functional checks on Windows 11.
+
+### User-confirmed functional checklist
+
+- [x] ISO installation
+- [x] Native startup
+- [x] Original game icon
+- [x] Music and sound effects
+- [x] Video playback
+- [x] 4:3 fullscreen
+- [x] Alt+Tab and return to gameplay
+- [x] Save progression
+- [x] Restore saved progression
+- [x] Clean shutdown
+
+All ten checks passed on revision 6ef77ef. Both Linux and Windows CI builds
+passed (workflow 49249625138). Linux in-game regression testing of the new
+SDL3 audio and icon changes remains pending; Windows tests do not establish
+complete puzzle compatibility or that all non-system DLLs can be eliminated.

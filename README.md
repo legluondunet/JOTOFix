@@ -4,24 +4,33 @@ A dedicated native Jewels of the Oracle runtime derived from the GPL-3.0-or-late
 
 ## Current development baseline
 
-- Linux x86_64: one executable containing the Rust ISO installer, C++ Director/Lingo runtime, MOV/CMV decoders and statically linked SDL 3.4.18.
+- Linux x86_64 and Windows x64: one integrated executable containing the Rust ISO installer, C++ Director/Lingo runtime, MOV/CMV decoders and statically linked SDL 3.4.18.
 - No installed ScummVM, Wine, OTVDM or Apple QuickTime required.
 - Original JEWELS.EXE and original DLLs are read as game data, not executed.
 - Desktop fullscreen with the original 4:3 aspect ratio, with optional windowed mode.
 - Native save/load, save confirmation and clean shutdown validated in tested sessions. Native video and sound playback validated in tested sequences.
-- Windows x64 remains a target; its build is disabled until integration is ready. Exhaustive puzzle testing and support for other editions are pending.
+- Windows 11: all ten functional checks passed, including original icon, WASAPI audio, video, fullscreen, Alt+Tab, save/load and clean exit.
+- Exhaustive puzzle testing, support for other editions and Linux gameplay regression testing of the latest icon/audio changes are pending.
 
-The Director source revision is pinned in [engine/source.lock](engine/source.lock). The build fetches it into an ignored directory and builds only Director, retaining necessary shared ScummVM infrastructure. The integrated executable uses a separate process of itself for gameplay, preserving main-thread SDL initialization and logging. Six free engine resource files are embedded and restored automatically to a cache when missing or different. Linux still relies on compatible system libraries other than SDL; see linked-libraries.txt in the development artifact.
+The Director source revision is pinned in [engine/source.lock](engine/source.lock). The build fetches it into an ignored directory and builds only Director, retaining necessary shared ScummVM infrastructure. The integrated executable uses a separate process of itself for gameplay, preserving main-thread SDL initialization and logging. Six free engine resource files are embedded and restored automatically to a cache when missing or different. Linux still relies on compatible system libraries other than SDL. Windows development packages may include native dependency DLLs. See linked-libraries.txt in the development artifact.
 
-## Installation and launch (Linux)
+## Installation and launch
 
-Download the **JOTOFix-linux-x86_64-single-dev** artifact from the full **Build JOTOFix** workflow. Artifacts expire after two days. These are development builds, not final releases.
+Download **JOTOFix-linux-x86_64-single-dev** or **JOTOFix-windows-x64-single-dev** from the full **Build JOTOFix** workflow. Artifacts expire after two days. These are development builds, not final releases.
 
-Place JOTOFix beside your original French Windows v2.00 CD ISO:
+Extract the full artifact and place the original French Windows v2.00 CD ISO beside JOTOFix. Keep any supplied Windows DLLs beside JOTOFix.exe. No MSYS2 installation is needed.
+
+Linux:
 
 ```sh
 chmod +x JOTOFix
 ./JOTOFix
+```
+
+Windows (PowerShell):
+
+```powershell
+.\JOTOFix.exe
 ```
 
 The launcher installs if game/ does not exist, verifies all 187 reference file paths and sizes, restores embedded engine resources, and launches the game. Existing incomplete installations are reported, not overwritten. The inventory is not cryptographic edition authentication. Apple QuickTime, legacy drivers, the demo directory and legacy setup executables are excluded from installation.
@@ -67,7 +76,7 @@ state/
   runtime-data/
 ```
 
-Only the executable and the original ISO are needed to start a fresh installation. The remaining files and directories are generated. Keep saves/ when updating. The root runtime-data/ directory and separate JOTOFixEngine executable are no longer required in the integrated Linux build.
+The executable and original ISO are needed to start a fresh installation (and any supplied native dependency DLLs on Windows). The configuration, game files, saves and state directories are generated. Keep saves/ when updating. The root runtime-data/ directory and separate JOTOFixEngine executable are no longer required in either integrated build.
 
 ## Development roadmap
 
@@ -75,11 +84,13 @@ Only the executable and the original ISO are needed to start a fresh installatio
 - [x] Save confirmation, shutdown, tested video/audio playback and desktop fullscreen.
 - [x] SDL3 migration.
 - [x] Rust/C++ integration and embedded resource cache.
-- [ ] Native Windows x64 integrated build.
+- [x] Native Windows x64 integrated build and ten-point Windows 11 validation.
+- [ ] Linux gameplay regression check for the latest SDL3 audio/icon changes.
+- [ ] Reduce or eliminate bundled Windows dependency DLLs where practical.
 - [ ] Dedicated game interface and further removal of generic engine infrastructure.
 - [ ] Complete puzzle and edition compatibility testing.
 
-See [development validation](docs/development/media-validation.md), [save confirmation](docs/development/message-xlib.md) and [single-executable integration](docs/development/single-executable.md) for the scope of tests and known limitations.
+See [development validation](docs/development/media-validation.md), [save confirmation](docs/development/message-xlib.md) and [single-executable integration](docs/development/single-executable.md) and [Windows validation](docs/development/windows-native.md) for the scope of tests and known limitations.
 
 ## Director runtime diagnostics
 
