@@ -12,7 +12,7 @@ fn root() -> io::Result<PathBuf> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Executable directory missing"))
 }
 
-#[cfg(not(all(feature = "integrated", target_os = "linux")))]
+#[cfg(not(all(feature = "integrated", any(target_os = "linux", target_os = "windows"))))]
 fn engine_path(root: &Path) -> PathBuf {
     root.join(if cfg!(windows) { "JOTOFixEngine.exe" } else { "JOTOFixEngine" })
 }
@@ -105,9 +105,9 @@ fn direct_start_config(input: &str) -> String {
 
 pub fn launch() -> io::Result<u8> {
     let root = root()?;
-    #[cfg(all(feature = "integrated", target_os = "linux"))]
+    #[cfg(all(feature = "integrated", any(target_os = "linux", target_os = "windows")))]
     let engine = env::current_exe()?;
-    #[cfg(not(all(feature = "integrated", target_os = "linux")))]
+    #[cfg(not(all(feature = "integrated", any(target_os = "linux", target_os = "windows"))))]
     let engine = engine_path(&root);
     if !engine.is_file() {
         return Err(io::Error::new(io::ErrorKind::NotFound,
@@ -145,13 +145,13 @@ pub fn launch() -> io::Result<u8> {
     if updated != current {
         fs::write(&config, updated)?;
     }
-    #[cfg(all(feature = "integrated", target_os = "linux"))]
+    #[cfg(all(feature = "integrated", any(target_os = "linux", target_os = "windows")))]
     let resources_dir = {
         let path = root.join("state").join("runtime-data");
         crate::runtime_data::prepare(&path)?;
         path
     };
-    #[cfg(not(all(feature = "integrated", target_os = "linux")))]
+    #[cfg(not(all(feature = "integrated", any(target_os = "linux", target_os = "windows"))))]
     let resources_dir = root.join("runtime-data");
     let resources = if resources_dir.is_dir() {
         Some(resources_dir.as_path())
@@ -164,10 +164,10 @@ pub fn launch() -> io::Result<u8> {
     command.current_dir(&root);
     // Re-enter the very same executable in runtime mode. The game retains
     // main-thread SDL ownership, process isolation and existing log capture.
-    #[cfg(all(feature = "integrated", target_os = "linux"))]
+    #[cfg(all(feature = "integrated", any(target_os = "linux", target_os = "windows")))]
     command.arg("--internal-engine");
     command.args(engine_arguments(&game, &config, &saves, resources, fullscreen));
-    println!("runtime_layout={}", if cfg!(all(feature = "integrated", target_os = "linux")) {
+    println!("runtime_layout={}", if cfg!(all(feature = "integrated", any(target_os = "linux", target_os = "windows"))) {
         "single_executable"
     } else { "external_engine" });
     println!("display_mode={} stretch=fit", if fullscreen { "desktop_fullscreen" } else { "windowed" });

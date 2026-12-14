@@ -8,7 +8,7 @@ mod logging;
 mod iso;
 mod install;
 mod launcher;
-#[cfg(all(feature = "integrated", target_os = "linux"))]
+#[cfg(all(feature = "integrated", any(target_os = "linux", target_os = "windows")))]
 mod runtime_data;
 mod ne;
 
@@ -143,22 +143,27 @@ fn main() -> ExitCode {
 }
 
 // Called once by the native C++ executable's main, before SDL is initialized.
-// argc/argv are the original POSIX arguments and remain valid for this call.
-#[cfg(all(feature = "integrated", target_os = "linux"))]
+// POSIX arguments remain valid during this call; Windows reads its Unicode command line.
+#[cfg(all(feature = "integrated", any(target_os = "linux", target_os = "windows")))]
 #[no_mangle]
 pub unsafe extern "C" fn jotofix_rust_main(
     argc: std::os::raw::c_int,
     argv: *const *const std::os::raw::c_char,
 ) -> std::os::raw::c_int {
+    #[cfg(unix)]
     use std::ffi::{CStr, OsString};
+    #[cfg(unix)]
     use std::os::unix::ffi::OsStringExt;
     if argc < 1 || argv.is_null() {
         return 2;
     }
     let result = std::panic::catch_unwind(|| {
+        #[cfg(unix)]
         let args = (1..argc as usize)
             .map(|i| OsString::from_vec(unsafe { CStr::from_ptr(*argv.add(i)) }.to_bytes().to_vec()))
             .collect();
+        #[cfg(windows)]
+        let args = std::env::args_os().skip(1).collect();
         match run(args) {
             Ok(code) => i32::from(code),
             Err(error) => {

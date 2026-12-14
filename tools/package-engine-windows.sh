@@ -3,7 +3,9 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 dest="$root/build/engine"
-declare -a pending=("$dest/JOTOFixEngine.exe")
+binary="${1:-JOTOFixEngine.exe}"
+declare -a pending=("$dest/$binary")
+test -f "${pending[0]}"
 declare -A seen=()
 while (( ${#pending[@]} )); do
     binary="${pending[0]}"

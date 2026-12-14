@@ -574,11 +574,26 @@ case "$(uname -s)" in
 esac
 integrated="${JOTOFIX_INTEGRATED:-0}"
 if [[ "$integrated" == 1 ]]; then
-    [[ "$(uname -s)" == Linux ]]
+    rust_target=()
+    rust_target_dir="$root/build/rust-integrated"
+    case "$(uname -s)" in
+        Linux)
+            entry=backends/platform/sdl/posix/posix-main.cpp
+            platform=linux
+            exe=JOTOFix
+            ;;
+        MINGW*|MSYS*|UCRT*)
+            entry=backends/platform/sdl/win32/win32-main.cpp
+            platform=windows
+            exe=JOTOFix.exe
+            rust_target=(--target x86_64-pc-windows-gnu)
+            export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$(cygpath -m /mingw64/bin/gcc.exe)"
+            ;;
+        *) echo "Unsupported integrated platform" >&2; exit 1 ;;
+    esac
     # Compile the original entry point with a small Rust/Director dispatcher.
     # Preserve the upstream build's own library order and append Rust's native dependencies.
-    entry=backends/platform/sdl/posix/posix-main.cpp
-    python3 - "$entry" <<'PY'
+    python3 - "$entry" "$platform" <<'PY'
 from pathlib import Path
 import sys
 p = Path(sys.argv[1])
@@ -593,21 +608,53 @@ int main(int argc, char *argv[]) {
         argv[i] = argv[i + 1];
     argv[--argc] = nullptr;
 """
-if replacement not in s:
+if sys.argv[2] == "windows":
+    declaration = 'extern "C" int jotofix_rust_main(int argc, const char *const *argv);\n\n'
+    if declaration not in s:
+        assert s.count(needle) == 1
+        s = s.replace(needle, declaration + needle)
+        # Win32 already converts the native command line to UTF-8. Keep its
+        # original argument allocation intact for freeArgvUtf8 at shutdown.
+        marker = "\t// Create our OSystem instance"
+        dispatch = """    if (argc < 2 || strcmp(argv[1], "--internal-engine") != 0) {
+        int result = jotofix_rust_main(argc, argv);
+#ifdef UNICODE
+        Win32::freeArgvUtf8(argc, argv);
+#endif
+        return result;
+    }
+    char *internalArg = argv[1];
+    argv[1] = argv[0];
+
+"""
+        assert s.count(marker) == 1
+        s = s.replace(marker, dispatch + marker)
+        old = "int res = scummvm_main(argc, argv);"
+        assert s.count(old) == 1
+        s = s.replace(old, "int res = scummvm_main(argc - 1, argv + 1);\n\targv[1] = internalArg;")
+        p.write_text(s)
+elif replacement not in s:
     assert s.count(needle) == 1
     p.write_text(s.replace(needle, replacement))
 PY
     # Cargo reports the platform-specific native dependencies of the staticlib.
     # Use a distinct target directory to avoid mixing standalone and integrated builds.
     export JOTOFIX_ENGINE_SOURCE="$source_dir"
-    (cd "$root" && CARGO_TARGET_DIR="$root/build/rust-integrated" cargo +stable test --locked --offline --release --lib --features integrated)
-    rust_output="$(cd "$root" && CARGO_TARGET_DIR="$root/build/rust-integrated" cargo +stable rustc --locked --offline --release --lib --features integrated -- --print native-static-libs 2>&1)" || { echo "$rust_output" >&2; exit 1; }
+    export CARGO_TARGET_DIR="$rust_target_dir"
+    if [[ "$platform" == windows ]]; then
+        export JOTOFIX_ENGINE_SOURCE="$(cygpath -m "$source_dir")"
+        export CARGO_TARGET_DIR="$(cygpath -m "$rust_target_dir")"
+    fi
+    (cd "$root" && cargo +stable test "${rust_target[@]}" --locked --offline --release --lib --features integrated)
+    rust_output="$(cd "$root" && cargo +stable rustc "${rust_target[@]}" --locked --offline --release --lib --features integrated -- --print native-static-libs 2>&1)" || { echo "$rust_output" >&2; exit 1; }
     echo "$rust_output"
-    rust_lib="$root/build/rust-integrated/release/libjotofix.a"
+    rust_lib="$rust_target_dir/release/libjotofix.a"
+    if [[ "$platform" == windows ]]; then
+        rust_lib="$rust_target_dir/x86_64-pc-windows-gnu/release/libjotofix.a"
+    fi
     rust_native_libs="$(printf '%s\n' "$rust_output" | sed -n 's/^.*native-static-libs: //p' | tail -n 1)"
     test -f "$rust_lib"
     test -n "$rust_native_libs"
-    exe=JOTOFix
     make -f Makefile -f "$root/tools/integrated.mk" -j"${JOBS:-$(getconf _NPROCESSORS_ONLN)}" \
         EXECUTABLE="$exe" JOTOFIX_RUST_LIB="$rust_lib" JOTOFIX_RUST_NATIVE_LIBS="$rust_native_libs"
 else
