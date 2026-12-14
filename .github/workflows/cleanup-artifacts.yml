@@ -1,0 +1,40 @@
+name: Clean obsolete JOTOFix artifacts
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/cleanup-artifacts.yml'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            // One-time cleanup of the explicit obsolete artifact inventory.
+            // Never delete source, runs, releases, or newly created artifacts.
+            const params = {owner: context.repo.owner, repo: context.repo.repo};
+            const obsolete = new Set([16759019912,16743860688,16742032879,16741231721,16740340522,16740088848,16739429416,16739236652,16738843600,16737236319,16737072223,16736521933,16736244042,16735894678,16734295192,16733666638,16729356995,16729208422,16729188644,16728338718,16728229784,16727444826,16540172159,16539736012,16536451175,16535895575,16535351386,16535014994]);
+            const preserved = new Set([16761640557,16757864357,16743650312]);
+            const all = await github.paginate(github.rest.actions.listArtifactsForRepo, {...params, per_page: 100});
+            let count = 0;
+            let bytes = 0;
+            for (const artifact of all) {
+              if (!obsolete.has(artifact.id) || preserved.has(artifact.id) || artifact.expired || !artifact.name.startsWith("JOTOFix-")) continue;
+              try {
+                await github.rest.actions.deleteArtifact({...params, artifact_id: artifact.id});
+                count++;
+                bytes += artifact.size_in_bytes;
+                core.info("Deleted " + artifact.id + " " + artifact.name);
+              } catch (e) {
+                if (e.status !== 404) core.setFailed("Cannot delete artifact " + artifact.id + ": " + e.message);
+              }
+            }
+            core.info("Deleted " + count + " artifacts, " + bytes + " bytes");
