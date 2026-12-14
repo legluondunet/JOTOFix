@@ -22,3 +22,14 @@ cast scope, current/next frame, frozen script and recursion counts, pending
 movie switch and play state. Preserve the existing count argument/stack
 probe. Do not inject a handler, coerce integer values into lists or skip
 game events before confirming the cause.
+
+## Linux gameplay regression, 2026-12-14
+
+Revision 9a58d7a: fresh ISO installation, all 187 files verified, six
+embedded resources restored, PipeWire stream and original icon initialized.
+Navigation startMovie dispatch returned for NAVLOAD (0 frozen states) and
+NAVIGATE (1 and later 2 frozen states); neither investigated error was
+reproduced. Engine exit status 0. The tester reported no observable
+malfunction. These results validate the tested Linux session, not an
+exhaustive puzzle or saved-game compatibility claim. Retain the probes;
+do not change Lingo semantics without a reproducible failure.
