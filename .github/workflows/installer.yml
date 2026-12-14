@@ -1,18 +1,6 @@
 name: Build installer only
 
 on:
-  push:
-    branches:
-      - '**'
-    paths:
-      - 'src/**'
-      - 'data/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'build.rs'
-      - 'rust-toolchain*'
-      - '.cargo/**'
-      - '.github/workflows/installer.yml'
   workflow_dispatch:
 
 permissions:
@@ -53,5 +41,6 @@ jobs:
         with:
           name: ${{ matrix.artifact }}
           path: target/release/${{ matrix.binary }}
-          retention-days: 2
+          retention-days: 1
+          compression-level: 9
           if-no-files-found: error
