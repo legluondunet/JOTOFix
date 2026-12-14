@@ -18,3 +18,14 @@ required for public release.
 The goal is no application-specific DLLs in the distribution; ordinary
 Windows system DLLs still provide OS services. Linux main is unchanged.
 Windows game regression testing is required even if CI passes.
+
+## First static build and distribution size
+
+Workflow 49258231358 succeeded for both platforms. Windows retained all
+required features and passed the system-DLL-only import and clean PATH smoke
+tests. Its archive was 119,998,247 bytes (approximately 114.4 MiB), with debug
+information still present. The next build keeps an unstripped executable in
+a separate debugging artifact and strips the user-facing PE after linking.
+It records before/after sizes and verifies that the DLL import list is
+unchanged, then smoke-tests the stripped executable outside MSYS2. License
+notices remain with the runtime. Actual size savings and gameplay are pending.

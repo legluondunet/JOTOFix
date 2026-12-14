@@ -183,6 +183,21 @@ jobs:
           cp engine/source.lock README.md build/engine/
           cp build/sdl-source/LICENSE.txt build/engine/SDL3-LICENSE.txt
           printf 'SDL 3.4.18\ncommit=829a65d769d935c4852f8159e964312c0957260a\nlinkage=static\n' > build/engine/SDL-version.txt
+      - name: Separate Windows debugging information from runtime
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          mkdir -p build/windows-debug
+          cp build/engine/JOTOFix.exe build/windows-debug/JOTOFix.exe
+          before=$(wc -c < build/engine/JOTOFix.exe)
+          strip --strip-all build/engine/JOTOFix.exe
+          after=$(wc -c < build/engine/JOTOFix.exe)
+          printf 'unstripped_bytes=%s\nstripped_bytes=%s\n' "$before" "$after" | tee build/engine/executable-size.txt
+          test "$after" -lt "$before"
+          objdump -p build/engine/JOTOFix.exe | awk '/DLL Name:/ {print $3}' | tr -d '\r' > build/engine/linked-libraries-after-strip.txt
+          cmp build/engine/linked-libraries.txt build/engine/linked-libraries-after-strip.txt
+          printf '%s\n' "$JOTOFIX_BUILD_REVISION" > build/windows-debug/revision.txt
+          du -ah build/engine | sort -hr | head -n 15 || true
       - name: Test packaged executable outside MSYS2
         shell: pwsh
         run: |
@@ -195,5 +210,11 @@ jobs:
         with:
           name: JOTOFix-windows-x64-static-dev
           path: build/engine/
+          if-no-files-found: error
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JOTOFix-windows-x64-debug-symbols
+          path: build/windows-debug/
           if-no-files-found: error
           retention-days: 2
