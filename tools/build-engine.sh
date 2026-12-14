@@ -671,6 +671,39 @@ elif replacement not in s:
     assert s.count(needle) == 1
     p.write_text(s.replace(needle, replacement))
 PY
+    # Use the icon from the user's own original game executable at runtime.
+    cp "$root/engine/jotofix-icon.inc" backends/platform/sdl/jotofix-icon.inc
+    python3 - "$platform" <<'PYICON'
+from pathlib import Path
+import sys
+p = Path("backends/platform/sdl/sdl-window.cpp")
+s = p.read_text()
+include = '#include "icons/scummvm.xpm"'
+if '#include "backends/platform/sdl/jotofix-icon.inc"' not in s:
+    assert s.count(include) == 1
+    s = s.replace(include, include + '\n#include "backends/platform/sdl/jotofix-icon.inc"')
+    entry = "void SdlWindow::setupIcon() {"
+    assert s.count(entry) == 1
+    s = s.replace(entry, entry + """
+#if SDL_VERSION_ATLEAST(3, 0, 0)
+    if (setupJotoOriginalIcon(_window))
+        return;
+#endif""")
+    p.write_text(s)
+if sys.argv[1] == "windows":
+    p = Path("backends/platform/sdl/win32/win32-window.cpp")
+    s = p.read_text()
+    entry = "void SdlWindow_Win32::setupIcon() {"
+    dispatch = """
+#if SDL_VERSION_ATLEAST(3, 0, 0)
+    // Let SDL3 apply the original icon to the native Windows window.
+    SdlWindow::setupIcon();
+    return;
+#endif"""
+    if dispatch not in s:
+        assert s.count(entry) == 1
+        p.write_text(s.replace(entry, entry + dispatch))
+PYICON
     # Cargo reports the platform-specific native dependencies of the staticlib.
     # Use a distinct target directory to avoid mixing standalone and integrated builds.
     export JOTOFIX_ENGINE_SOURCE="$source_dir"
