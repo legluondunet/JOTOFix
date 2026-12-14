@@ -31,3 +31,31 @@ can upload the full unstripped executable separately only when
 `debug_symbols` is enabled. This symbol list is a partial attribution:
 unnamed constants, padding and some other data are not represented.
 Ordinary packages remain stripped regardless of the diagnostic option.
+
+## Resource packing audit without a build
+
+At the pinned revision the source files have these sizes (bytes):
+
+| Asset | Bytes |
+| --- | ---: |
+| classicmacfonts.dat | 626,103 |
+| macgui.dat | 65,656 |
+| fonts.dat | 6,449,829 |
+| translations.dat | 3,722,762 |
+| gui-icons.dat | 3,315,855 |
+| scummremastered.zip | 94,003 |
+| Total | 14,274,208 |
+
+Select `platform: audit` in Build JOTOFix to measure lossless zlib and xz
+packing of the six pinned files. No compiler, SDL build or artifact upload
+is involved. Results appear in the workflow summary. Each encoding is
+round-trip checked; files that do not benefit from compression count at
+their original size. The totals exclude decoder and metadata overhead.
+
+Alternatively run `python3 tools/audit-runtime-assets.py` from the repository
+with an existing build/director-source checkout, or pass `--fetch` to read
+only the six files from the pinned upstream revision.
+
+No runtime packing is implemented yet. Prefer zlib if its savings warrant
+packing, since the current engine already uses zlib. Do not remove any
+resource or introduce another runtime dependency merely to reduce size.
