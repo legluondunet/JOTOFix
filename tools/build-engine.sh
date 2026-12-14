@@ -548,6 +548,62 @@ elif ! sound_context_patch | git apply --reverse --check; then
     echo "JOTOFix sound context patch does not match pinned source" >&2
     exit 1
 fi
+# SDL3 mixer input is signed 16-bit mono/stereo, independent of the hardware
+# device's sample format and channel layout. Let SDL perform the conversion.
+python3 - <<'PYAUDIO'
+from pathlib import Path
+p = Path("backends/mixer/sdl/sdl-mixer.cpp")
+s = p.read_text()
+if "JOTO audio driver=" not in s:
+    def replace(old, new):
+        global s
+        assert s.count(old) == 1, old
+        s = s.replace(old, new)
+    replace('\tSDL_GetAudioDeviceFormat(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &_obtained, &desiredSamples);', '''	// Keep the mixer/stream input format fixed; the hardware may be float
+	// or multichannel (common for Windows WASAPI).
+	SDL_AudioSpec hardware = {};
+	if (!SDL_GetAudioDeviceFormat(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &hardware, &desiredSamples)) {
+		warning("JOTO audio device format query failed: %s", SDL_GetError());
+		desiredSamples = 1024;
+	}
+	if (desiredSamples <= 0)
+		desiredSamples = 1024;
+	_obtained = desired;
+	warning("JOTO audio driver=%s mixer_format=0x%x mixer_rate=%d mixer_channels=%d device_format=0x%x device_rate=%d device_channels=%d buffer=%d",
+		sdlDriverName ? sdlDriverName : "none", (unsigned)_obtained.format,
+		_obtained.freq, _obtained.channels, (unsigned)hardware.format,
+		hardware.freq, hardware.channels, desiredSamples);''')
+    replace('''	_isAudioOpen = true;
+	_obtained = desired;''', '''	_obtained = desired;''')
+    replace('''	_stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &_obtained, sdlCallback, this);
+	if (_stream)
+		SDL_ResumeAudioDevice(SDL_GetAudioStreamDevice(_stream));''', '''	_stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &_obtained, sdlCallback, this);
+	if (!_stream) {
+		warning("JOTO audio stream open failed: %s", SDL_GetError());
+		_mixer->setReady(false);
+		return;
+	}
+	_isAudioOpen = SDL_ResumeAudioDevice(SDL_GetAudioStreamDevice(_stream));
+	if (!_isAudioOpen) {
+		warning("JOTO audio resume failed: %s", SDL_GetError());
+		_mixer->setReady(false);
+		SDL_DestroyAudioStream(_stream);
+		_stream = nullptr;
+		return;
+	}
+	warning("JOTO audio stream started");''')
+    # SDL_OpenAudioDeviceStream owns its logical device; destroying the stream
+    # closes it, so do not close the device separately.
+    s = s.replace('\tSDL_CloseAudioDevice(SDL_GetAudioStreamDevice(_stream));\n\tSDL_DestroyAudioStream(_stream);', '\tif (_stream) {\n\t\tSDL_DestroyAudioStream(_stream);\n\t\t_stream = nullptr;\n\t}')
+    replace('''	if (SDL_ResumeAudioDevice(SDL_GetAudioStreamDevice(_stream)))
+		return -1;''', '''	if (!SDL_ResumeAudioDevice(SDL_GetAudioStreamDevice(_stream))) {
+		warning("JOTO audio resume failed: %s", SDL_GetError());
+		SDL_DestroyAudioStream(_stream);
+		_stream = nullptr;
+		return -1;
+	}''')
+    p.write_text(s)
+PYAUDIO
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-2}"
