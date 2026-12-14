@@ -92,12 +92,13 @@ jobs:
           if-no-files-found: error
           retention-days: 2
   windows:
-    name: Windows x64 (SDL3 integrated)
+    name: Windows x64 (SDL3 static dependencies)
     runs-on: windows-latest
     timeout-minutes: 60
     env:
       JOTOFIX_SDL_MAJOR: 3
       JOTOFIX_INTEGRATED: 1
+      JOTOFIX_WINDOWS_STATIC: 1
     steps:
       - uses: actions/checkout@v4
         with:
@@ -150,8 +151,31 @@ jobs:
           test -f build/engine/JOTOFix.exe
           test ! -e build/engine/JOTOFixEngine.exe
           test ! -e build/engine/runtime-data
+          objdump -p build/engine/JOTOFix.exe | awk '/DLL Name:/ {print $3}' | tr -d '\r' | tee build/engine/linked-libraries.txt
+          # Refuse to ship any third-party DLL. The package helper detects
+          # dependencies from the MinGW runtime, including indirect imports.
           bash tools/package-engine-windows.sh JOTOFix.exe
-          objdump -p build/engine/JOTOFix.exe | awk '/DLL Name:/ {print $3}' > build/engine/linked-libraries.txt
+          if find build/engine -maxdepth 1 -iname '*.dll' | grep -q .; then
+            echo "Unexpected external runtime DLLs:" >&2
+            find build/engine -maxdepth 1 -iname '*.dll' -print >&2
+            exit 1
+          fi
+          # The remaining imports must be present in Windows itself.
+          while IFS= read -r dll; do
+            case "${dll,,}" in
+              api-ms-win-*|ext-ms-win-*) continue ;;
+              vcruntime*|msvcp1*|concrt*|lib*.dll|sdl*.dll)
+                echo "Unexpected redistributable DLL: $dll" >&2; exit 1 ;;
+            esac
+            test -f "$(cygpath -u "$SYSTEMROOT")/System32/$dll" || {
+              echo "Non-system or missing DLL: $dll" >&2; exit 1;
+            }
+          done < build/engine/linked-libraries.txt
+          # Preserve notices and exact package versions for the static build.
+          if test -d /mingw64/share/licenses; then
+            cp -R /mingw64/share/licenses build/engine/third-party-licenses
+          fi
+          pacman -Q | tee build/engine/build-packages.txt
           if grep -Ei '^SDL[23]\\.dll' build/engine/linked-libraries.txt; then
             echo "SDL3 must be linked statically" >&2
             exit 1
@@ -169,7 +193,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
-          name: JOTOFix-windows-x64-single-dev
+          name: JOTOFix-windows-x64-static-dev
           path: build/engine/
           if-no-files-found: error
           retention-days: 2

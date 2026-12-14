@@ -617,6 +617,23 @@ case "$sdl_major" in
         ;;
     *) echo "Unsupported SDL major version: $sdl_major" >&2; exit 1 ;;
 esac
+# Opt-in Windows experiment: select static archives during configure probes
+# as well as final linking. pkgconf's private dependency flags are needed by
+# libraries such as FreeType. Do not change the validated Linux build.
+if [[ "${JOTOFIX_WINDOWS_STATIC:-0}" == 1 ]]; then
+    case "$(uname -s)" in MINGW*|MSYS*|UCRT*) ;; *) exit 1 ;; esac
+    export LDFLAGS="${LDFLAGS:-} -static"
+    pkgconf_wrapper="$root/build/static-pkgconf"
+    mkdir -p "$pkgconf_wrapper"
+    cat > "$pkgconf_wrapper/pkg-config" <<'PKGCONF'
+#!/usr/bin/env bash
+exec /mingw64/bin/pkgconf.exe --static "$@"
+PKGCONF
+    chmod +x "$pkgconf_wrapper/pkg-config"
+    export PATH="$pkgconf_wrapper:$PATH"
+    echo "Static dependency flags:"
+    pkg-config --libs freetype2 libpng sdl3
+fi
 DWP=false ./configure "${sdl_options[@]}" --disable-all-engines --enable-engine-static=director \
     --disable-detection-full --enable-gif --disable-mikmod \
     --disable-cloud --disable-libcurl --disable-eventrecorder --disable-tts \
@@ -624,6 +641,17 @@ DWP=false ./configure "${sdl_options[@]}" --disable-all-engines --enable-engine-
     --disable-sdlnet --enable-debug --enable-optimizations
 # Do not silently fall back to another SDL version.
 grep -Eq "^USE_SDL${sdl_major}[[:space:]]*=[[:space:]]*1[[:space:]]*$" config.mk
+if [[ "${JOTOFIX_WINDOWS_STATIC:-0}" == 1 ]]; then
+    # Keep every codec/font feature present in the validated Windows build.
+    # A probe failure must not silently downgrade the runtime.
+    for feature in USE_FREETYPE2 USE_JPEG USE_PNG USE_ZLIB; do
+        if ! grep -Eq "^#define[[:space:]]+$feature([[:space:]]|$)" config.h; then
+            echo "Required feature missing from static configuration: $feature" >&2
+            exit 1
+        fi
+    done
+    grep '^LIBS[[:space:]]*[:+?]*=' config.mk || true
+fi
 case "$(uname -s)" in
     MINGW*|MSYS*|UCRT*) exe=JOTOFixEngine.exe ;;
     *) exe=JOTOFixEngine ;;
