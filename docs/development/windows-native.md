@@ -14,3 +14,17 @@ ISO, JOTOFix.ini, game/, saves/ and state/ layout is unchanged.
 
 This is an experimental branch: Windows compilation, launch, gameplay and
 non-ASCII path handling require validation. Linux main is unchanged.
+
+## Windows 11 validation (2026-12-14)
+
+Revision 86f5d9d: user confirmed successful installation on Windows 11;
+log verifies 187 original files, six restored embedded assets, integrated
+launch, original icon resource 1 (32x32), Director startup and exit code 0.
+Audio was inaudible. Revision 6ef77ef preserves signed 16-bit stereo mixer
+input independently of the hardware format, lets SDL3 convert it, checks
+stream opening/resume and corrects stream ownership on shutdown.
+The user confirmed audio works. The log shows WASAPI, mixer 0x8010 at
+44100 Hz stereo, hardware 0x8120 at 48000 Hz stereo, buffer 1024,
+stream started and exit code 0. Asset cache reuse (restored=0) and icon
+loading also succeeded. Save write calls appear in the log; actual save
+restoration and exhaustive gameplay remain to be confirmed on Windows.
