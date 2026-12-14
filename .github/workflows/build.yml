@@ -4,12 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       platform:
-        description: Target platform
+        description: Target platform (audit measures resources without compiling)
         type: choice
         options:
           - windows
           - linux
           - both
+          - audit
         default: windows
       debug_symbols:
         description: Also upload full debug executables for the selected platforms
@@ -27,6 +28,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  audit:
+    if: inputs.platform == 'audit'
+    name: Audit embedded resource sizes (no build)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Measure lossless compression
+        run: |
+          set -euo pipefail
+          python3 tools/audit-runtime-assets.py --fetch | tee "$RUNNER_TEMP/runtime-assets-audit.txt"
+          {
+            echo '### Embedded resource compression audit'
+            echo '~~~text'
+            cat "$RUNNER_TEMP/runtime-assets-audit.txt"
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
   linux:
     if: inputs.platform == 'linux' || inputs.platform == 'both'
     name: Linux x86_64 (SDL3)
