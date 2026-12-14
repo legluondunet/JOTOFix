@@ -1,6 +1,8 @@
 //! Free engine assets embedded at build time from the pinned Director checkout.
 //! Cache only the six named resources inside state/, never original CD data.
+use std::borrow::Cow;
 use std::fs::{self, OpenOptions};
+use std::os::raw::{c_int, c_ulong};
 use std::io::{self, Write};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -9,10 +11,52 @@ const ASSETS: &[(&str, &[u8])] = &[
     ("classicmacfonts.dat", include_bytes!(concat!(env!("JOTOFIX_ENGINE_SOURCE"), "/dists/engine-data/classicmacfonts.dat"))),
     ("macgui.dat", include_bytes!(concat!(env!("JOTOFIX_ENGINE_SOURCE"), "/dists/engine-data/macgui.dat"))),
     ("fonts.dat", include_bytes!(concat!(env!("JOTOFIX_ENGINE_SOURCE"), "/dists/engine-data/fonts.dat"))),
-    ("translations.dat", include_bytes!(concat!(env!("JOTOFIX_ENGINE_SOURCE"), "/gui/themes/translations.dat"))),
+    ("translations.dat", include_bytes!(env!("JOTOFIX_PACKED_TRANSLATIONS"))),
     ("gui-icons.dat", include_bytes!(concat!(env!("JOTOFIX_ENGINE_SOURCE"), "/gui/themes/gui-icons.dat"))),
     ("scummremastered.zip", include_bytes!(concat!(env!("JOTOFIX_ENGINE_SOURCE"), "/gui/themes/scummremastered.zip"))),
 ];
+
+// The Director runtime already links zlib. c_ulong matches its ABI on
+// LP64 Linux and LLP64 Windows; no new runtime library is required.
+#[link(name = "z")]
+extern "C" {
+    fn uncompress(dest: *mut u8, dest_len: *mut c_ulong,
+                  source: *const u8, source_len: c_ulong) -> c_int;
+}
+
+fn decode_translations(packed: &[u8]) -> io::Result<Vec<u8>> {
+    let invalid = || io::Error::new(io::ErrorKind::InvalidData,
+        "Invalid packed translations resource");
+    if packed.len() <= 4 {
+        return Err(invalid());
+    }
+    let size = u32::from_le_bytes(packed[..4].try_into().unwrap()) as usize;
+    if size == 0 || size > 64 * 1024 * 1024 {
+        return Err(invalid());
+    }
+    let source = &packed[4..];
+    let source_len = c_ulong::try_from(source.len()).map_err(|_| invalid())?;
+    let mut decoded = vec![0u8; size];
+    let mut decoded_len = size as c_ulong;
+    // Both buffers are valid for their declared lengths and do not overlap.
+    // zlib verifies the stream checksum and respects the output buffer bound.
+    let status = unsafe {
+        uncompress(decoded.as_mut_ptr(), &mut decoded_len,
+                   source.as_ptr(), source_len)
+    };
+    if status != 0 || decoded_len != size as c_ulong {
+        return Err(invalid());
+    }
+    Ok(decoded)
+}
+
+fn asset_bytes<'a>(name: &str, bytes: &'a [u8]) -> io::Result<Cow<'a, [u8]>> {
+    if name == "translations.dat" {
+        Ok(Cow::Owned(decode_translations(bytes)?))
+    } else {
+        Ok(Cow::Borrowed(bytes))
+    }
+}
 
 fn restore_asset(path: &Path, bytes: &[u8]) -> io::Result<bool> {
     match fs::symlink_metadata(path) {
@@ -63,7 +107,8 @@ pub fn prepare(dir: &Path) -> io::Result<usize> {
     }
     let mut restored = 0;
     for &(name, bytes) in ASSETS {
-        restored += usize::from(restore_asset(&dir.join(name), bytes)?);
+        let decoded = asset_bytes(name, bytes)?;
+        restored += usize::from(restore_asset(&dir.join(name), decoded.as_ref())?);
     }
     println!("runtime_assets=embedded files={} restored={restored}", ASSETS.len());
     Ok(restored)
@@ -73,17 +118,36 @@ pub fn prepare(dir: &Path) -> io::Result<usize> {
 mod tests {
     use super::*;
     #[test]
+    fn packed_translations_match_pinned_source() {
+        let packed = include_bytes!(env!("JOTOFIX_PACKED_TRANSLATIONS"));
+        let original = include_bytes!(concat!(env!("JOTOFIX_ENGINE_SOURCE"), "/gui/themes/translations.dat"));
+        assert!(packed.len() < original.len());
+        assert_eq!(decode_translations(packed).unwrap().as_slice(), original);
+        assert!(decode_translations(&packed[..4]).is_err());
+        assert!(decode_translations(&packed[..packed.len() - 1]).is_err());
+        let mut corrupt = packed.to_vec();
+        let last = corrupt.len() - 1;
+        corrupt[last] ^= 1;
+        assert!(decode_translations(&corrupt).is_err());
+        let mut bad_length = packed.to_vec();
+        bad_length[..4].copy_from_slice(&0u32.to_le_bytes());
+        assert!(decode_translations(&bad_length).is_err());
+    }
+
+    #[test]
     fn embedded_assets_are_restored_and_repaired() {
         let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let dir = std::env::temp_dir().join(format!("jotofix-assets-{}-{nonce}", std::process::id()));
         assert_eq!(prepare(&dir).unwrap(), ASSETS.len());
         for &(name, bytes) in ASSETS {
             assert!(!bytes.is_empty());
-            assert_eq!(fs::read(dir.join(name)).unwrap(), bytes);
+            let expected = asset_bytes(name, bytes).unwrap();
+            assert_eq!(fs::read(dir.join(name)).unwrap().as_slice(), expected.as_ref());
         }
         assert_eq!(prepare(&dir).unwrap(), 0);
         fs::write(dir.join("fonts.dat"), b"broken cache").unwrap();
-        assert_eq!(prepare(&dir).unwrap(), 1);
+        fs::write(dir.join("translations.dat"), b"broken translations").unwrap();
+        assert_eq!(prepare(&dir).unwrap(), 2);
         assert_eq!(prepare(&dir).unwrap(), 0);
         fs::remove_dir_all(&dir).unwrap();
     }
