@@ -632,7 +632,41 @@ if sys.argv[2] == "windows":
         old = "int res = scummvm_main(argc, argv);"
         assert s.count(old) == 1
         s = s.replace(old, "int res = scummvm_main(argc - 1, argv + 1);\n\targv[1] = internalArg;")
+        # SDL3 no longer includes SDL_main.h implicitly.
+        winmain = "int __stdcall WinMain("
+        assert s.count(winmain) == 1
+        s = s.replace(winmain, "int main(int argc, char *argv[]);\n\n" + winmain)
         p.write_text(s)
+    # SDL3 no longer includes SDL_syswm.h or windows.h. Use the supported
+    # native-window property API and explicitly declare the Win32 types.
+    window_header = p.with_name("win32-window.h")
+    header = window_header.read_text()
+    include = '#include "backends/platform/sdl/sdl-window.h"'
+    if "#include <windows.h>" not in header:
+        assert header.count(include) == 1
+        header = header.replace(include, include + """
+#if SDL_VERSION_ATLEAST(3, 0, 0)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif""")
+        window_header.write_text(header)
+    window_source = p.with_name("win32-window.cpp")
+    source = window_source.read_text()
+    marker = "HWND SdlWindow_Win32::getHwnd() {"
+    if "SDL_PROP_WINDOW_WIN32_HWND_POINTER" not in source:
+        assert source.count(marker) == 1
+        source = source.replace(marker, marker + """
+#if SDL_VERSION_ATLEAST(3, 0, 0)
+    SDL_Window *window = getSDLWindow();
+    return window ? static_cast<HWND>(SDL_GetPointerProperty(
+        SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr)) : nullptr;
+#else""")
+        end = "\treturn nullptr;\n}"
+        assert source.count(end) == 1
+        source = source.replace(end, "\treturn nullptr;\n#endif\n}")
+        window_source.write_text(source)
 elif replacement not in s:
     assert s.count(needle) == 1
     p.write_text(s.replace(needle, replacement))
