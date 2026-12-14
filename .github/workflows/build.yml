@@ -136,11 +136,24 @@ jobs:
           nm -S --size-sort --radix=d --defined-only --demangle build/engine/JOTOFix \
             | awk '$3 == "r" || $3 == "R"' | tail -n 40 > build/engine/docs/largest-readonly-symbols.txt
           test -s build/engine/docs/largest-readonly-symbols.txt
+          # Record the largest functions as well as read-only data, without
+          # retaining an extra executable or changing the compiler options.
+          nm -S --size-sort --radix=d --defined-only --demangle build/engine/JOTOFix \
+            | awk '$3 == "t" || $3 == "T"' | tail -n 40 > build/engine/docs/largest-code-symbols.txt
           strip --strip-all build/engine/JOTOFix
           after=$(wc -c < build/engine/JOTOFix)
           printf 'unstripped_bytes=%s\nstripped_bytes=%s\n' "$before" "$after" | tee build/engine/docs/executable-size.txt
           test "$after" -lt "$before"
           size -A build/engine/JOTOFix > build/engine/docs/sections-after-strip.txt
+          # Publish the measured sizes even if the development artifact expires.
+          {
+            echo '### Linux executable size'
+            echo '~~~text'
+            cat build/engine/docs/executable-size.txt
+            printf 'packed_translations_bytes=%s\n' "$(wc -c < build/packed-assets/translations.zlib)"
+            cat build/engine/docs/sections-after-strip.txt
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
           SDL_VIDEODRIVER=x11 xvfb-run -a build/engine/JOTOFix --version
           SDL_VIDEODRIVER=x11 xvfb-run -a build/engine/JOTOFix --internal-engine --list-engines
           ldd build/engine/JOTOFix | tee build/engine/docs/linked-libraries.txt
@@ -272,6 +285,15 @@ jobs:
           objdump -p build/engine/JOTOFix.exe | awk '/DLL Name:/ {print $3}' | tr -d '\r' > build/engine/docs/linked-libraries-after-strip.txt
           cmp build/engine/docs/linked-libraries.txt build/engine/docs/linked-libraries-after-strip.txt
           objdump -h build/engine/JOTOFix.exe > build/engine/docs/sections-after-strip.txt
+          # Publish the measured sizes even if the development artifact expires.
+          {
+            echo '### Windows executable size'
+            echo '~~~text'
+            cat build/engine/docs/executable-size.txt
+            printf 'packed_translations_bytes=%s\n' "$(wc -c < build/packed-assets/translations.zlib)"
+            cat build/engine/docs/sections-after-strip.txt
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
           du -ah build/engine | sort -hr | head -n 15 || true
       - name: Test packaged executable outside MSYS2
         shell: pwsh
