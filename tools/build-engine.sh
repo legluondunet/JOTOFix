@@ -604,42 +604,31 @@ if "JOTO audio driver=" not in s:
 	}''')
     p.write_text(s)
 PYAUDIO
-# Record the movie, script stack and invalid integer passed to count() even
-# when the normal Windows launcher captures warnings but not debug output.
+# Record the movie and script stack directly before the count type check.
+# TYPECHECK3 warns and returns, without invoking Lingo::lingoError.
 # Diagnostic only: preserve the original error and script behavior.
 python3 - <<'PYLINGO'
 from pathlib import Path
 p = Path("engines/director/lingo/lingo-builtins.cpp")
 s = p.read_text()
-entry = "void LB::b_count(int nargs) {"
-start = s.index(entry)
+start = s.index("void LB::b_count(int nargs) {")
 end = s.index("\nvoid LB::b_deleteAt(", start)
 body = s[start:end]
 old = "\tdefault:\n\t\tTYPECHECK3(list, ARRAY, PARRAY, OBJECT);"
 new = """	default:
 		if (list.type == INT)
 			warning("JOTO count invalid integer=%d", list.u.i);
-		TYPECHECK3(list, ARRAY, PARRAY, OBJECT);"""
-if "JOTO count invalid" not in body:
-    assert body.count(old) == 1
-    s = s[:start] + body.replace(old, new) + s[end:]
-    p.write_text(s)
-p = Path("engines/director/lingo/lingo.cpp")
-s = p.read_text()
-old = '\t\tdebug("Movie: %s", _vm->getCurrentMovie()->getArchive()->getPathName().toString(Common::Path::kNativeSeparator).c_str());\n\t\tdebugN("%s", formatCallStack(_state->pc).c_str());'
-new = '''		if (strstr(buf, "b_count:")) {
-			Movie *movie = _vm->getCurrentMovie();
+		{
+			Movie *movie = g_director->getCurrentMovie();
 			warning("JOTO count movie=%s", movie && movie->getArchive()
 				? movie->getArchive()->getPathName().toString(Common::Path::kNativeSeparator).c_str()
 				: "<none>");
-			warning("JOTO count trace: %s", formatCallStack(_state->pc).c_str());
-		} else {
-			debug("Movie: %s", _vm->getCurrentMovie()->getArchive()->getPathName().toString(Common::Path::kNativeSeparator).c_str());
-			debugN("%s", formatCallStack(_state->pc).c_str());
-		}'''
-if "JOTO count trace" not in s:
-    assert s.count(old) == 1
-    s = s.replace(old, new)
+			warning("JOTO count trace: %s", g_lingo->formatCallStack(g_lingo->_state->pc).c_str());
+		}
+		TYPECHECK3(list, ARRAY, PARRAY, OBJECT);"""
+if "JOTO count trace" not in body:
+    assert body.count(old) == 1
+    s = s[:start] + body.replace(old, new) + s[end:]
     p.write_text(s)
 PYLINGO
 # Keep debug info in the executable itself (no unpackaged .dwo files).
