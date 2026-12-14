@@ -59,3 +59,20 @@ only the six files from the pinned upstream revision.
 No runtime packing is implemented yet. Prefer zlib if its savings warrant
 packing, since the current engine already uses zlib. Do not remove any
 resource or introduce another runtime dependency merely to reduce size.
+
+## Targeted translation packing prototype
+
+Inspection of the pinned bytes confirmed that five of the six assets are
+ZIP containers. Only translations.dat is not a ZIP. A greedy LZ77 estimate
+using fixed DEFLATE Huffman code lengths gave 1,470,681 bytes for a zlib
+stream, compared with 3,722,762 bytes originally. This is an estimate,
+not a measured zlib output or final executable size.
+
+The prototype packs only translations.dat with Python zlib level 9 at
+build time, prepends its little-endian 32-bit original length, and decodes
+using the existing zlib dependency. The other five assets are unchanged.
+The cache file remains byte-identical to the pinned source. Integrated
+Rust tests check exact restoration, repeat startup, repair of damaged
+cache files, and rejection of truncated, corrupt or invalid-size streams.
+The original uncompressed translation resource is included only in tests.
+Linux and Windows CI builds and gameplay validation remain pending.
