@@ -866,10 +866,16 @@ if sys.argv[1] == "windows":
 PYICON
     # Cargo reports the platform-specific native dependencies of the staticlib.
     # Use a distinct target directory to avoid mixing standalone and integrated builds.
+    # Reuse the engine's existing zlib dependency; do not silently disable it.
+    grep -Eq '^#define[[:space:]]+USE_ZLIB([[:space:]]|$)' config.h
+    packed_translations="$root/build/packed-assets/translations.zlib"
+    python3 "$root/tools/pack-translations.py" "$source_dir/gui/themes/translations.dat" "$packed_translations"
+    export JOTOFIX_PACKED_TRANSLATIONS="$packed_translations"
     export JOTOFIX_ENGINE_SOURCE="$source_dir"
     export CARGO_TARGET_DIR="$rust_target_dir"
     if [[ "$platform" == windows ]]; then
         export JOTOFIX_ENGINE_SOURCE="$(cygpath -m "$source_dir")"
+        export JOTOFIX_PACKED_TRANSLATIONS="$(cygpath -m "$packed_translations")"
         export CARGO_TARGET_DIR="$(cygpath -m "$rust_target_dir")"
     fi
     (cd "$root" && cargo +stable test "${rust_target[@]}" --locked --offline --release --lib --features integrated)
