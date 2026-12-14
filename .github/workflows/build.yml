@@ -1,19 +1,20 @@
 name: Build JOTOFix
 
 on:
-  push:
-    branches:
-      - '**'
-    paths:
-      - 'engine/**'
-      - 'tools/build-engine.sh'
-      - 'tools/integrated.mk'
-      - 'src/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'tools/package-engine-windows.sh'
-      - '.github/workflows/build.yml'
   workflow_dispatch:
+    inputs:
+      platform:
+        description: Target platform
+        type: choice
+        options:
+          - windows
+          - linux
+          - both
+        default: windows
+      debug_symbols:
+        description: Also upload the full Windows debug executable
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -27,6 +28,7 @@ concurrency:
 
 jobs:
   linux:
+    if: inputs.platform == 'linux' || inputs.platform == 'both'
     name: Linux x86_64 (SDL3)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -98,13 +100,29 @@ jobs:
             printf 'Unexpected files outside docs/:\n%s\n' "$unexpected" >&2
             exit 1
           fi
+      - name: Strip Linux executable and verify packaged runtime
+        run: |
+          set -euo pipefail
+          mkdir -p build/engine/docs
+          before=$(wc -c < build/engine/JOTOFix)
+          size -A build/engine/JOTOFix > build/engine/docs/sections-before-strip.txt
+          strip --strip-all build/engine/JOTOFix
+          after=$(wc -c < build/engine/JOTOFix)
+          printf 'unstripped_bytes=%s\nstripped_bytes=%s\n' "$before" "$after" | tee build/engine/docs/executable-size.txt
+          size -A build/engine/JOTOFix > build/engine/docs/sections-after-strip.txt
+          SDL_VIDEODRIVER=x11 xvfb-run -a build/engine/JOTOFix --version
+          SDL_VIDEODRIVER=x11 xvfb-run -a build/engine/JOTOFix --internal-engine --list-engines
+          ldd build/engine/JOTOFix | tee build/engine/docs/linked-libraries.txt
+          if grep -F 'not found' build/engine/docs/linked-libraries.txt; then exit 1; fi
       - uses: actions/upload-artifact@v4
         with:
           name: JOTOFix-linux-x86_64-single-dev
           path: build/engine/
           if-no-files-found: error
-          retention-days: 2
+          retention-days: 1
+          compression-level: 9
   windows:
+    if: inputs.platform == 'windows' || inputs.platform == 'both'
     name: Windows x64 (SDL3 static dependencies)
     runs-on: windows-latest
     timeout-minutes: 60
@@ -201,8 +219,12 @@ jobs:
         shell: msys2 {0}
         run: |
           set -euo pipefail
-          mkdir -p build/windows-debug/docs
-          cp build/engine/JOTOFix.exe build/windows-debug/JOTOFix.exe
+          if [[ "${{ inputs.debug_symbols }}" == true ]]; then
+            mkdir -p build/windows-debug/docs
+            cp build/engine/JOTOFix.exe build/windows-debug/JOTOFix.exe
+            printf '%s\n' "$JOTOFIX_BUILD_REVISION" > build/windows-debug/docs/revision.txt
+          fi
+          objdump -h build/engine/JOTOFix.exe > build/engine/docs/sections-before-strip.txt
           before=$(wc -c < build/engine/JOTOFix.exe)
           strip --strip-all build/engine/JOTOFix.exe
           after=$(wc -c < build/engine/JOTOFix.exe)
@@ -210,7 +232,7 @@ jobs:
           test "$after" -lt "$before"
           objdump -p build/engine/JOTOFix.exe | awk '/DLL Name:/ {print $3}' | tr -d '\r' > build/engine/docs/linked-libraries-after-strip.txt
           cmp build/engine/docs/linked-libraries.txt build/engine/docs/linked-libraries-after-strip.txt
-          printf '%s\n' "$JOTOFIX_BUILD_REVISION" > build/windows-debug/docs/revision.txt
+          objdump -h build/engine/JOTOFix.exe > build/engine/docs/sections-after-strip.txt
           du -ah build/engine | sort -hr | head -n 15 || true
       - name: Test packaged executable outside MSYS2
         shell: pwsh
@@ -237,10 +259,40 @@ jobs:
           name: JOTOFix-windows-x64-static-dev
           path: build/engine/
           if-no-files-found: error
-          retention-days: 2
+          retention-days: 1
+          compression-level: 9
       - uses: actions/upload-artifact@v4
+        if: inputs.debug_symbols
         with:
           name: JOTOFix-windows-x64-debug-symbols
           path: build/windows-debug/
           if-no-files-found: error
-          retention-days: 2
+          retention-days: 1
+          compression-level: 9
+  prune:
+    name: Remove replaced development archives
+    needs: [linux, windows]
+    if: ${{ always() && !cancelled() && (needs.linux.result == 'success' || needs.windows.result == 'success') }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const params = {owner: context.repo.owner, repo: context.repo.repo};
+            const current = await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {...params, run_id: context.runId, per_page: 100});
+            const allowed = new Set(["JOTOFix-linux-x86_64-single-dev", "JOTOFix-windows-x64-single-dev", "JOTOFix-windows-x64-static-dev", "JOTOFix-windows-x64-debug-symbols"]);
+            for (const artifact of current.filter(a => allowed.has(a.name) && !a.expired)) {
+              const previous = await github.paginate(github.rest.actions.listArtifactsForRepo, {...params, name: artifact.name, per_page: 100});
+              for (const old of previous) {
+                if (old.id === artifact.id || old.expired || old.workflow_run?.head_branch !== context.ref.replace("refs/heads/", "") || old.workflow_run?.id === context.runId || !old.created_at || old.created_at >= artifact.created_at) continue;
+                try {
+                  await github.rest.actions.deleteArtifact({...params, artifact_id: old.id});
+                  core.info("Deleted replaced artifact " + old.id + " (" + old.name + ")");
+                } catch (e) {
+                  if (e.status !== 404) core.warning("Artifact cleanup failed: " + e.message);
+                }
+              }
+            }
