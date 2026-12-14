@@ -16,7 +16,7 @@ The Director source revision is pinned in [engine/source.lock](engine/source.loc
 
 ## Installation and launch
 
-Download **JOTOFix-linux-x86_64-single-dev** or **JOTOFix-windows-x64-single-dev** from the full **Build JOTOFix** workflow. Artifacts expire after one day. Builds run only on manual dispatch; select Windows, Linux or both. Windows debug executables are opt-in. A successful build removes older archives of the same kind on its branch. Download any reference version you need to keep locally. These are development builds, not final releases.
+Download **JOTOFix-linux-x86_64-single-dev** or **JOTOFix-windows-x64-single-dev** from the full **Build JOTOFix** workflow. Artifacts expire after one day. Builds run only on manual dispatch; select Windows, Linux or both. Both Linux and Windows runtime executables are stripped before upload. Full debug executables are opt-in via the debug_symbols input. A successful build removes older archives of the same kind on its branch. Download any reference version you need to keep locally. These are development builds, not final releases.
 
 Extract the full artifact and place the original French Windows v2.00 CD ISO beside JOTOFix. Keep any supplied Windows DLLs beside JOTOFix.exe. No MSYS2 installation is needed.
 
