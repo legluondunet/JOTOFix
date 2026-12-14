@@ -12,7 +12,7 @@ on:
           - both
         default: windows
       debug_symbols:
-        description: Also upload the full Windows debug executable
+        description: Also upload full debug executables for the selected platforms
         type: boolean
         default: false
 
@@ -104,11 +104,22 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p build/engine/docs
+          if [[ "${{ inputs.debug_symbols }}" == true ]]; then
+            mkdir -p build/linux-debug/docs
+            cp build/engine/JOTOFix build/linux-debug/JOTOFix
+            printf '%s\n' "$JOTOFIX_BUILD_REVISION" > build/linux-debug/docs/revision.txt
+          fi
           before=$(wc -c < build/engine/JOTOFix)
           size -A build/engine/JOTOFix > build/engine/docs/sections-before-strip.txt
+          # Attribute large named read-only objects before stripping symbols.
+          # Anonymous constants and padding are not included in this report.
+          nm -S --size-sort --radix=d --defined-only --demangle build/engine/JOTOFix \
+            | awk '$3 == "r" || $3 == "R"' | tail -n 40 > build/engine/docs/largest-readonly-symbols.txt
+          test -s build/engine/docs/largest-readonly-symbols.txt
           strip --strip-all build/engine/JOTOFix
           after=$(wc -c < build/engine/JOTOFix)
           printf 'unstripped_bytes=%s\nstripped_bytes=%s\n' "$before" "$after" | tee build/engine/docs/executable-size.txt
+          test "$after" -lt "$before"
           size -A build/engine/JOTOFix > build/engine/docs/sections-after-strip.txt
           SDL_VIDEODRIVER=x11 xvfb-run -a build/engine/JOTOFix --version
           SDL_VIDEODRIVER=x11 xvfb-run -a build/engine/JOTOFix --internal-engine --list-engines
@@ -118,6 +129,14 @@ jobs:
         with:
           name: JOTOFix-linux-x86_64-single-dev
           path: build/engine/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 9
+      - uses: actions/upload-artifact@v4
+        if: inputs.debug_symbols
+        with:
+          name: JOTOFix-linux-x86_64-debug-symbols
+          path: build/linux-debug/
           if-no-files-found: error
           retention-days: 1
           compression-level: 9
@@ -283,7 +302,7 @@ jobs:
           script: |
             const params = {owner: context.repo.owner, repo: context.repo.repo};
             const current = await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {...params, run_id: context.runId, per_page: 100});
-            const allowed = new Set(["JOTOFix-linux-x86_64-single-dev", "JOTOFix-windows-x64-single-dev", "JOTOFix-windows-x64-static-dev", "JOTOFix-windows-x64-debug-symbols"]);
+            const allowed = new Set(["JOTOFix-linux-x86_64-single-dev", "JOTOFix-linux-x86_64-debug-symbols", "JOTOFix-windows-x64-single-dev", "JOTOFix-windows-x64-static-dev", "JOTOFix-windows-x64-debug-symbols"]);
             for (const artifact of current.filter(a => allowed.has(a.name) && !a.expired)) {
               const previous = await github.paginate(github.rest.actions.listArtifactsForRepo, {...params, name: artifact.name, per_page: 100});
               for (const old of previous) {
