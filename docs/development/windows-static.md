@@ -29,3 +29,10 @@ a separate debugging artifact and strips the user-facing PE after linking.
 It records before/after sizes and verifies that the DLL import list is
 unchanged, then smoke-tests the stripped executable outside MSYS2. License
 notices remain with the runtime. Actual size savings and gameplay are pending.
+
+## Distribution layout
+
+All supplied documentation, copyright notices, dependency licenses and build
+reports are in docs/ on both platforms. Debug archive revision metadata is
+also in docs/. CI rejects unexpected top-level runtime archive entries.
+This packaging change does not move generated game configuration or saves.

@@ -12,7 +12,7 @@ A dedicated native Jewels of the Oracle runtime derived from the GPL-3.0-or-late
 - Windows 11: all ten functional checks passed, including original icon, WASAPI audio, video, fullscreen, Alt+Tab, save/load and clean exit.
 - Exhaustive puzzle testing, support for other editions and Linux gameplay regression testing of the latest icon/audio changes are pending.
 
-The Director source revision is pinned in [engine/source.lock](engine/source.lock). The build fetches it into an ignored directory and builds only Director, retaining necessary shared ScummVM infrastructure. The integrated executable uses a separate process of itself for gameplay, preserving main-thread SDL initialization and logging. Six free engine resource files are embedded and restored automatically to a cache when missing or different. Linux still relies on compatible system libraries other than SDL. Windows development packages may include native dependency DLLs. See linked-libraries.txt in the development artifact.
+The Director source revision is pinned in [engine/source.lock](engine/source.lock). The build fetches it into an ignored directory and builds only Director, retaining necessary shared ScummVM infrastructure. The integrated executable uses a separate process of itself for gameplay, preserving main-thread SDL initialization and logging. Six free engine resource files are embedded and restored automatically to a cache when missing or different. Linux still relies on compatible system libraries other than SDL. Windows development packages may include native dependency DLLs. See docs/linked-libraries.txt in the development artifact.
 
 ## Installation and launch
 
@@ -69,6 +69,12 @@ Fullscreen defaults to 1 if omitted. Set Fullscreen=0 to use windowed mode. Log=
 JOTOFix
 JEWELS.iso
 JOTOFix.ini
+docs/
+  README.md
+  COPYING
+  COPYRIGHT
+  SDL3-LICENSE.txt
+  third-party-licenses/  (Windows)
 game/
 saves/
 state/
@@ -76,7 +82,7 @@ state/
   runtime-data/
 ```
 
-The executable and original ISO are needed to start a fresh installation (and any supplied native dependency DLLs on Windows). The configuration, game files, saves and state directories are generated. Keep saves/ when updating. The root runtime-data/ directory and separate JOTOFixEngine executable are no longer required in either integrated build.
+The executable and original ISO are needed to start a fresh installation (and any supplied native dependency DLLs on Windows). All distributed documentation, license notices and build reports are grouped under docs/. The configuration, game files, saves and state directories are generated. Keep saves/ when updating. The root runtime-data/ directory and separate JOTOFixEngine executable are no longer required in either integrated build.
 
 ## Development roadmap
 

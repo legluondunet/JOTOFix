@@ -811,9 +811,9 @@ PYICON
 else
     make -j"${JOBS:-$(getconf _NPROCESSORS_ONLN)}" EXECUTABLE="$exe"
 fi
-mkdir -p "$root/build/engine"
+mkdir -p "$root/build/engine/docs"
 cp "$exe" "$root/build/engine/"
-cp COPYING COPYRIGHT "$root/build/engine/"
+cp COPYING COPYRIGHT "$root/build/engine/docs/"
 # The integrated build embeds these exact assets in Rust. Only the fallback
 # two-executable layout needs an external resource package.
 if [[ "$integrated" != 1 ]]; then

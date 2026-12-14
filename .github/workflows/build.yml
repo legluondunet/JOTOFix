@@ -74,16 +74,29 @@ jobs:
           test -x build/engine/JOTOFix
           test ! -e build/engine/JOTOFixEngine
           test ! -e build/engine/runtime-data
-          cp engine/source.lock README.md build/engine/
-          ldd build/engine/JOTOFix | tee build/engine/linked-libraries.txt
-          if grep -F 'not found' build/engine/linked-libraries.txt; then exit 1; fi
+          mkdir -p build/engine/docs
+          cp engine/source.lock README.md build/engine/docs/
+          ldd build/engine/JOTOFix | tee build/engine/docs/linked-libraries.txt
+          if grep -F 'not found' build/engine/docs/linked-libraries.txt; then exit 1; fi
           if [[ "$JOTOFIX_SDL_MAJOR" == 3 ]]; then
-            if grep -Ei 'libSDL[23]' build/engine/linked-libraries.txt; then
+            if grep -Ei 'libSDL[23]' build/engine/docs/linked-libraries.txt; then
               echo "SDL3 must be linked statically" >&2
               exit 1
             fi
-            cp "$RUNNER_TEMP/sdl-source/LICENSE.txt" build/engine/SDL3-LICENSE.txt
-            printf 'SDL 3.4.18\ncommit=829a65d769d935c4852f8159e964312c0957260a\nlinkage=static\n' > build/engine/SDL-version.txt
+            cp "$RUNNER_TEMP/sdl-source/LICENSE.txt" build/engine/docs/SDL3-LICENSE.txt
+            printf 'SDL 3.4.18\ncommit=829a65d769d935c4852f8159e964312c0957260a\nlinkage=static\n' > build/engine/docs/SDL-version.txt
+          fi
+      - name: Check documentation layout
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file in README.md COPYING COPYRIGHT source.lock SDL3-LICENSE.txt SDL-version.txt linked-libraries.txt; do
+            test -f "build/engine/docs/$file"
+          done
+          unexpected=$(find build/engine -mindepth 1 -maxdepth 1 ! -name JOTOFix ! -name JOTOFix.exe ! -name docs -print)
+          if [[ -n "$unexpected" ]]; then
+            printf 'Unexpected files outside docs/:\n%s\n' "$unexpected" >&2
+            exit 1
           fi
       - uses: actions/upload-artifact@v4
         with:
@@ -151,7 +164,7 @@ jobs:
           test -f build/engine/JOTOFix.exe
           test ! -e build/engine/JOTOFixEngine.exe
           test ! -e build/engine/runtime-data
-          objdump -p build/engine/JOTOFix.exe | awk '/DLL Name:/ {print $3}' | tr -d '\r' | tee build/engine/linked-libraries.txt
+          objdump -p build/engine/JOTOFix.exe | awk '/DLL Name:/ {print $3}' | tr -d '\r' | tee build/engine/docs/linked-libraries.txt
           # Refuse to ship any third-party DLL. The package helper detects
           # dependencies from the MinGW runtime, including indirect imports.
           bash tools/package-engine-windows.sh JOTOFix.exe
@@ -170,33 +183,34 @@ jobs:
             test -f "$(cygpath -u "$SYSTEMROOT")/System32/$dll" || {
               echo "Non-system or missing DLL: $dll" >&2; exit 1;
             }
-          done < build/engine/linked-libraries.txt
+          done < build/engine/docs/linked-libraries.txt
           # Preserve notices and exact package versions for the static build.
           if test -d /mingw64/share/licenses; then
-            cp -R /mingw64/share/licenses build/engine/third-party-licenses
+            cp -R /mingw64/share/licenses build/engine/docs/third-party-licenses
           fi
-          pacman -Q | tee build/engine/build-packages.txt
-          if grep -Ei '^SDL[23]\\.dll' build/engine/linked-libraries.txt; then
+          pacman -Q | tee build/engine/docs/build-packages.txt
+          if grep -Ei '^SDL[23]\\.dll' build/engine/docs/linked-libraries.txt; then
             echo "SDL3 must be linked statically" >&2
             exit 1
           fi
-          cp engine/source.lock README.md build/engine/
-          cp build/sdl-source/LICENSE.txt build/engine/SDL3-LICENSE.txt
-          printf 'SDL 3.4.18\ncommit=829a65d769d935c4852f8159e964312c0957260a\nlinkage=static\n' > build/engine/SDL-version.txt
+          mkdir -p build/engine/docs
+          cp engine/source.lock README.md build/engine/docs/
+          cp build/sdl-source/LICENSE.txt build/engine/docs/SDL3-LICENSE.txt
+          printf 'SDL 3.4.18\ncommit=829a65d769d935c4852f8159e964312c0957260a\nlinkage=static\n' > build/engine/docs/SDL-version.txt
       - name: Separate Windows debugging information from runtime
         shell: msys2 {0}
         run: |
           set -euo pipefail
-          mkdir -p build/windows-debug
+          mkdir -p build/windows-debug/docs
           cp build/engine/JOTOFix.exe build/windows-debug/JOTOFix.exe
           before=$(wc -c < build/engine/JOTOFix.exe)
           strip --strip-all build/engine/JOTOFix.exe
           after=$(wc -c < build/engine/JOTOFix.exe)
-          printf 'unstripped_bytes=%s\nstripped_bytes=%s\n' "$before" "$after" | tee build/engine/executable-size.txt
+          printf 'unstripped_bytes=%s\nstripped_bytes=%s\n' "$before" "$after" | tee build/engine/docs/executable-size.txt
           test "$after" -lt "$before"
-          objdump -p build/engine/JOTOFix.exe | awk '/DLL Name:/ {print $3}' | tr -d '\r' > build/engine/linked-libraries-after-strip.txt
-          cmp build/engine/linked-libraries.txt build/engine/linked-libraries-after-strip.txt
-          printf '%s\n' "$JOTOFIX_BUILD_REVISION" > build/windows-debug/revision.txt
+          objdump -p build/engine/JOTOFix.exe | awk '/DLL Name:/ {print $3}' | tr -d '\r' > build/engine/docs/linked-libraries-after-strip.txt
+          cmp build/engine/docs/linked-libraries.txt build/engine/docs/linked-libraries-after-strip.txt
+          printf '%s\n' "$JOTOFIX_BUILD_REVISION" > build/windows-debug/docs/revision.txt
           du -ah build/engine | sort -hr | head -n 15 || true
       - name: Test packaged executable outside MSYS2
         shell: pwsh
@@ -206,6 +220,18 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & .\\build\\engine\\JOTOFix.exe --internal-engine --list-engines
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Check documentation layout
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file in README.md COPYING COPYRIGHT source.lock SDL3-LICENSE.txt SDL-version.txt linked-libraries.txt; do
+            test -f "build/engine/docs/$file"
+          done
+          unexpected=$(find build/engine -mindepth 1 -maxdepth 1 ! -name JOTOFix ! -name JOTOFix.exe ! -name docs -print)
+          if [[ -n "$unexpected" ]]; then
+            printf 'Unexpected files outside docs/:\n%s\n' "$unexpected" >&2
+            exit 1
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: JOTOFix-windows-x64-static-dev
