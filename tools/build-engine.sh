@@ -631,6 +631,55 @@ if "JOTO count trace" not in body:
     s = s[:start] + body.replace(old, new) + s[end:]
     p.write_text(s)
 PYLINGO
+# Trace the transition between NAVLOAD and NAVIGATE without changing Lingo
+# semantics or allowing a missing handler to run in the wrong movie.
+python3 - <<'PYNAV'
+from pathlib import Path
+p = Path("engines/director/lingo/lingo.cpp")
+s = p.read_text()
+a = s.index("Symbol Lingo::getHandler(")
+b = s.index("\nvoid LingoArchive::patchCode(", a)
+body = s[a:b]
+old = "\tsym.type = VOIDSYM;"
+new = """	if (name.equalsIgnoreCase("initNavigation")) {
+		Movie *movie = g_director->getCurrentMovie();
+		if (movie) {
+			Window *window = movie->getWindow();
+			Score *score = movie->getScore();
+			warning("JOTO nav missing initNavigation: %s", movie->formatMovieInfo().c_str());
+			if (window && score)
+				warning("JOTO nav missing frame=%u next_frame=%d frozen=%u recursion=%u pending_movie=%d play_state=%d",
+					(unsigned)score->getCurrentFrameNum(), score->getNextFrame(),
+					(unsigned)window->frozenLingoStateCount(), (unsigned)window->frozenLingoRecursionCount(),
+					!window->_nextMovie.movie.empty(), (int)score->_playState);
+		}
+	}
+	sym.type = VOIDSYM;"""
+if "JOTO nav missing" not in body:
+    assert body.count(old) == 1
+    s = s[:a] + body.replace(old, new) + s[b:]
+    p.write_text(s)
+p = Path("engines/director/score.cpp")
+s = p.read_text()
+old = """	// Stage has been set up, run the StartMovie script
+	if (_haveInteractivity && _version >= kFileVer300)
+		_movie->processEvent(kEventStartMovie);"""
+new = """	// Stage has been set up, run the StartMovie script
+	if (_haveInteractivity && _version >= kFileVer300) {
+		const Common::String moviePath = _movie->getArchive()->getPathName().toString(Common::Path::kNativeSeparator);
+		const bool traceNavigation = moviePath.hasSuffixIgnoreCase("navload.dxr") || moviePath.hasSuffixIgnoreCase("navigate.dxr");
+		if (traceNavigation)
+			warning("JOTO nav startMovie begin movie=%s frame=%u frozen=%u pending_movie=%d", moviePath.c_str(),
+				(unsigned)_curFrameNumber, (unsigned)_window->frozenLingoStateCount(), !_window->_nextMovie.movie.empty());
+		_movie->processEvent(kEventStartMovie);
+		if (traceNavigation)
+			warning("JOTO nav startMovie dispatch returned movie=%s", moviePath.c_str());
+	}"""
+if "JOTO nav startMovie begin" not in s:
+    assert s.count(old) == 1
+    s = s.replace(old, new)
+    p.write_text(s)
+PYNAV
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-2}"
