@@ -715,6 +715,25 @@ DWP=false ./configure "${sdl_options[@]}" --disable-all-engines --enable-engine-
     --disable-cloud --disable-libcurl --disable-eventrecorder --disable-tts \
     --disable-mt32emu --disable-lua --disable-nuked-opl --disable-discord \
     --disable-sdlnet --enable-debug --enable-optimizations
+# Opt-in ELF dead-section elimination experiment. Append after configure
+# so that its feature probes and normal optimization level are unchanged.
+case "${JOTOFIX_GC_SECTIONS:-0}" in
+    0) ;;
+    1)
+        if [[ "$(uname -s)" != Linux || "${JOTOFIX_INTEGRATED:-0}" != 1 ]]; then
+            echo "GC sections experiment requires integrated Linux build" >&2
+            exit 1
+        fi
+        cat >> config.mk <<'JOTO_GC_FLAGS'
+
+# JOTOFix experimental ELF size optimization
+CXXFLAGS += -ffunction-sections -fdata-sections
+LDFLAGS += -Wl,--gc-sections
+JOTO_GC_FLAGS
+        echo "JOTOFix GC sections enabled: -ffunction-sections -fdata-sections -Wl,--gc-sections"
+        ;;
+    *) echo "Invalid JOTOFIX_GC_SECTIONS value" >&2; exit 1 ;;
+esac
 # Do not silently fall back to another SDL version.
 grep -Eq "^USE_SDL${sdl_major}[[:space:]]*=[[:space:]]*1[[:space:]]*$" config.mk
 if [[ "${JOTOFIX_WINDOWS_STATIC:-0}" == 1 ]]; then
