@@ -76,3 +76,25 @@ Rust tests check exact restoration, repeat startup, repair of damaged
 cache files, and rejection of truncated, corrupt or invalid-size streams.
 The original uncompressed translation resource is included only in tests.
 Linux and Windows CI builds and gameplay validation remain pending.
+
+
+## Linux packed-resource baseline (build 29)
+
+CI run 49887995760, revision 91c17679c5d5a9de433aa49ed428f5d7a3f0d327:
+unstripped 123,388,232 bytes; stripped 27,986,832 bytes; archive
+18,036,790 bytes. Translation packing reduced 3,722,762 bytes to
+1,250,551 bytes. All 22 integrated tests and 20 standalone tests passed.
+A Linux game session with this revision reported six embedded runtime
+assets, zero restored assets (existing cache), and a clean engine exit.
+Full gameplay and Windows regression coverage are not implied by this log.
+
+## ELF dead-section elimination experiment
+
+The opt-in JOTOFIX_GC_SECTIONS=1 mode appends -ffunction-sections and
+-fdata-sections to the configured engine CXXFLAGS and -Wl,--gc-sections
+to LDFLAGS. It is restricted to integrated Linux builds. It leaves the
+configured optimization level, features, SDL build, resources and Rust
+profile unchanged. Use a clean engine build directory for comparisons.
+Compare stripped size with build 29; require all automated tests and
+gameplay regression checks, including video, sound, navigation, puzzles,
+save/load and clean exit. Do not enable by default until validated.
