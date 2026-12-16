@@ -1,6 +1,11 @@
 name: Build JOTOFix
 
 on:
+  push:
+    branches:
+      - ci/linux-gc-sections
+    paths:
+      - '.github/workflows/build.yml'
   workflow_dispatch:
     inputs:
       platform:
@@ -48,13 +53,14 @@ jobs:
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
   linux:
-    if: inputs.platform == 'linux' || inputs.platform == 'both'
+    if: github.event_name == 'push' || inputs.platform == 'linux' || inputs.platform == 'both'
     name: Linux x86_64 (SDL3)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       JOTOFIX_SDL_MAJOR: 3
       JOTOFIX_INTEGRATED: 1
+      JOTOFIX_GC_SECTIONS: 1
     steps:
       - uses: actions/checkout@v4
         with:
