@@ -225,3 +225,20 @@ Report the individual omitted resource sizes and post-strip PE
 resource directory. Compare against build 33. Require clean cache
 restoration and gameplay checks, especially text and dialogs.
 This is experimental, not native Windows gameplay validation.
+
+
+### Measured results (build 34) and gameplay blocker
+
+CI run 50088175900, revision 79b3987f341bb2e14c77bf0732f0c7dba9cb3a04:
+unstripped 182,127,941 bytes; stripped 33,200,128 bytes; archive
+23,890,596 bytes. CJK fonts alone accounted for 38,277,312 bytes.
+All 22 integrated tests passed. Wine gameplay reported a fatal Lingo
+error in cipher/stone_29.dxr: b_getAt index 0 of 38, called from
+spriteToObj -> moveTilePos -> moveTileVert -> doYourThing -> pressArrow
+-> mouseDown (listed here from callee to caller). Three warnings
+"Can't thaw a Lingo state in mid-execution, ignoring!" preceded it.
+Exit code 1. Earlier warnings about missing cast members also occurred.
+The causal relationship with resource trimming is unknown. Reproduce
+the same puzzle and action with build 33 or Linux build 32 before
+attributing it to the resource change. Do not mask the invalid index
+or merge the trimming experiment before investigating the regression.
