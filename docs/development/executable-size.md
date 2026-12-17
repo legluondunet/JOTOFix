@@ -384,3 +384,21 @@ anomaly logging and report when cross-context input is queued;
 reduce ordinary state-operation log verbosity. This is a generic
 experimental fix; verify the puzzle, responsiveness, transitions,
 saves and other Director behavior before merging or proposing upstream.
+
+
+### Build 39: cross-context input guard first gameplay result
+
+Native Linux revision 3df98425f36187a561d7d9f34ad191b0c001249d
+(run 50125422503). Log JOTOFix(20261217-183358).log, 287 lines:
+106 cross-context input deferral messages (LEvent 25: 84; 23: 14;
+22: 6; 24: 2), no fatal ERROR or invalid list index, navigation
+resumed and engine exit status 0. No mouse-down restoration failure
+like those in build 38 was recorded. However, 17 pre-poll owner
+mismatches, one refused thaw and one poll transition remain.
+At lines 270-272, while leaving the puzzle, EVENT_MOUSEMOVE (3)
+restored a different Lingo state, pc 122 -> 0, depth 4 -> 0,
+matchedBefore=0, matchedAfter=1. This indicates a preexisting
+window/state ownership mismatch distinct from the guarded immediate
+input dispatch path. Do not claim a complete generic fix or upstream
+reproduction yet. Await tester feedback on animation/controls and
+puzzle completion. Keep the trial unmerged.
