@@ -407,3 +407,21 @@ Tester confirms build 39 was fluid and everything appeared normal. No
 visible side effects were reported. Puzzle completion was not explicitly
 confirmed. Keep the cross-context input guard as the validated candidate;
 continue investigating the residual ownership mismatch separately.
+
+
+### Build 40: paired cross-window event context selection
+
+Retain the build 39 input guard unchanged. Trial 6 tests a separate
+hypothesis in Movie::processEvent and Movie::broadcastEvent: selection
+of the target window and restoration of the previous window previously
+did not explicitly synchronize Lingo's active state. For cross-window
+dispatch only, when the entry state matches the saved window's current
+state and the target has an empty call stack, synchronize on entry
+and again after restoring the saved window. Do not copy, overwrite
+or move a busy target state; leave other cases unchanged and record
+a skipped-sync diagnostic. No raw saved state pointer is restored.
+Log synchronized events, skipped cases and the existing owner/poll
+anomaly diagnostics. The validated mode 5 remains available as an
+independent baseline. This is a conservative experimental change,
+not yet a complete fix for nested event scheduling; test startup,
+navigation, puzzle movement, leaving/reentering and save/restore.
