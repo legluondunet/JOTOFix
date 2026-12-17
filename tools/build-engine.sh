@@ -734,6 +734,24 @@ JOTO_GC_FLAGS
         ;;
     *) echo "Invalid JOTOFIX_GC_SECTIONS value" >&2; exit 1 ;;
 esac
+# Opt-in size optimization: append after configure so -Os supersedes its
+# default -O level without changing feature detection or other flags.
+case "${JOTOFIX_OPTIMIZE_SIZE:-0}" in
+    0) ;;
+    1)
+        if [[ "$(uname -s)" != Linux || "${JOTOFIX_INTEGRATED:-0}" != 1 ]]; then
+            echo "Size optimization experiment requires integrated Linux build" >&2
+            exit 1
+        fi
+        cat >> config.mk <<'JOTO_SIZE_FLAGS'
+
+# JOTOFix experimental C++ optimization level
+CXXFLAGS += -Os
+JOTO_SIZE_FLAGS
+        echo "JOTOFix C++ size optimization enabled: -Os"
+        ;;
+    *) echo "Invalid JOTOFIX_OPTIMIZE_SIZE value" >&2; exit 1 ;;
+esac
 # Do not silently fall back to another SDL version.
 grep -Eq "^USE_SDL${sdl_major}[[:space:]]*=[[:space:]]*1[[:space:]]*$" config.mk
 if [[ "${JOTOFIX_WINDOWS_STATIC:-0}" == 1 ]]; then
