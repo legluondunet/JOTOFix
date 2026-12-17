@@ -1,7 +1,8 @@
 # DIRECTOR: Jewels of the Oracle - cross-window input can interrupt active Lingo execution
 
-Draft for upstream review; not submitted. Reproduction on an unmodified current
-ScummVM build is still required.
+Draft for upstream review; not submitted. The tester has now independently
+reproduced the same failure using ScummVM. The exact ScummVM version,
+commit and build provenance still need to be recorded.
 
 ## Environment
 
@@ -11,13 +12,14 @@ ScummVM build is still required.
   a865e9ab8567bdc551d7a21ee263c367430b2a71, with JOTOFix runtime modifications).
 - Original game file: cipher/stone_29.dxr.
 - The relevant event-dispatch mechanisms were also inspected in upstream master.
-  Their presence is not by itself proof that the upstream build reproduces the bug.
+  The tester has since reproduced the identical failure in ScummVM; exact
+  version/commit and confirmation of an unmodified upstream build are pending.
 
 ## Reproduction
 
 Enter the stone_29 puzzle and move the tiles repeatedly using its on-screen
 arrows, including quick consecutive clicks. The failure is intermittent.
-A save and exact reproduction instructions for the official build are still
+A save, exact reproduction instructions and ScummVM version/commit are still
 needed. Expected: the animation and logical grid remain synchronized.
 Observed: the movement script is interrupted and later attempts a list
 lookup with index zero.
@@ -30,6 +32,30 @@ spriteToObj -> moveTilePos -> moveTileVert -> doYourThing -> pressArrow -> mouse
 ```
 
 The horizontal movement path also reproduced the failure.
+
+## Independent ScummVM reproduction (2026-12-17)
+
+The tester reported the following console output from ScummVM:
+
+```
+WARNING: DirectorSound::playCastMember: attempted to play a non-SoundCastMember member 127!
+WARNING: BUILDBOT: Uncaught Lingo error: b_getAt: index out of bounds (0 of 38)!
+Movie: cipher/stone_29.dxr
+Call stack:
+#0 4:spriteToObj at [   10]
+#1 4:moveTilePos at [  107]
+#2 3:moveTileVert at [  900]
+#3 2:doYourThing at [  124]
+#4 2:pressArrow at [  147]
+#5 8:mouseDown at [   20]
+Builtin 'getAt' did not return value!
+ERROR: Builtin 'getAt' did not return value!
+```
+
+This matches the original JOTOFix vertical movement failure, including all
+six bytecode positions. The preceding sound warning is recorded as an
+observation, not a demonstrated cause. Exact ScummVM revision and build
+origin remain to be confirmed.
 
 ## Investigation
 
@@ -59,5 +85,5 @@ confirmed normal animation and responsiveness.
 Both are generic Director changes, with no puzzle-specific condition,
 no modification to original game data and no deliberate changes to
 event polling cadence. They remain candidates for upstream review:
-broader Director regression testing, official-build reproduction and
-review of nested event semantics are still needed.
+broader Director regression testing, confirmation of the independent
+ScummVM build provenance and review of nested event semantics are still needed.
