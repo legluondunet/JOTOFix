@@ -461,3 +461,18 @@ selection with state synchronization only when the caller state matches
 and the target call stack is empty. The clean build must be retested
 before merging. Windows and unmodified upstream ScummVM reproduction
 remain outstanding; the issue draft is not a submitted upstream report.
+
+
+### Build 41: clean Linux integration test
+
+Revision 2b443f5116ce54050aca780f64e9c0023d3531b1, run 50133088508.
+Linux CI succeeded, both Director patches confirmed active, 20
+standalone and 22 integrated tests passed. Stripped executable size
+23,983,600 bytes (unchanged from build 32); unstripped 96,122,832 bytes.
+Native Linux log JOTOFix(20261217-191314).log: 117 lines, 7,964 bytes,
+187 verified game files, six embedded assets, normal audio startup,
+navigation resumed after the puzzle, no fatal error, invalid list
+index or refused thaw, and exit status 0. Temporary traces are absent
+as intended, so their absence does not itself prove state consistency.
+Proceed to a single Windows build with both patches and existing
+resource trimming/size optimizations. No upstream submission or merge.
