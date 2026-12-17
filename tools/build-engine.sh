@@ -752,6 +752,25 @@ JOTO_SIZE_FLAGS
         ;;
     *) echo "Invalid JOTOFIX_OPTIMIZE_SIZE value" >&2; exit 1 ;;
 esac
+# Opt-in C++ link-time optimization. Keep Rust and SDL build settings
+# unchanged; use the compiler driver for the final native link.
+case "${JOTOFIX_CPP_LTO:-0}" in
+    0) ;;
+    1)
+        if [[ "$(uname -s)" != Linux || "${JOTOFIX_INTEGRATED:-0}" != 1 || "${JOTOFIX_OPTIMIZE_SIZE:-0}" != 1 ]]; then
+            echo "C++ LTO experiment requires integrated Linux and -Os" >&2
+            exit 1
+        fi
+        cat >> config.mk <<'JOTO_LTO_FLAGS'
+
+# JOTOFix experimental C++ LTO, with bounded parallelism
+CXXFLAGS += -flto=2
+LDFLAGS += -Os -flto=2
+JOTO_LTO_FLAGS
+        echo "JOTOFix C++ LTO enabled: -flto=2 (link -Os)"
+        ;;
+    *) echo "Invalid JOTOFIX_CPP_LTO value" >&2; exit 1 ;;
+esac
 # Do not silently fall back to another SDL version.
 grep -Eq "^USE_SDL${sdl_major}[[:space:]]*=[[:space:]]*1[[:space:]]*$" config.mk
 if [[ "${JOTOFIX_WINDOWS_STATIC:-0}" == 1 ]]; then
