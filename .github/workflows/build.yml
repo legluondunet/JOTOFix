@@ -3,7 +3,7 @@ name: Build JOTOFix
 on:
   push:
     branches:
-      - ci/linux-os
+      - ci/linux-lto
     paths:
       - '.github/workflows/build.yml'
   workflow_dispatch:
@@ -62,6 +62,7 @@ jobs:
       JOTOFIX_INTEGRATED: 1
       JOTOFIX_GC_SECTIONS: 1
       JOTOFIX_OPTIMIZE_SIZE: 1
+      JOTOFIX_CPP_LTO: 1
     steps:
       - uses: actions/checkout@v4
         with:
