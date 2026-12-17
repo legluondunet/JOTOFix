@@ -402,3 +402,8 @@ window/state ownership mismatch distinct from the guarded immediate
 input dispatch path. Do not claim a complete generic fix or upstream
 reproduction yet. Await tester feedback on animation/controls and
 puzzle completion. Keep the trial unmerged.
+
+Tester confirms build 39 was fluid and everything appeared normal. No
+visible side effects were reported. Puzzle completion was not explicitly
+confirmed. Keep the cross-context input guard as the validated candidate;
+continue investigating the residual ownership mismatch separately.
