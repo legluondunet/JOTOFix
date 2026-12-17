@@ -336,3 +336,24 @@ not establish a general fix for Lingo state scheduling. Counts include
 blocked movement attempts and do not imply puzzle completion.
 Await tester confirmation of puzzle completion, controls and animation
 quality before removing diagnostics or merging the targeted trial.
+
+
+### Build 38: generic state ownership investigation
+
+Tester reports visible changes to animation cadence, responsiveness and
+occasional stutter with build 37. The deferral is therefore a temporary
+workaround, not a release fix. The corresponding upstream master
+implementations of Lingo::execute, Window::processSysEvent,
+Window::moveLingoState and Score::processFrozenScripts have the same
+relevant code paths. Stock ScummVM reproduction remains unconfirmed.
+
+Mode 4 restores ordinary periodic event processing and replaces verbose
+stone-specific movement logs with generic state ownership diagnostics:
+poll entry owner consistency, poll state/PC/depth transitions, window
+event routing/restoration, state switches, moves, freezes and refused
+thaws. Pointer values are diagnostic identities only; former state
+pointers are not dereferenced. This should distinguish a preexisting
+window/state mismatch from an actual state transition during dispatch.
+No change to the original game data or Lingo execution policy is intended.
+Only Linux CI is requested. Compare the next failure with build 36
+and the visible behavior with build 37 before proposing an upstream fix.
