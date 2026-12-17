@@ -12,6 +12,9 @@ if [[ ! -d "$source_dir/.git" ]]; then
     git init "$source_dir"
 fi
 cd "$source_dir"
+# Keep source and unified patch contexts in LF form on Windows as well.
+git config --local core.autocrlf false
+git config --local core.eol lf
 git fetch --depth=1 "$repo" "$revision"
 git checkout --detach FETCH_HEAD
 test "$(git rev-parse HEAD)" = "$revision"
@@ -684,9 +687,10 @@ PYNAV
 # Apply to every platform without game-specific checks or diagnostic traces.
 for patch in "$root/engine/patches/0001-director-defer-reentrant-input.patch" \
              "$root/engine/patches/0002-director-sync-event-window-state.patch"; do
-    if git apply --check "$patch"; then
-        git apply "$patch"
-    elif ! git apply --reverse --check "$patch"; then
+    # A Windows checkout may have converted an external patch to CRLF.
+    if sed 's/\r$//' "$patch" | git apply --check; then
+        sed 's/\r$//' "$patch" | git apply
+    elif ! sed 's/\r$//' "$patch" | git apply --reverse --check; then
         echo "JOTOFix Director patch does not match pinned source: $patch" >&2
         exit 1
     fi
