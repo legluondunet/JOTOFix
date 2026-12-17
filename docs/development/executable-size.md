@@ -155,3 +155,16 @@ automated tests, executable smoke checks and gameplay regression checks.
 LTO can increase linker memory use or build time, and its size benefit
 must be measured rather than assumed. Do not enable by default until
 validated.
+
+
+### Measured results (build 32)
+
+CI run 50065093619, revision 02402a591109f6321caf8a42a32e91ea12427d16:
+unstripped 96,118,240 bytes; stripped 23,983,600 bytes; archive
+16,485,259 bytes. Compared with build 31, the stripped executable is
+812,704 bytes smaller (3.28%) and the archive is 247,388 bytes smaller
+(1.48%). CI logged the LTO, -Os and GC sections settings. All 20
+standalone and 22 integrated tests passed, including packaged runtime
+smoke checks. Gameplay validation is pending. The total reduction
+relative to the original 125,858,296-byte Linux executable is 80.94%.
+Keep build 31 as the validated reference until gameplay feedback.
