@@ -132,3 +132,26 @@ features and strip packaging unchanged for a controlled comparison.
 This is opt-in: compare with build 30 (27,101,584 bytes stripped).
 Require automated tests and gameplay checks, especially responsiveness,
 video playback, audio and navigation, before adopting the new setting.
+
+
+### Measured results (build 31)
+
+CI run 49984554376, revision 85c6b7437b7bb557561aad7799416e54c67bd182:
+unstripped 105,903,608 bytes; stripped 24,796,304 bytes; archive
+16,732,647 bytes. The stripped executable is 2,305,280 bytes smaller
+than build 30 (8.51%). All 20 standalone and 22 integrated tests passed.
+The tester reported no slowdown, stutter or other malfunction.
+Retain build 31 as the Linux gameplay-validated comparison baseline.
+Windows and exhaustive puzzle coverage remain pending.
+
+## C++ link-time optimization experiment
+
+JOTOFIX_CPP_LTO=1 appends -flto=2 to the configured engine CXXFLAGS
+and -Os -flto=2 to LDFLAGS. This is restricted to integrated Linux
+builds with the C++ size optimization enabled. Keep the existing
+GC sections, zlib packing, Rust profile and SDL configuration unchanged.
+Compare against build 31 using a clean build directory. Require successful
+automated tests, executable smoke checks and gameplay regression checks.
+LTO can increase linker memory use or build time, and its size benefit
+must be measured rather than assumed. Do not enable by default until
+validated.
