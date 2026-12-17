@@ -192,3 +192,19 @@ zlib packing and strip. Enable both flags in the Windows CI job for
 this experiment, but keep C++ LTO disabled on Windows pending separate
 validation. Compare against the packed Windows baseline above.
 Do not treat Linux gameplay results as Windows validation.
+
+
+### Measured results (build 33)
+
+CI run 50074209142, revision 31b2600fb71949bbb2bf34da73cacbe4891fced4:
+unstripped 234,680,133 bytes; stripped 85,752,320 bytes; archive
+73,861,547 bytes. Compared with the packed Windows baseline, the
+stripped executable is 3,294,720 bytes smaller (3.70%). All 22 integrated
+tests passed, as did the packaged executable smoke tests and system DLL
+import checks. The tester independently measured 85,752,320 bytes.
+A Wine session with this revision reports normal startup, WASAPI audio
+initialization, Xbox 360 controller detection, navigation and exit code 0.
+Subjective audiovisual/gameplay validation and native Windows regression
+testing are still pending. Inspect the PE section report before attempting
+further size reduction; the Linux/Windows size difference is not yet
+attributed to individual components.
