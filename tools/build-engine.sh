@@ -684,7 +684,7 @@ PYNAV
 # dispatch without changing Lingo semantics or original game data.
 case "${JOTOFIX_STONE29_TRACE:-0}" in
     0) ;;
-    4)
+    4|5)
         python3 - <<'PYOWNER'
 from pathlib import Path
 
@@ -759,6 +759,39 @@ edit("engines/director/window.cpp",
     '''warning("Can't thaw a Lingo state in mid-execution, ignoring");
 		warning("JOTO thaw refused window=%p state=%p depth=%u frozen=%u",
 			(void *)this, (void *)_lingoState, (unsigned)_lingoState->callstack.size(), (unsigned)_frozenLingoStates.size());''')
+
+# Trial 5: immediate input dispatch must not rely solely on the current
+# window's stack, since system events temporarily select other windows.
+# Use an interpreter-wide execution depth and existing input queues.
+import os
+if os.environ.get("JOTOFIX_STONE29_TRACE") == "5":
+    edit("engines/director/lingo/lingo.h",
+         "\tLingoState *_state;",
+         "\tLingoState *_state;\n\tuint _executionDepth = 0;")
+    edit("engines/director/lingo/lingo.cpp",
+         "bool Lingo::execute(int targetFrame) {",
+         """bool Lingo::execute(int targetFrame) {
+	struct ExecutionScope {
+		uint &depth;
+		explicit ExecutionScope(uint &d) : depth(d) { ++depth; }
+		~ExecutionScope() { --depth; }
+	} executionScope(_executionDepth);""")
+    edit("engines/director/lingo/lingo-events.cpp",
+         "\tif ((!_lingo->_state->callstack.empty()) || (_lingo->_currentInputEvent.type != VOIDSYM)) {",
+         """	if (_lingo->_executionDepth != 0 && _lingo->_state->callstack.empty())
+		warning("JOTO queued cross-context input event=%d executionDepth=%u", (int)event, _lingo->_executionDepth);
+	if (_lingo->_executionDepth != 0 || !_lingo->_state->callstack.empty() || _lingo->_currentInputEvent.type != VOIDSYM) {""")
+    edit("engines/director/lingo/lingo-events.cpp",
+         "\tif (isInputEvent && _currentInputEvent.type != VOIDSYM) {",
+         "\tif (isInputEvent && (_executionDepth != 0 || _currentInputEvent.type != VOIDSYM)) {")
+    # Keep anomalies, silence the high-volume ordinary state operations.
+    for file in ("engines/director/lingo/lingo-code.cpp", "engines/director/window.cpp", "engines/director/events.cpp"):
+        p = Path(file)
+        source = p.read_text()
+        import re
+        source = re.sub(r'\bwarning\("JOTO (state switch|state move|state freeze|event route)\b', r'debug(9, "JOTO \1', source)
+        p.write_text(source)
+
 PYOWNER
         ;;
     1|2|3)
