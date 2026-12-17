@@ -2,7 +2,8 @@
 
 Draft for upstream review; not submitted. The tester has now independently
 reproduced the same failure using ScummVM. The tester reports a current Git build, ScummVM 2026.4.1git with SDL 2.32.74.
-The exact commit and working-tree status still need to be recorded.
+Affected upstream commit: c4026929ceee6f85949b30eae9bd992c3275ee1f.
+Local working-tree status has not been reported.
 
 ## Environment
 
@@ -13,15 +14,15 @@ The exact commit and working-tree status still need to be recorded.
 - Original game file: cipher/stone_29.dxr.
 - The relevant event-dispatch mechanisms were also inspected in upstream master.
   The tester has since reproduced the identical failure in ScummVM
-  2026.4.1git with SDL 2.32.74. The exact commit and working-tree status
-  are pending. JOTOFix uses SDL3, so the failure is not exclusive to SDL3.
+  2026.4.1git with SDL 2.32.74, commit
+  c4026929ceee6f85949b30eae9bd992c3275ee1f. JOTOFix uses SDL3, so the
+  failure is not exclusive to SDL3.
 
 ## Reproduction
 
 Enter the stone_29 puzzle and move the tiles repeatedly using its on-screen
 arrows, including quick consecutive clicks. The failure is intermittent.
-A save, exact reproduction instructions and the ScummVM commit are still
-needed. Expected: the animation and logical grid remain synchronized.
+A save and exact reproduction instructions are still needed. Expected: the animation and logical grid remain synchronized.
 Observed: the movement script is interrupted and later attempts a list
 lookup with index zero.
 
@@ -66,7 +67,8 @@ ERROR: Builtin 'getAt' did not return value!
 
 This matches the original JOTOFix vertical movement failure, including all
 six bytecode positions. The preceding sound warning is recorded as an
-observation, not a demonstrated cause. Exact ScummVM revision and local source status remain to be confirmed.
+observation, not a demonstrated cause. The upstream commit exists in scummvm/scummvm, dated 2026-12-17 16:14:24 UTC.
+Local source status has not been reported.
 
 ## Investigation
 
@@ -85,6 +87,13 @@ confirmed normal animation and responsiveness.
 
 ## Candidate patches
 
+The three files modified by the patches (`lingo.h`, `lingo.cpp`, and
+`lingo-events.cpp`) are byte-for-byte identical in upstream commit
+[c4026929](https://github.com/scummvm/scummvm/commit/c4026929ceee6f85949b30eae9bd992c3275ee1f)
+and the pinned JOTOFix ScummVM fork. The patches should therefore apply
+without rebasing to this upstream revision; compilation and gameplay testing
+in standalone ScummVM remain necessary.
+
 1. [Defer reentrant input dispatch](../../engine/patches/0001-director-defer-reentrant-input.patch):
    track scoped Lingo execution depth so an empty call stack in a temporarily
    selected window does not permit immediate nested input dispatch.
@@ -96,5 +105,5 @@ confirmed normal animation and responsiveness.
 Both are generic Director changes, with no puzzle-specific condition,
 no modification to original game data and no deliberate changes to
 event polling cadence. They remain candidates for upstream review:
-broader Director regression testing, confirmation of the independent
-ScummVM build provenance and review of nested event semantics are still needed.
+broader Director regression testing, confirmation of the local working-tree
+status and review of nested event semantics are still needed.
