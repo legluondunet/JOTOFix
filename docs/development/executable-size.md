@@ -259,3 +259,19 @@ Diagnostic: use the existing Director debugger commands
 backtrace, scriptframe, var, disasm 4:spriteToObj,
 disasm 4:moveTilePos and disasm 3:moveTileHoriz, or inspect the
 user's original stone_29.dxr locally; do not commit original game data.
+
+
+### Original stone_29 bytecode analysis
+
+Local inspection of the supplied 848,686-byte RIFX/MV93 movie confirmed
+that spriteToObj indexes spriteObjList directly using the supplied sprite
+number. moveTilePos reads the source cell via setTilePos(point, "Get"),
+clears that cell to zero, writes the stored value at the destination,
+and uses spriteToObj(storedValue) to update the object's grid location.
+The movement planning functions explicitly treat zero as an empty cell.
+The failing index therefore comes from an empty source cell at commit
+time; the underlying cause (stale planned coordinates, reentrant input,
+or another grid/state inconsistency) remains unproven.
+An opt-in Linux-only CI experiment traces movement handlers, grid reads
+and writes and sprite lookup arguments in stone_29.dxr. No gameplay
+logic or game assets are changed. Do not commit the original DXR file.
