@@ -85,14 +85,28 @@ events yielded a session with no observed ownership mismatches,
 unexpected poll transitions, refused thaws or fatal errors. The tester
 confirmed normal animation and responsiveness.
 
+## Standalone ScummVM patched retest (2026-12-17)
+
+The tester applied both patches to a local test branch based on upstream
+commit c4026929ceee6f85949b30eae9bd992c3275ee1f. The reported `git diff --stat`
+was 3 files changed, 33 insertions(+), 4 deletions(-), matching the two
+patches. After recompilation, the tester reported that they could no longer
+reproduce the crash with the new build. This is a positive independent
+before/after test of the combined patches, outside JOTOFix and using SDL2.
+The failure was intermittent before the fixes; the result does not prove
+that all possible reentrancy paths are resolved. Test duration, exact number
+of movements and subjective animation responsiveness were not reported for
+this standalone retest. Individual patch isolation and broader Director
+regression testing remain open.
+
 ## Candidate patches
 
 The three files modified by the patches (`lingo.h`, `lingo.cpp`, and
 `lingo-events.cpp`) are byte-for-byte identical in upstream commit
 [c4026929](https://github.com/scummvm/scummvm/commit/c4026929ceee6f85949b30eae9bd992c3275ee1f)
-and the pinned JOTOFix ScummVM fork. The patches should therefore apply
-without rebasing to this upstream revision; compilation and gameplay testing
-in standalone ScummVM remain necessary.
+and the pinned JOTOFix ScummVM fork. Both patches were applied successfully to this upstream revision without
+rebasing. The resulting standalone ScummVM build was compiled locally and
+retested by the tester.
 
 1. [Defer reentrant input dispatch](../../engine/patches/0001-director-defer-reentrant-input.patch):
    track scoped Lingo execution depth so an empty call stack in a temporarily
