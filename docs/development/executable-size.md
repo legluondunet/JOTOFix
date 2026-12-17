@@ -320,3 +320,19 @@ diagnostics remain active. This is a targeted scheduling experiment,
 not a verified general Director fix. Test rapid and slow moves,
 held controls, blocked moves, leaving/reentering and completing the
 puzzle. No original DXR is modified.
+
+
+### Build 37: successful native Linux event-deferral session
+
+Revision 2c70fad1e06eb3ccc04b30d2ec6f0df29450063a, run 50115001090.
+The 9,161,447-byte gameplay log contains 188,630 lines:
+1,696 horizontal and 1,651 vertical movement handler entries, 3,347
+normal movement frame pops, zero aborting pops, 419 moveTilePos calls,
+274 periodic event deferral messages, zero poll-changed, interrupted
+interpreter, nested execute, invalid list index or fatal ERROR messages.
+The game returned to navigate.dxr and exited with status 0.
+Ten existing thaw-in-mid-execution warnings remain; this trial does
+not establish a general fix for Lingo state scheduling. Counts include
+blocked movement attempts and do not imply puzzle completion.
+Await tester confirmation of puzzle completion, controls and animation
+quality before removing diagnostics or merging the targeted trial.
