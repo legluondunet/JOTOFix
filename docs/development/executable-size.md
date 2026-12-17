@@ -425,3 +425,21 @@ anomaly diagnostics. The validated mode 5 remains available as an
 independent baseline. This is a conservative experimental change,
 not yet a complete fix for nested event scheduling; test startup,
 navigation, puzzle movement, leaving/reentering and save/restore.
+
+
+### Build 40: clean cross-window context trace
+
+Native Linux revision 01c1adaee02d4d312e27c1a8c6d103b3f380be41
+(run 50128881230). Log JOTOFix(20261217-185309).log, 304 lines,
+20,504 bytes. 177 cross-context input deferral messages (LEvent
+25: 169; 24: 7; 22: 1), ten successful event context synchronizations
+(LEvent 3: 4; 11: 2; 13: 2; 9: 2), no skipped synchronizations,
+no pre-poll ownership mismatches, unexpected poll transitions, event
+restore mismatches, refused thaws, invalid list indices or fatal
+ERROR messages. Navigation resumed and engine exit status was 0.
+This supports the paired-context-selection hypothesis in the tested
+session. Session lengths and event counts differ, so this is not a
+proof of complete correctness. Subjective build 40 gameplay
+validation, puzzle completion, save/restore and stock ScummVM
+reproduction remain unconfirmed. Keep the two changes separately
+reviewable before removing diagnostics or proposing upstream.
