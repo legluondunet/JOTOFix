@@ -168,3 +168,27 @@ standalone and 22 integrated tests passed, including packaged runtime
 smoke checks. Gameplay validation is pending. The total reduction
 relative to the original 125,858,296-byte Linux executable is 80.94%.
 Keep build 31 as the validated reference until gameplay feedback.
+
+
+### Linux validation and consolidation
+
+The tester explicitly validated build 32 (no reported regression).
+Its gameplay log records normal startup, navigation and exit status 0.
+The validated Linux CI configuration retains strip, zlib packing,
+GC sections, -Os and C++ LTO. This validation is not exhaustive
+coverage of every puzzle or hardware configuration.
+
+## Windows size optimization experiment
+
+Windows CI run 49531712682 with translation packing produced an
+89,047,040-byte stripped executable (244,948,240 bytes unstripped),
+compared with the previous 91,522,048-byte stripped reference.
+All 22 integrated tests passed. Windows gameplay validation of that
+packed build is not recorded.
+
+Extend the opt-in GC sections and -Os flags to integrated static MinGW
+builds, retaining required codecs, dependency checks, original icon,
+zlib packing and strip. Enable both flags in the Windows CI job for
+this experiment, but keep C++ LTO disabled on Windows pending separate
+validation. Compare against the packed Windows baseline above.
+Do not treat Linux gameplay results as Windows validation.
