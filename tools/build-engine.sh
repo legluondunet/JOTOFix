@@ -791,6 +791,250 @@ JOTO_LTO_FLAGS
         ;;
     *) echo "Invalid JOTOFIX_CPP_LTO value" >&2; exit 1 ;;
 esac
+# Opt-in removal of duplicate Win32 resources. Keep all six Rust assets
+# and their cache restoration unchanged, along with PE metadata and icons.
+case "${JOTOFIX_TRIM_WIN_RESOURCES:-0}" in
+    0) ;;
+    1)
+        case "$(uname -s)" in
+            MINGW*|MSYS*|UCRT*) ;;
+            *) echo "Resource trim requires Windows" >&2; exit 1 ;;
+        esac
+        if [[ "${JOTOFIX_INTEGRATED:-0}" != 1 || "${JOTOFIX_WINDOWS_STATIC:-0}" != 1 ]]; then
+            echo "Resource trim requires integrated static Windows build" >&2
+            exit 1
+        fi
+        python3 - <<'PYRESOURCES'
+from pathlib import Path
+import re
+
+# These resources are provided by the integrated launcher, except CJK
+# fonts which are deliberately omitted as in the Linux integrated build.
+rc = Path("dists/scummvm.rc")
+data = Path("dists/engine-data")
+for file, names in [
+    (rc, ["scummremastered.zip", "gui-icons.dat", "translations.dat"]),
+    (data / "engine_data_core.mk", ["classicmacfonts.dat", "macgui.dat"]),
+    (data / "engine_data.mk", ["fonts.dat"]),
+    (data / "engine_data_big.mk", ["fonts-cjk.dat"]),
+]:
+    source = file.read_text()
+    for name in names:
+        if file == rc:
+            pattern = r"(?m)^" + re.escape(name) + r'\s+FILE[ \t]+"([^"\n]+)"[ \t]*
+grep -Eq "^USE_SDL${sdl_major}[[:space:]]*=[[:space:]]*1[[:space:]]*$" config.mk
+if [[ "${JOTOFIX_WINDOWS_STATIC:-0}" == 1 ]]; then
+    # Keep every codec/font feature present in the validated Windows build.
+    # A probe failure must not silently downgrade the runtime.
+    for feature in USE_FREETYPE2 USE_JPEG USE_PNG USE_ZLIB; do
+        if ! grep -Eq "^#define[[:space:]]+$feature([[:space:]]|$)" config.h; then
+            echo "Required feature missing from static configuration: $feature" >&2
+            exit 1
+        fi
+    done
+    grep '^LIBS[[:space:]]*[:+?]*=' config.mk || true
+fi
+case "$(uname -s)" in
+    MINGW*|MSYS*|UCRT*) exe=JOTOFixEngine.exe ;;
+    *) exe=JOTOFixEngine ;;
+esac
+integrated="${JOTOFIX_INTEGRATED:-0}"
+if [[ "$integrated" == 1 ]]; then
+    rust_target=()
+    rust_target_dir="$root/build/rust-integrated"
+    case "$(uname -s)" in
+        Linux)
+            entry=backends/platform/sdl/posix/posix-main.cpp
+            platform=linux
+            exe=JOTOFix
+            ;;
+        MINGW*|MSYS*|UCRT*)
+            entry=backends/platform/sdl/win32/win32-main.cpp
+            platform=windows
+            exe=JOTOFix.exe
+            rust_target=(--target x86_64-pc-windows-gnu)
+            export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$(cygpath -m /mingw64/bin/gcc.exe)"
+            ;;
+        *) echo "Unsupported integrated platform" >&2; exit 1 ;;
+    esac
+    # Compile the original entry point with a small Rust/Director dispatcher.
+    # Preserve the upstream build's own library order and append Rust's native dependencies.
+    python3 - "$entry" "$platform" <<'PY'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+s = p.read_text()
+needle = "int main(int argc, char *argv[]) {"
+replacement = """extern "C" int jotofix_rust_main(int argc, const char *const *argv);
+
+int main(int argc, char *argv[]) {
+    if (argc < 2 || strcmp(argv[1], "--internal-engine") != 0)
+        return jotofix_rust_main(argc, argv);
+    for (int i = 1; i < argc - 1; ++i)
+        argv[i] = argv[i + 1];
+    argv[--argc] = nullptr;
+"""
+if sys.argv[2] == "windows":
+    declaration = 'extern "C" int jotofix_rust_main(int argc, const char *const *argv);\n\n'
+    if declaration not in s:
+        assert s.count(needle) == 1
+        s = s.replace(needle, declaration + needle)
+        # Win32 already converts the native command line to UTF-8. Keep its
+        # original argument allocation intact for freeArgvUtf8 at shutdown.
+        marker = "\t// Create our OSystem instance"
+        dispatch = """    if (argc < 2 || strcmp(argv[1], "--internal-engine") != 0) {
+        int result = jotofix_rust_main(argc, argv);
+#ifdef UNICODE
+        Win32::freeArgvUtf8(argc, argv);
+#endif
+        return result;
+    }
+    char *internalArg = argv[1];
+    argv[1] = argv[0];
+
+"""
+        assert s.count(marker) == 1
+        s = s.replace(marker, dispatch + marker)
+        old = "int res = scummvm_main(argc, argv);"
+        assert s.count(old) == 1
+        s = s.replace(old, "int res = scummvm_main(argc - 1, argv + 1);\n\targv[1] = internalArg;")
+        # SDL3 no longer includes SDL_main.h implicitly.
+        winmain = "int __stdcall WinMain("
+        assert s.count(winmain) == 1
+        s = s.replace(winmain, "int main(int argc, char *argv[]);\n\n" + winmain)
+        p.write_text(s)
+    # SDL3 no longer includes SDL_syswm.h or windows.h. Use the supported
+    # native-window property API and explicitly declare the Win32 types.
+    window_header = p.with_name("win32-window.h")
+    header = window_header.read_text()
+    include = '#include "backends/platform/sdl/sdl-window.h"'
+    if "#include <windows.h>" not in header:
+        assert header.count(include) == 1
+        header = header.replace(include, include + """
+#if SDL_VERSION_ATLEAST(3, 0, 0)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif""")
+        window_header.write_text(header)
+    window_source = p.with_name("win32-window.cpp")
+    source = window_source.read_text()
+    marker = "HWND SdlWindow_Win32::getHwnd() {"
+    if "SDL_PROP_WINDOW_WIN32_HWND_POINTER" not in source:
+        assert source.count(marker) == 1
+        source = source.replace(marker, marker + """
+#if SDL_VERSION_ATLEAST(3, 0, 0)
+    SDL_Window *window = getSDLWindow();
+    return window ? static_cast<HWND>(SDL_GetPointerProperty(
+        SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr)) : nullptr;
+#else""")
+        end = "\treturn nullptr;\n}"
+        assert source.count(end) == 1
+        source = source.replace(end, "\treturn nullptr;\n#endif\n}")
+        window_source.write_text(source)
+elif replacement not in s:
+    assert s.count(needle) == 1
+    p.write_text(s.replace(needle, replacement))
+PY
+    # Use the icon from the user's own original game executable at runtime.
+    cp "$root/engine/jotofix-icon.inc" backends/platform/sdl/jotofix-icon.inc
+    python3 - "$platform" <<'PYICON'
+from pathlib import Path
+import sys
+p = Path("backends/platform/sdl/sdl-window.cpp")
+s = p.read_text()
+include = '#include "icons/scummvm.xpm"'
+if '#include "backends/platform/sdl/jotofix-icon.inc"' not in s:
+    assert s.count(include) == 1
+    s = s.replace(include, include + '\n#include "backends/platform/sdl/jotofix-icon.inc"')
+    entry = "void SdlWindow::setupIcon() {"
+    assert s.count(entry) == 1
+    s = s.replace(entry, entry + """
+#if SDL_VERSION_ATLEAST(3, 0, 0)
+    if (setupJotoOriginalIcon(_window))
+        return;
+#endif""")
+    p.write_text(s)
+if sys.argv[1] == "windows":
+    p = Path("backends/platform/sdl/win32/win32-window.cpp")
+    s = p.read_text()
+    entry = "void SdlWindow_Win32::setupIcon() {"
+    dispatch = """
+#if SDL_VERSION_ATLEAST(3, 0, 0)
+    // Let SDL3 apply the original icon to the native Windows window.
+    SdlWindow::setupIcon();
+    return;
+#endif"""
+    if dispatch not in s:
+        assert s.count(entry) == 1
+        p.write_text(s.replace(entry, entry + dispatch))
+PYICON
+    # Cargo reports the platform-specific native dependencies of the staticlib.
+    # Use a distinct target directory to avoid mixing standalone and integrated builds.
+    # Reuse the engine's existing zlib dependency; do not silently disable it.
+    grep -Eq '^#define[[:space:]]+USE_ZLIB([[:space:]]|$)' config.h
+    packed_translations="$root/build/packed-assets/translations.zlib"
+    python3 "$root/tools/pack-translations.py" "$source_dir/gui/themes/translations.dat" "$packed_translations"
+    export JOTOFIX_PACKED_TRANSLATIONS="$packed_translations"
+    export JOTOFIX_ENGINE_SOURCE="$source_dir"
+    export CARGO_TARGET_DIR="$rust_target_dir"
+    if [[ "$platform" == windows ]]; then
+        export JOTOFIX_ENGINE_SOURCE="$(cygpath -m "$source_dir")"
+        export JOTOFIX_PACKED_TRANSLATIONS="$(cygpath -m "$packed_translations")"
+        export CARGO_TARGET_DIR="$(cygpath -m "$rust_target_dir")"
+    fi
+    (cd "$root" && cargo +stable test "${rust_target[@]}" --locked --offline --release --lib --features integrated)
+    rust_output="$(cd "$root" && cargo +stable rustc "${rust_target[@]}" --locked --offline --release --lib --features integrated -- --print native-static-libs 2>&1)" || { echo "$rust_output" >&2; exit 1; }
+    echo "$rust_output"
+    rust_lib="$rust_target_dir/release/libjotofix.a"
+    if [[ "$platform" == windows ]]; then
+        rust_lib="$rust_target_dir/x86_64-pc-windows-gnu/release/libjotofix.a"
+    fi
+    rust_native_libs="$(printf '%s\n' "$rust_output" | sed -n 's/^.*native-static-libs: //p' | tail -n 1)"
+    test -f "$rust_lib"
+    test -n "$rust_native_libs"
+    make -f Makefile -f "$root/tools/integrated.mk" -j"${JOBS:-$(getconf _NPROCESSORS_ONLN)}" \
+        EXECUTABLE="$exe" JOTOFIX_RUST_LIB="$rust_lib" JOTOFIX_RUST_NATIVE_LIBS="$rust_native_libs"
+else
+    make -j"${JOBS:-$(getconf _NPROCESSORS_ONLN)}" EXECUTABLE="$exe"
+fi
+mkdir -p "$root/build/engine/docs"
+cp "$exe" "$root/build/engine/"
+cp COPYING COPYRIGHT "$root/build/engine/docs/"
+# The integrated build embeds these exact assets in Rust. Only the fallback
+# two-executable layout needs an external resource package.
+if [[ "$integrated" != 1 ]]; then
+    mkdir -p "$root/build/engine/runtime-data"
+    cp dists/engine-data/classicmacfonts.dat dists/engine-data/macgui.dat \
+       dists/engine-data/fonts.dat \
+       gui/themes/translations.dat gui/themes/gui-icons.dat gui/themes/scummremastered.zip \
+       "$root/build/engine/runtime-data/"
+fi
+# Verify that the development executable still starts after packaging.
+if [[ "$integrated" == 1 ]]; then
+    "$root/build/engine/$exe" --version
+    "$root/build/engine/$exe" --help | grep -- --install-only
+    "$root/build/engine/$exe" --internal-engine --version
+    "$root/build/engine/$exe" --internal-engine --list-engines
+else
+    "$root/build/engine/$exe" --version
+    "$root/build/engine/$exe" --list-engines
+fi
+
+        else:
+            pattern = r"(?m)^DIST_FILES_LIST[ \t]*\+=[ \t]*(dists/engine-data/" + re.escape(name) + r")[ \t]*$"
+        matches = list(re.finditer(pattern, source))
+        if len(matches) != 1:
+            raise SystemExit(f"Unexpected resource declaration: {file}: {name}")
+        asset = Path(matches[0].group(1))
+        print(f"JOTOFix omitted PE resource {name}: {asset.stat().st_size} bytes")
+        source = re.sub(pattern, "", source)
+    file.write_text(source)
+PYRESOURCES
+        ;;
+    *) echo "Invalid JOTOFIX_TRIM_WIN_RESOURCES value" >&2; exit 1 ;;
+esac
 # Do not silently fall back to another SDL version.
 grep -Eq "^USE_SDL${sdl_major}[[:space:]]*=[[:space:]]*1[[:space:]]*$" config.mk
 if [[ "${JOTOFIX_WINDOWS_STATIC:-0}" == 1 ]]; then
