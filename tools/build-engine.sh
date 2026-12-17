@@ -684,7 +684,7 @@ PYNAV
 # dispatch without changing Lingo semantics or original game data.
 case "${JOTOFIX_STONE29_TRACE:-0}" in
     0) ;;
-    4|5)
+    4|5|6)
         python3 - <<'PYOWNER'
 from pathlib import Path
 
@@ -764,7 +764,7 @@ edit("engines/director/window.cpp",
 # window's stack, since system events temporarily select other windows.
 # Use an interpreter-wide execution depth and existing input queues.
 import os
-if os.environ.get("JOTOFIX_STONE29_TRACE") == "5":
+if os.environ.get("JOTOFIX_STONE29_TRACE") in ("5", "6"):
     edit("engines/director/lingo/lingo.h",
          "\tLingoState *_state;",
          "\tLingoState *_state;\n\tuint _executionDepth = 0;")
@@ -791,6 +791,44 @@ if os.environ.get("JOTOFIX_STONE29_TRACE") == "5":
         import re
         source = re.sub(r'\bwarning\("JOTO (state switch|state move|state freeze|event route)\b', r'debug(9, "JOTO \1', source)
         p.write_text(source)
+
+
+# Trial 6: keep window selection and Lingo state selection paired for
+# cross-window event dispatch when both ownership and target idleness
+# can be established. Do not overwrite or migrate a busy target state.
+if os.environ.get("JOTOFIX_STONE29_TRACE") == "6":
+    p = Path("engines/director/lingo/lingo-events.cpp")
+    source = p.read_text()
+    old = """	_vm->setCurrentWindow(this->getWindow());
+	_lingo->processEvents(queue, false);
+	if (savedWindow) {
+		_vm->setCurrentWindow(savedWindow);
+		savedWindow->decRefCount();
+	}"""
+    new = """	Window *targetWindow = this->getWindow();
+	const bool crossWindow = savedWindow && targetWindow != savedWindow;
+	const bool syncState = crossWindow &&
+		_lingo->_state == savedWindow->getLingoState() &&
+		targetWindow->getLingoState()->callstack.empty();
+	if (crossWindow && !syncState)
+		warning("JOTO event context sync skipped event=%d previous=%p target=%p matched=%d targetDepth=%u",
+			(int)event, (void *)savedWindow, (void *)targetWindow,
+			_lingo->_state == savedWindow->getLingoState(),
+			(unsigned)targetWindow->getLingoState()->callstack.size());
+	_vm->setCurrentWindow(targetWindow);
+	if (syncState) {
+		_lingo->switchStateFromWindow();
+		warning("JOTO event context synchronized event=%d", (int)event);
+	}
+	_lingo->processEvents(queue, false);
+	if (savedWindow) {
+		_vm->setCurrentWindow(savedWindow);
+		if (syncState)
+			_lingo->switchStateFromWindow();
+		savedWindow->decRefCount();
+	}"""
+    assert source.count(old) == 2, "Unexpected Movie event dispatch structure"
+    p.write_text(source.replace(old, new))
 
 PYOWNER
         ;;
