@@ -496,5 +496,8 @@ two negative Message dialog responses, exit status 0. No out-of-bounds
 getAt, missing builtin return, refused thaw, non-SoundCastMember or
 fatal Lingo error recorded. This confirms a successful runtime smoke
 session under Wine, not full-game validation or native Windows testing.
-Subjective gameplay, audiovisual fidelity and affirmative save/restore
-are not established by this log alone. No merge or additional build.
+The tester subsequently confirmed no graphical or audio malfunction and
+no slowdown during the build 43 Wine session. Accept build 43 for the
+tested Wine gameplay conditions. Native Windows validation, affirmative
+save/restore on this build and full-game coverage remain outstanding.
+No merge or additional build.
