@@ -242,3 +242,20 @@ The causal relationship with resource trimming is unknown. Reproduce
 the same puzzle and action with build 33 or Linux build 32 before
 attributing it to the resource change. Do not mask the invalid index
 or merge the trimming experiment before investigating the regression.
+
+
+### Cross-platform reproduction of stone_29
+
+The same fatal error was reproduced on native Linux build 32
+(02402a591109f6321caf8a42a32e91ea12427d16), without Windows PE trimming.
+This time moveTileHoriz called moveTilePos -> spriteToObj -> getAt
+(index 0 of 38); one thaw-in-mid-execution warning preceded the error.
+Exit status 1. PE trimming is therefore not a prerequisite for this
+failure; the root cause remains unknown. Investigate sprite/object
+lookup, missing cast members, and Lingo state scheduling separately.
+Do not globally change invalid list index handling. The resource
+optimization is not independently gameplay-validated yet.
+Diagnostic: use the existing Director debugger commands
+backtrace, scriptframe, var, disasm 4:spriteToObj,
+disasm 4:moveTilePos and disasm 3:moveTileHoriz, or inspect the
+user's original stone_29.dxr locally; do not commit original game data.
