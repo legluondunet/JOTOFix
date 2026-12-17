@@ -476,3 +476,25 @@ index or refused thaw, and exit status 0. Temporary traces are absent
 as intended, so their absence does not itself prove state consistency.
 Proceed to a single Windows build with both patches and existing
 resource trimming/size optimizations. No upstream submission or merge.
+
+
+### Builds 42–43: Windows clean integration
+
+Build 42 (run 50135598338) failed before compilation when the external
+Lingo patch did not apply on Windows. Build 43 normalizes patch line
+endings and disables automatic CRLF conversion for the pinned source
+checkout. Revision 4f0593ce84743a7da0cf4fe474ffcbd6d975e6d5,
+run 50180789107: Windows CI succeeded, both Lingo patches confirmed
+active, 22 integrated tests passed. Stripped executable 33,200,640
+bytes (+512 versus build 34); unstripped 182,137,629 bytes; compressed
+artifact 23,890,295 bytes. Linux and audit jobs were skipped.
+
+Wine test log JOTOFix(20261217-233213).log (155 lines): correct revision,
+187 verified game files, six embedded assets, PS4 controller, WASAPI
+audio stream started, navigation resumed after puzzle-related warnings,
+two negative Message dialog responses, exit status 0. No out-of-bounds
+getAt, missing builtin return, refused thaw, non-SoundCastMember or
+fatal Lingo error recorded. This confirms a successful runtime smoke
+session under Wine, not full-game validation or native Windows testing.
+Subjective gameplay, audiovisual fidelity and affirmative save/restore
+are not established by this log alone. No merge or additional build.
