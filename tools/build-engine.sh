@@ -684,7 +684,7 @@ PYNAV
 # dispatch without changing Lingo semantics or original game data.
 case "${JOTOFIX_STONE29_TRACE:-0}" in
     0) ;;
-    1|2)
+    1|2|3)
         python3 - <<'PYSTONE'
 from pathlib import Path
 p = Path("engines/director/lingo/lingo-code.cpp")
@@ -828,6 +828,30 @@ new = """		const bool observeInstruction = movementActive();
 assert body.count(old) == 1
 body = body.replace(old, new)
 p.write_text(s[:a] + body + s[b:])
+
+
+# Trial 3: defer the periodic event dispatch while the original movement
+# transaction is in progress. Do not drain/drop events or skip screen
+# refresh, widget update or timing. Other movies remain unchanged.
+import os
+if os.environ.get("JOTOFIX_STONE29_TRACE") == "3":
+    s = p.read_text()
+    a = s.index("bool Lingo::execute(int targetFrame) {")
+    b = s.index("\nvoid Lingo::executeScript(", a)
+    body = s[a:b]
+    old = "\tuint lastUpdate = 0;"
+    assert body.count(old) == 1
+    body = body.replace(old, old + "\n\tbool stonePollDeferred = false;")
+    old = "\t\t\t_vm->processSysEvents();"
+    new = """			if (!observePoll) {
+				_vm->processSysEvents();
+			} else if (!stonePollDeferred) {
+				warning("JOTO stone29 periodic event dispatch deferred during movement");
+				stonePollDeferred = true;
+			}"""
+    assert body.count(old) == 1
+    body = body.replace(old, new)
+    p.write_text(s[:a] + body + s[b:])
 
 PYSTONE
         ;;
