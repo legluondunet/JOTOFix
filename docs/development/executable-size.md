@@ -98,3 +98,20 @@ profile unchanged. Use a clean engine build directory for comparisons.
 Compare stripped size with build 29; require all automated tests and
 gameplay regression checks, including video, sound, navigation, puzzles,
 save/load and clean exit. Do not enable by default until validated.
+
+
+### Measured results (build 30)
+
+CI run 49908771714, revision 940762e77ee2e7424c679b3bb47ca29cbcf4af36:
+unstripped 122,858,448 bytes; stripped 27,101,584 bytes; archive
+17,678,084 bytes. Compared with build 29, the stripped executable is
+885,248 bytes smaller (3.16%) and the archive is 358,706 bytes smaller
+(1.99%). All 20 standalone and 22 integrated tests passed. CI logged
+the experimental flags and passed the stripped executable smoke tests.
+
+The submitted Linux gameplay log for this revision shows successful
+startup, navigation and exit status 0. Three Unknown the sprite id type:
+VOID warnings appear in this session but not in the submitted build 29
+session. Different gameplay paths prevent attributing them to the
+linker flags. No visual or audio regression assessment is available
+from the log alone. Keep the experiment opt-in pending gameplay feedback.
