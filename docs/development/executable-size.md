@@ -298,3 +298,25 @@ records moveList/pointList counts and final locals at movement frame
 disposal, and records interpreter interruptions and nested execute
 calls during movement. It does not change script semantics or silently
 ignore the invalid list index.
+
+
+### Build 36: interpreter state changes during periodic event poll
+
+The Linux trace for revision 95b71bd (6516 lines) captures the actual
+state change at line 6397: periodic system event processing changes
+the active Lingo state, pc 671 -> 0 and stack depth 7 -> 0, without
+abort, freeze or playdone flags. Three thaw-in-mid-execution warnings
+follow. The resumed horizontal movement plans [point(10,11),
+point(11,11)] but reads zero from (11,11) at commit, then crashes at
+spriteToObj(0). This establishes an event-poll related interruption,
+but the specific event and state transition mechanism remain unknown.
+
+Trial 3 defers periodic system event dispatch in Lingo::execute only
+when stone_29.dxr is active and moveTileVert or moveTileHoriz is on
+the current call stack. Events are not explicitly drained or dropped;
+the existing screen refresh, widget update and timing are preserved.
+The original event polling resumes outside the movement. Existing
+diagnostics remain active. This is a targeted scheduling experiment,
+not a verified general Director fix. Test rapid and slow moves,
+held controls, blocked moves, leaving/reentering and completing the
+puzzle. No original DXR is modified.
