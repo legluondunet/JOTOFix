@@ -3,7 +3,7 @@ name: Build JOTOFix
 on:
   push:
     branches:
-      - ci/windows-size
+      - ci/windows-resource-trim
     paths:
       - '.github/workflows/build.yml'
   workflow_dispatch:
@@ -190,6 +190,7 @@ jobs:
       JOTOFIX_SDL_MAJOR: 3
       JOTOFIX_INTEGRATED: 1
       JOTOFIX_WINDOWS_STATIC: 1
+      JOTOFIX_TRIM_WIN_RESOURCES: 1
       JOTOFIX_GC_SECTIONS: 1
       JOTOFIX_OPTIMIZE_SIZE: 1
     steps:
@@ -295,6 +296,8 @@ jobs:
           objdump -p build/engine/JOTOFix.exe | awk '/DLL Name:/ {print $3}' | tr -d '\r' > build/engine/docs/linked-libraries-after-strip.txt
           cmp build/engine/docs/linked-libraries.txt build/engine/docs/linked-libraries-after-strip.txt
           objdump -h build/engine/JOTOFix.exe > build/engine/docs/sections-after-strip.txt
+          LC_ALL=C objdump -p build/engine/JOTOFix.exe | sed -n '/The .rsrc Resource Directory section:/,$p' > build/engine/docs/pe-resources.txt
+          cat build/engine/docs/pe-resources.txt
           # Publish the measured sizes even if the development artifact expires.
           {
             echo '### Windows executable size'
