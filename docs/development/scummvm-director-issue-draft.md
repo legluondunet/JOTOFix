@@ -1,8 +1,8 @@
 # DIRECTOR: Jewels of the Oracle - cross-window input can interrupt active Lingo execution
 
 Draft for upstream review; not submitted. The tester has now independently
-reproduced the same failure using ScummVM. The exact ScummVM version,
-commit and build provenance still need to be recorded.
+reproduced the same failure using ScummVM. The tester reports a current Git build, ScummVM 2026.4.1git with SDL 2.32.74.
+The exact commit and working-tree status still need to be recorded.
 
 ## Environment
 
@@ -12,14 +12,15 @@ commit and build provenance still need to be recorded.
   a865e9ab8567bdc551d7a21ee263c367430b2a71, with JOTOFix runtime modifications).
 - Original game file: cipher/stone_29.dxr.
 - The relevant event-dispatch mechanisms were also inspected in upstream master.
-  The tester has since reproduced the identical failure in ScummVM; exact
-  version/commit and confirmation of an unmodified upstream build are pending.
+  The tester has since reproduced the identical failure in ScummVM
+  2026.4.1git with SDL 2.32.74. The exact commit and working-tree status
+  are pending. JOTOFix uses SDL3, so the failure is not exclusive to SDL3.
 
 ## Reproduction
 
 Enter the stone_29 puzzle and move the tiles repeatedly using its on-screen
 arrows, including quick consecutive clicks. The failure is intermittent.
-A save, exact reproduction instructions and ScummVM version/commit are still
+A save, exact reproduction instructions and the ScummVM commit are still
 needed. Expected: the animation and logical grid remain synchronized.
 Observed: the movement script is interrupted and later attempts a list
 lookup with index zero.
@@ -35,7 +36,18 @@ The horizontal movement path also reproduced the failure.
 
 ## Independent ScummVM reproduction (2026-12-17)
 
-The tester reported the following console output from ScummVM:
+The tester reports using the current Git version and supplied this output
+from `./scummvm --version`:
+
+```
+ScummVM 2026.4.1git
+Using SDL backend with SDL 2.32.74
+Features compiled in: TAINTED Vorbis FLAC MP3 ALSA SEQ sndio TiMidity RGB zLib MPEG2 FluidSynth OpenMPT Theora VPX AAC A/52 FreeType2 FriBiDi JPEG PNG GIF TTS cloud libcurl SDL_net ENet SDL2 TinyGL OpenGL (with shaders)
+```
+
+The `TAINTED` build feature is recorded as reported; it does not establish
+whether the Director sources have local modifications. The tester also
+reported the following console output:
 
 ```
 WARNING: DirectorSound::playCastMember: attempted to play a non-SoundCastMember member 127!
@@ -54,8 +66,7 @@ ERROR: Builtin 'getAt' did not return value!
 
 This matches the original JOTOFix vertical movement failure, including all
 six bytecode positions. The preceding sound warning is recorded as an
-observation, not a demonstrated cause. Exact ScummVM revision and build
-origin remain to be confirmed.
+observation, not a demonstrated cause. Exact ScummVM revision and local source status remain to be confirmed.
 
 ## Investigation
 
