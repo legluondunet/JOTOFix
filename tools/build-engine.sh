@@ -684,6 +684,83 @@ PYNAV
 # dispatch without changing Lingo semantics or original game data.
 case "${JOTOFIX_STONE29_TRACE:-0}" in
     0) ;;
+    4)
+        python3 - <<'PYOWNER'
+from pathlib import Path
+
+# Restore normal event polling. Trace only context changes, not each
+# bytecode or grid operation. Never dereference a former state pointer.
+def edit(path, old, new):
+    p = Path(path)
+    s = p.read_text()
+    assert s.count(old) == 1, (path, old)
+    p.write_text(s.replace(old, new))
+
+edit("engines/director/lingo/lingo.cpp",
+    "\t\t\t_vm->processSysEvents();",
+    """			Window *pollWindow = _vm->getCurrentWindow();
+			LingoState *pollState = _state;
+			const bool busy = !_state->callstack.empty();
+			const uint pollPC = _state->pc;
+			const uint pollDepth = _state->callstack.size();
+			const bool matchedOwner = pollWindow && pollWindow->getLingoState() == pollState;
+			if (busy && !matchedOwner)
+				warning("JOTO owner mismatch before poll window=%p state=%p pc=%u depth=%u",
+					(void *)pollWindow, (void *)pollState, pollPC, pollDepth);
+			_vm->processSysEvents();
+			if (busy && (_state != pollState || _vm->getCurrentWindow() != pollWindow || _state->pc != pollPC || _state->callstack.size() != pollDepth))
+				warning("JOTO poll transition window=%p->%p state=%p->%p pc=%u->%u depth=%u->%u matchedBefore=%d matchedAfter=%d abort=%d freeze=%d playdone=%d",
+					(void *)pollWindow, (void *)_vm->getCurrentWindow(), (void *)pollState, (void *)_state,
+					pollPC, (unsigned)_state->pc, pollDepth, (unsigned)_state->callstack.size(), matchedOwner,
+					_vm->getCurrentWindow()->getLingoState() == _state, _abort, _freezeState, _playDone);""")
+
+edit("engines/director/lingo/lingo-code.cpp",
+    "\t_state = window->getLingoState();",
+    """	LingoState *next = window->getLingoState();
+	if (_state && _state != next)
+		warning("JOTO state switch window=%p old=%p new=%p newDepth=%u",
+			(void *)window, (void *)_state, (void *)next, (unsigned)next->callstack.size());
+	_state = next;""")
+
+edit("engines/director/events.cpp",
+    "\t\tprev->incRefCount();\n\t\tg_director->setCurrentWindow(this);",
+    """		prev->incRefCount();
+		LingoState *entryState = g_lingo->_state;
+		const bool busy = entryState && !entryState->callstack.empty();
+		const bool matched = entryState == prev->getLingoState();
+		if (busy && (prev != this || !matched))
+			warning("JOTO event route type=%d previous=%p target=%p state=%p previousOwner=%p matched=%d",
+				(int)event.type, (void *)prev, (void *)this, (void *)entryState, (void *)prev->getLingoState(), matched);
+		g_director->setCurrentWindow(this);""")
+edit("engines/director/events.cpp",
+    "\t\tg_director->setCurrentWindow(prev);\n\t\tprev->decRefCount();\n\t\tg_lingo->switchStateFromWindow();",
+    """		g_director->setCurrentWindow(prev);
+		g_lingo->switchStateFromWindow();
+		if (busy && g_lingo->_state != entryState)
+			warning("JOTO event restore type=%d previous=%p target=%p state=%p->%p matchedBefore=%d",
+				(int)event.type, (void *)prev, (void *)this, (void *)entryState, (void *)g_lingo->_state, matched);
+		prev->decRefCount();""")
+
+edit("engines/director/window.cpp",
+    "void Window::moveLingoState(Window *target) {\n\tif (target == this)\n\t\treturn;",
+    """void Window::moveLingoState(Window *target) {
+	if (target == this)
+		return;
+	warning("JOTO state move from=%p to=%p state=%p depth=%u targetState=%p targetDepth=%u",
+		(void *)this, (void *)target, (void *)_lingoState, (unsigned)_lingoState->callstack.size(),
+		(void *)target->_lingoState, (unsigned)target->_lingoState->callstack.size());""")
+edit("engines/director/window.cpp",
+    "void Window::freezeLingoState() {",
+    """void Window::freezeLingoState() {
+	warning("JOTO state freeze window=%p state=%p depth=%u",
+		(void *)this, (void *)_lingoState, (unsigned)_lingoState->callstack.size());""")
+edit("engines/director/window.cpp",
+    'warning("Can\'t thaw a Lingo state in mid-execution, ignoring");',
+    '''warning("Can't thaw a Lingo state in mid-execution, ignoring");
+		warning("JOTO thaw refused window=%p state=%p depth=%u frozen=%u",
+			(void *)this, (void *)_lingoState, (unsigned)_lingoState->callstack.size(), (unsigned)_frozenLingoStates.size());''')
+PYOWNER
+        ;;
     1|2|3)
         python3 - <<'PYSTONE'
 from pathlib import Path
