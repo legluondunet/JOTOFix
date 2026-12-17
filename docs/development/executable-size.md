@@ -115,3 +115,20 @@ VOID warnings appear in this session but not in the submitted build 29
 session. Different gameplay paths prevent attributing them to the
 linker flags. No visual or audio regression assessment is available
 from the log alone. Keep the experiment opt-in pending gameplay feedback.
+
+
+### Linux gameplay validation
+
+The tester reported no visual or audio malfunction with build 30.
+Retain build 30 as the Linux gameplay-validated comparison baseline.
+This does not constitute exhaustive coverage of every puzzle or Windows.
+
+## C++ size optimization experiment
+
+JOTOFIX_OPTIMIZE_SIZE=1 appends -Os to the configured engine CXXFLAGS
+after configure, restricted to integrated Linux builds. Keep the
+GC sections experiment, zlib packing, Rust profile, dependencies,
+features and strip packaging unchanged for a controlled comparison.
+This is opt-in: compare with build 30 (27,101,584 bytes stripped).
+Require automated tests and gameplay checks, especially responsiveness,
+video playback, audio and navigation, before adopting the new setting.
