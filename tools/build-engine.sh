@@ -680,6 +680,71 @@ if "JOTO nav startMovie begin" not in s:
     s = s.replace(old, new)
     p.write_text(s)
 PYNAV
+# Opt-in diagnostic only: trace stone_29 grid reads/writes and movement
+# dispatch without changing Lingo semantics or original game data.
+case "${JOTOFIX_STONE29_TRACE:-0}" in
+    0) ;;
+    1)
+        python3 - <<'PYSTONE'
+from pathlib import Path
+p = Path("engines/director/lingo/lingo-code.cpp")
+s = p.read_text()
+a = s.index("void LC::call(const Symbol &funcSym, int nargs, bool allowRetVal) {")
+b = s.index("\nvoid LC::c_procret()", a)
+body = s[a:b]
+needle = "\tif (funcSym.type != HANDLER) {\n\t\tg_debugger->builtinHook(funcSym);"
+trace = """	// JOTOFix stone_29 diagnostics: observe arguments before any builtin pops them.
+	bool traceStone = false;
+	bool traceGridRead = false;
+	if (funcSym.name) {
+		const Common::String &name = *funcSym.name;
+		const auto &frames = g_lingo->_state->callstack;
+		const bool gridCaller = !frames.empty() && frames.back()->sp.name
+			&& frames.back()->sp.name->equalsIgnoreCase("setTilePos");
+		const bool gridBuiltin = gridCaller &&
+			(name.equalsIgnoreCase("getAt") || name.equalsIgnoreCase("setAt"));
+		const bool movement = name.equalsIgnoreCase("moveTilePos")
+			|| name.equalsIgnoreCase("setTilePos")
+			|| name.equalsIgnoreCase("spriteToObj")
+			|| name.equalsIgnoreCase("moveTileHoriz")
+			|| name.equalsIgnoreCase("moveTileVert")
+			|| name.equalsIgnoreCase("pressArrow")
+			|| name.equalsIgnoreCase("doYourThing");
+		if (gridBuiltin || movement) {
+			Movie *movie = g_director->getCurrentMovie();
+			traceStone = movie && movie->getArchive()
+				&& movie->getArchive()->getPathName().toString(Common::Path::kNativeSeparator).hasSuffixIgnoreCase("stone_29.dxr");
+		}
+		if (traceStone) {
+			traceGridRead = gridBuiltin && name.equalsIgnoreCase("getAt");
+			const auto &stack = g_lingo->_state->stack;
+			warning("JOTO stone29 call=%s caller=%s depth=%u argc=%d",
+				name.c_str(), !frames.empty() && frames.back()->sp.name ? frames.back()->sp.name->c_str() : "<none>",
+				(unsigned)frames.size(), nargs);
+			if (nargs >= 0 && (unsigned)nargs <= stack.size()) {
+				for (int i = 0; i < nargs; ++i) {
+					Datum arg = stack[stack.size() - nargs + i];
+					warning("JOTO stone29 arg[%d]=%s", i, arg.asString(true).c_str());
+				}
+			}
+		}
+	}
+"""
+if "JOTO stone29 call=" not in body:
+    assert body.count(needle) == 1
+    body = body.replace(needle, trace + needle)
+    result = "\t\tuint stackSize = g_lingo->_state->stack.size();"
+    assert body.count(result) == 1
+    body = body.replace(result, result + """
+		if (traceGridRead && stackSize == stackSizeBefore + 1) {
+			Datum value = g_lingo->_state->stack.back();
+			warning("JOTO stone29 grid read result=%s", value.asString(true).c_str());
+		}""")
+    p.write_text(s[:a] + body + s[b:])
+PYSTONE
+        ;;
+    *) echo "Invalid JOTOFIX_STONE29_TRACE value" >&2; exit 1 ;;
+esac
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-2}"
