@@ -63,7 +63,7 @@ jobs:
       JOTOFIX_GC_SECTIONS: 1
       JOTOFIX_OPTIMIZE_SIZE: 1
       JOTOFIX_CPP_LTO: 1
-      JOTOFIX_STONE29_TRACE: 2
+      JOTOFIX_STONE29_TRACE: 3
     steps:
       - uses: actions/checkout@v4
         with:
