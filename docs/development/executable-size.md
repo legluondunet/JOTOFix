@@ -443,3 +443,21 @@ proof of complete correctness. Subjective build 40 gameplay
 validation, puzzle completion, save/restore and stock ScummVM
 reproduction remain unconfirmed. Keep the two changes separately
 reviewable before removing diagnostics or proposing upstream.
+
+
+Tester confirms build 40 is as fluid and stable as build 39, with
+no reported visible regression. Both changes are accepted for JOTOFix
+gameplay in the tested Linux session.
+
+### Build 41: clean integration candidate
+
+Extract the tested behavioral changes as two independent patches under
+engine/patches. Apply both by default to the pinned Director checkout
+on all platforms. Remove the stone29 trial modes and their temporary
+diagnostic instrumentation; retain the existing unrelated JOTOFix
+logging and runtime changes. The first patch queues input while any
+interpreter execution is active; the second pairs cross-window event
+selection with state synchronization only when the caller state matches
+and the target call stack is empty. The clean build must be retested
+before merging. Windows and unmodified upstream ScummVM reproduction
+remain outstanding; the issue draft is not a submitted upstream report.
