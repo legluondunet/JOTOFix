@@ -275,3 +275,26 @@ or another grid/state inconsistency) remains unproven.
 An opt-in Linux-only CI experiment traces movement handlers, grid reads
 and writes and sprite lookup arguments in stone_29.dxr. No gameplay
 logic or game assets are changed. Do not commit the original DXR file.
+
+
+### Build 35 trace: first grid/object divergence
+
+The native Linux build 35 trace (8cea5b6) contains 119 movement
+handler calls. In call 117 (one-based numbering, log line 15674),
+sprite 4 at (11,7) requests a positive vertical move. Planning reads
+sprite 7 at (11,8), then an empty (11,9). No moveTilePos is called.
+The next input starts from an internal location of (11,8), although
+sprite 4 is still stored at (11,7) and sprite 7 at (11,8) in the grid.
+Call 118 moves sprite 7 from (11,8) to (11,9). Call 119 moves it
+again to (11,10), then attempts to move the now empty (11,8).
+The resulting spriteToObj(0) triggers the original fatal getAt error.
+The first divergence is consistent with the script's early assignment
+of myGridLocation before animation and its late grid commit, but the
+cause of the incomplete movement is not yet established. No nested
+movement is visible in the existing trace.
+
+The next diagnostic build suppresses repetitive full grid dumps,
+records moveList/pointList counts and final locals at movement frame
+disposal, and records interpreter interruptions and nested execute
+calls during movement. It does not change script semantics or silently
+ignore the invalid list index.
