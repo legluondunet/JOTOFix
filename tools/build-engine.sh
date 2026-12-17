@@ -715,18 +715,28 @@ DWP=false ./configure "${sdl_options[@]}" --disable-all-engines --enable-engine-
     --disable-cloud --disable-libcurl --disable-eventrecorder --disable-tts \
     --disable-mt32emu --disable-lua --disable-nuked-opl --disable-discord \
     --disable-sdlnet --enable-debug --enable-optimizations
-# Opt-in ELF dead-section elimination experiment. Append after configure
+# Opt-in dead-section elimination for ELF and MinGW PE builds. Append after configure
 # so that its feature probes and normal optimization level are unchanged.
 case "${JOTOFIX_GC_SECTIONS:-0}" in
     0) ;;
     1)
-        if [[ "$(uname -s)" != Linux || "${JOTOFIX_INTEGRATED:-0}" != 1 ]]; then
-            echo "GC sections experiment requires integrated Linux build" >&2
+        if [[ "${JOTOFIX_INTEGRATED:-0}" != 1 ]]; then
+            echo "GC sections requires an integrated build" >&2
             exit 1
         fi
+        case "$(uname -s)" in
+            Linux) ;;
+            MINGW*|MSYS*|UCRT*)
+                if [[ "${JOTOFIX_WINDOWS_STATIC:-0}" != 1 ]]; then
+                    echo "GC sections on Windows requires the static build" >&2
+                    exit 1
+                fi
+                ;;
+            *) echo "GC sections: unsupported platform" >&2; exit 1 ;;
+        esac
         cat >> config.mk <<'JOTO_GC_FLAGS'
 
-# JOTOFix experimental ELF size optimization
+# JOTOFix section-level size optimization
 CXXFLAGS += -ffunction-sections -fdata-sections
 LDFLAGS += -Wl,--gc-sections
 JOTO_GC_FLAGS
@@ -739,10 +749,20 @@ esac
 case "${JOTOFIX_OPTIMIZE_SIZE:-0}" in
     0) ;;
     1)
-        if [[ "$(uname -s)" != Linux || "${JOTOFIX_INTEGRATED:-0}" != 1 ]]; then
-            echo "Size optimization experiment requires integrated Linux build" >&2
+        if [[ "${JOTOFIX_INTEGRATED:-0}" != 1 ]]; then
+            echo "Size optimization requires an integrated build" >&2
             exit 1
         fi
+        case "$(uname -s)" in
+            Linux) ;;
+            MINGW*|MSYS*|UCRT*)
+                if [[ "${JOTOFIX_WINDOWS_STATIC:-0}" != 1 ]]; then
+                    echo "Size optimization on Windows requires the static build" >&2
+                    exit 1
+                fi
+                ;;
+            *) echo "Size optimization: unsupported platform" >&2; exit 1 ;;
+        esac
         cat >> config.mk <<'JOTO_SIZE_FLAGS'
 
 # JOTOFix experimental C++ optimization level
