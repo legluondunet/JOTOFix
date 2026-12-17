@@ -208,3 +208,20 @@ Subjective audiovisual/gameplay validation and native Windows regression
 testing are still pending. Inspect the PE section report before attempting
 further size reduction; the Linux/Windows size difference is not yet
 attributed to individual components.
+
+
+## Windows PE resource trimming experiment
+
+Build 33 PE inspection: .rsrc 58,077,240 bytes (67.73% of the
+85,752,320-byte stripped executable), .text 11,341,696 bytes,
+.rdata 15,155,520 bytes. The large size is primarily resource data.
+The integrated launcher restores six Rust-embedded assets and passes
+the cache as --extrapath and --themepath. Remove their duplicate
+Win32 FILE declarations and fonts-cjk.dat (not embedded on Linux)
+only in opt-in integrated static Windows builds. Leave all source
+asset files, font rendering, the six embedded assets, manifest,
+version metadata, icons, and unrelated PE resources unchanged.
+Report the individual omitted resource sizes and post-strip PE
+resource directory. Compare against build 33. Require clean cache
+restoration and gameplay checks, especially text and dialogs.
+This is experimental, not native Windows gameplay validation.
