@@ -231,7 +231,7 @@ jobs:
             -DCMAKE_INSTALL_LIBDIR=lib -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TESTS=OFF -DSDL_TEST_LIBRARY=OFF
           cmake --build build/sdl-build --parallel 2
           cmake --install build/sdl-build
-      - name: Build integrated Director runtime
+      - name: Build integrated Director runtime (LF-normalized patches)
         shell: msys2 {0}
         run: |
           set -euo pipefail
