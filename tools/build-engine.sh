@@ -684,7 +684,7 @@ PYNAV
 # dispatch without changing Lingo semantics or original game data.
 case "${JOTOFIX_STONE29_TRACE:-0}" in
     0) ;;
-    1)
+    1|2)
         python3 - <<'PYSTONE'
 from pathlib import Path
 p = Path("engines/director/lingo/lingo-code.cpp")
@@ -703,6 +703,9 @@ trace = """	// JOTOFix stone_29 diagnostics: observe arguments before any builti
 			&& frames.back()->sp.name->equalsIgnoreCase("setTilePos");
 		const bool gridBuiltin = gridCaller &&
 			(name.equalsIgnoreCase("getAt") || name.equalsIgnoreCase("setAt"));
+		const bool moveCaller = !frames.empty() && frames.back()->sp.name &&
+			(frames.back()->sp.name->equalsIgnoreCase("moveTileVert") || frames.back()->sp.name->equalsIgnoreCase("moveTileHoriz"));
+		const bool moveBuiltin = moveCaller && (name.equalsIgnoreCase("count") || name.equalsIgnoreCase("return"));
 		const bool movement = name.equalsIgnoreCase("moveTilePos")
 			|| name.equalsIgnoreCase("setTilePos")
 			|| name.equalsIgnoreCase("spriteToObj")
@@ -710,13 +713,13 @@ trace = """	// JOTOFix stone_29 diagnostics: observe arguments before any builti
 			|| name.equalsIgnoreCase("moveTileVert")
 			|| name.equalsIgnoreCase("pressArrow")
 			|| name.equalsIgnoreCase("doYourThing");
-		if (gridBuiltin || movement) {
+		if (gridBuiltin || movement || moveBuiltin) {
 			Movie *movie = g_director->getCurrentMovie();
 			traceStone = movie && movie->getArchive()
 				&& movie->getArchive()->getPathName().toString(Common::Path::kNativeSeparator).hasSuffixIgnoreCase("stone_29.dxr");
 		}
 		if (traceStone) {
-			traceGridRead = gridBuiltin && name.equalsIgnoreCase("getAt");
+			traceGridRead = (gridBuiltin && name.equalsIgnoreCase("getAt")) || (moveBuiltin && name.equalsIgnoreCase("count"));
 			const auto &stack = g_lingo->_state->stack;
 			warning("JOTO stone29 call=%s caller=%s depth=%u argc=%d",
 				name.c_str(), !frames.empty() && frames.back()->sp.name ? frames.back()->sp.name->c_str() : "<none>",
@@ -724,7 +727,10 @@ trace = """	// JOTOFix stone_29 diagnostics: observe arguments before any builti
 			if (nargs >= 0 && (unsigned)nargs <= stack.size()) {
 				for (int i = 0; i < nargs; ++i) {
 					Datum arg = stack[stack.size() - nargs + i];
-					warning("JOTO stone29 arg[%d]=%s", i, arg.asString(true).c_str());
+					if (gridBuiltin && i == 0 && arg.type == ARRAY && arg.u.farr->arr.size() > 40)
+						warning("JOTO stone29 arg[%d]=<grid array size=%u>", i, (unsigned)arg.u.farr->arr.size());
+					else
+						warning("JOTO stone29 arg[%d]=%s", i, arg.asString(true).c_str());
 				}
 			}
 		}
@@ -738,9 +744,91 @@ if "JOTO stone29 call=" not in body:
     body = body.replace(result, result + """
 		if (traceGridRead && stackSize == stackSizeBefore + 1) {
 			Datum value = g_lingo->_state->stack.back();
-			warning("JOTO stone29 grid read result=%s", value.asString(true).c_str());
+			warning("JOTO stone29 %s result=%s", funcSym.name->c_str(), value.asString(true).c_str());
 		}""")
     p.write_text(s[:a] + body + s[b:])
+
+# Inspect movement frame disposal while its locals are still available.
+p = Path("engines/director/lingo/lingo-code.cpp")
+s = p.read_text()
+a = s.index("void Lingo::popContext(bool aborting) {")
+b = s.index("\n\tif (_state->stack.size()", a)
+body = s[a:b]
+needle = "\tCFrame *fp = callstack.back();"
+trace = """
+	if (fp->sp.name && (fp->sp.name->equalsIgnoreCase("moveTileVert") || fp->sp.name->equalsIgnoreCase("moveTileHoriz"))) {
+		Movie *movie = g_director->getCurrentMovie();
+		if (movie && movie->getArchive() && movie->getArchive()->getPathName().toString(Common::Path::kNativeSeparator).hasSuffixIgnoreCase("stone_29.dxr")) {
+			warning("JOTO stone29 movement pop=%s aborting=%d pc=%u depth=%u",
+				fp->sp.name->c_str(), aborting, (unsigned)_state->pc, (unsigned)callstack.size());
+			if (_state->localVars) {
+				const char *keys[] = {"pointList", "moveList", "newPoint", "nxtPoint", "i"};
+				for (const char *key : keys) {
+					if (_state->localVars->contains(key)) {
+						Datum value = _state->localVars->getVal(key);
+						warning("JOTO stone29 local %s=%s", key, value.asString(true).c_str());
+					}
+				}
+			}
+		}
+	}"""
+if "JOTO stone29 movement pop=" not in body:
+    assert body.count(needle) == 1
+    body = body.replace(needle, needle + trace)
+    p.write_text(s[:a] + body + s[b:])
+
+# Observe interpreter interruptions, including reentrant system event
+# processing. Use snapshots only, never dereference a replaced state.
+p = Path("engines/director/lingo/lingo.cpp")
+s = p.read_text()
+a = s.index("bool Lingo::execute(int targetFrame) {")
+b = s.index("\nvoid Lingo::executeScript(", a)
+body = s[a:b]
+old = "\tuint lastUpdate = 0;"
+new = old + """
+	Movie *traceMovie = _vm->getCurrentMovie();
+	const bool traceStone = traceMovie && traceMovie->getArchive() &&
+		traceMovie->getArchive()->getPathName().toString(Common::Path::kNativeSeparator).hasSuffixIgnoreCase("stone_29.dxr");
+	auto movementActive = [&]() {
+		if (!traceStone)
+			return false;
+		for (auto *frame : _state->callstack) {
+			if (frame->sp.name && (frame->sp.name->equalsIgnoreCase("moveTileVert") || frame->sp.name->equalsIgnoreCase("moveTileHoriz")))
+				return true;
+		}
+		return false;
+	};
+	if (movementActive())
+		warning("JOTO stone29 nested execute target=%d pc=%u depth=%u", targetFrame, (unsigned)_state->pc, (unsigned)_state->callstack.size());
+"""
+assert body.count(old) == 1
+body = body.replace(old, new)
+old = "\t\t\t_vm->processSysEvents();"
+new = """			const bool observePoll = movementActive();
+			LingoState *pollState = _state;
+			const uint pollPC = _state->pc;
+			const uint pollDepth = _state->callstack.size();
+			_vm->processSysEvents();
+			if (observePoll && (_state != pollState || _state->pc != pollPC || _state->callstack.size() != pollDepth || _abort || _freezeState || _playDone))
+				warning("JOTO stone29 poll changed state=%d pc=%u->%u depth=%u->%u abort=%d freeze=%d playdone=%d",
+					_state != pollState, pollPC, (unsigned)_state->pc, pollDepth, (unsigned)_state->callstack.size(),
+					_abort, _freezeState, _playDone);"""
+assert body.count(old) == 1
+body = body.replace(old, new)
+old = "\t\t_state->pc++;\n\t\t(*((*_state->script)[_state->pc - 1]))();"
+new = """		const bool observeInstruction = movementActive();
+		LingoState *instructionState = _state;
+		const uint instructionDepth = _state->callstack.size();
+		_state->pc++;
+		(*((*_state->script)[_state->pc - 1]))();
+		if (observeInstruction && (_abort || _freezeState || _playDone || _state != instructionState))
+			warning("JOTO stone29 interpreter interrupted pc=%u depth=%u->%u stateChanged=%d abort=%d freeze=%d freezePlay=%d playdone=%d",
+				current, instructionDepth, (unsigned)_state->callstack.size(), _state != instructionState,
+				_abort, _freezeState, _freezePlay, _playDone);"""
+assert body.count(old) == 1
+body = body.replace(old, new)
+p.write_text(s[:a] + body + s[b:])
+
 PYSTONE
         ;;
     *) echo "Invalid JOTOFIX_STONE29_TRACE value" >&2; exit 1 ;;
