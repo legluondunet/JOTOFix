@@ -357,3 +357,30 @@ window/state mismatch from an actual state transition during dispatch.
 No change to the original game data or Lingo execution policy is intended.
 Only Linux CI is requested. Compare the next failure with build 36
 and the visible behavior with build 37 before proposing an upstream fix.
+
+
+### Build 38: cross-window input reentrancy
+
+Both Linux test sessions (90f1bb2) reproduced the fatal spriteToObj(0)
+failure and exited with status 1. They recorded respectively 3 and 6
+unexpected poll transitions, each paired with an event restoration
+mismatch on event type 4 (Common::EVENT_LBUTTONDOWN). The previous
+window was restored but its current Lingo state had changed and
+the observed stack depth fell to zero. Eight pre-poll ownership
+mismatches were also recorded in each session. No refused thaw was
+recorded in either session. This points to cross-window synchronous
+input dispatch while an outer interpreter invocation is active.
+
+Trial 5 keeps regular event polling, display updates and timing.
+A scoped interpreter-wide execution depth prevents synchronous
+input-handler dispatch while any Lingo::execute invocation is
+active, even when an event temporarily selects a different window
+with an empty stack. Movie::processInputEvent still queues input;
+Lingo::processEvents also guards input dispatch at its entry.
+Normal score processing can consume queued events afterwards.
+Non-input event dispatch is unchanged. No game-specific test,
+timing change, or original data modification is used. Retain
+anomaly logging and report when cross-context input is queued;
+reduce ordinary state-operation log verbosity. This is a generic
+experimental fix; verify the puzzle, responsiveness, transitions,
+saves and other Director behavior before merging or proposing upstream.
