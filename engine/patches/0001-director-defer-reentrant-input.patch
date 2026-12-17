@@ -1,0 +1,52 @@
+diff --git a/engines/director/lingo/lingo.h b/engines/director/lingo/lingo.h
+--- a/engines/director/lingo/lingo.h
++++ b/engines/director/lingo/lingo.h
+@@ -524,7 +524,9 @@
+ 
+ public:
+ 	LingoCompiler *_compiler;
+-	LingoState *_state;
++	LingoState *_state;
++	// Input dispatch must also account for execution in other windows.
++	uint _executionDepth = 0;
+ 
+ 	bool _freezeState;
+ 	bool _freezePlay;
+diff --git a/engines/director/lingo/lingo.cpp b/engines/director/lingo/lingo.cpp
+--- a/engines/director/lingo/lingo.cpp
++++ b/engines/director/lingo/lingo.cpp
+@@ -627,7 +627,12 @@
+ 	return result;
+ }
+ 
+-bool Lingo::execute(int targetFrame) {
++bool Lingo::execute(int targetFrame) {
++	struct ExecutionScope {
++		uint &depth;
++		explicit ExecutionScope(uint &d) : depth(d) { ++depth; }
++		~ExecutionScope() { --depth; }
++	} executionScope(_executionDepth);
+ 	uint localCounter = 0;
+ 	uint lastUpdate = 0;
+ 
+diff --git a/engines/director/lingo/lingo-events.cpp b/engines/director/lingo/lingo-events.cpp
+--- a/engines/director/lingo/lingo-events.cpp
++++ b/engines/director/lingo/lingo-events.cpp
+@@ -690,7 +690,7 @@
+ 	}
+ 
+ 	queueInputEvent(event, targetId, pos);
+-	if ((!_lingo->_state->callstack.empty()) || (_lingo->_currentInputEvent.type != VOIDSYM)) {
++	if (_lingo->_executionDepth != 0 || !_lingo->_state->callstack.empty() || _lingo->_currentInputEvent.type != VOIDSYM) {
+ 		// We're in the middle of executing something else, queue input event for later
+ 		return true;
+ 	}
+@@ -746,7 +746,7 @@
+ }
+ 
+ void Lingo::processEvents(Common::Queue<LingoEvent> &queue, bool isInputEvent) {
+-	if (isInputEvent && _currentInputEvent.type != VOIDSYM) {
++	if (isInputEvent && (_executionDepth != 0 || _currentInputEvent.type != VOIDSYM)) {
+ 		// only one input event should be in flight at a time.
+ 		return;
+ 	}
