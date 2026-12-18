@@ -590,3 +590,25 @@ Windows PE resource layout, so do not assume the same size reduction.
 Measure the final executable and archive and validate native gameplay
 before accepting; do not rebuild the tested Windows configuration
 during this experiment.
+
+
+### Build 47: Linux player without the ImGui graphical debugger
+
+Revision 3507bc18c80429e277b319702f8a776f2129f720, run 50246255957.
+Linux CI succeeded; 20 standalone and 22 integrated tests passed.
+Configure and the explicit config.h check confirmed ImGui disabled,
+with normal debug logging retained. SDL3 remained statically linked
+and packaged startup checks passed. Unstripped executable: 88,006,136
+bytes; stripped: 23,188,336 bytes, saving 795,264 bytes (3.32%)
+versus build 41. Compressed artifact: 16,053,998 bytes, saving 431,521
+bytes (2.62%). The native Linux gameplay log
+JOTOFix(20261218-072403).log confirms the correct revision, 187
+verified game files, six embedded assets, PS4 controller, PipeWire
+audio startup, navigation resumed, negative Message dialog responses,
+no fatal error and exit status 0. The tester confirmed everything
+works. Accept builds 46 (Windows/Wine) and 47 (native Linux) as the
+tested player references; the optional graphical debugger is omitted
+on both CI player targets. Full-game coverage, current native Windows
+validation and positive save/restore specifically on these builds
+remain unconfirmed by the supplied logs. No merge or additional
+compilation.
