@@ -193,7 +193,6 @@ jobs:
       JOTOFIX_TRIM_WIN_RESOURCES: 1
       JOTOFIX_GC_SECTIONS: 1
       JOTOFIX_OPTIMIZE_SIZE: 1
-      JOTOFIX_CPP_LTO: 1
     steps:
       - uses: actions/checkout@v4
         with:
@@ -228,10 +227,11 @@ jobs:
           git -C build/sdl-source checkout --detach FETCH_HEAD
           test "$(git -C build/sdl-source rev-parse HEAD)" = "$sdl_commit"
           cmake -S build/sdl-source -B build/sdl-build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$(cygpath -m "$PWD/build/sdl-install")" \
+            -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_INSTALL_PREFIX="$(cygpath -m "$PWD/build/sdl-install")" \
             -DCMAKE_INSTALL_LIBDIR=lib -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TESTS=OFF -DSDL_TEST_LIBRARY=OFF
           cmake --build build/sdl-build --parallel 2
           cmake --install build/sdl-build
+          find build/sdl-install/lib -maxdepth 1 -name '*SDL3*.a' -exec wc -c {} \;
       - name: Build integrated Director runtime (LF-normalized patches)
         shell: msys2 {0}
         run: |
