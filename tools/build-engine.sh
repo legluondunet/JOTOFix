@@ -793,10 +793,20 @@ esac
 case "${JOTOFIX_CPP_LTO:-0}" in
     0) ;;
     1)
-        if [[ "$(uname -s)" != Linux || "${JOTOFIX_INTEGRATED:-0}" != 1 || "${JOTOFIX_OPTIMIZE_SIZE:-0}" != 1 ]]; then
-            echo "C++ LTO experiment requires integrated Linux and -Os" >&2
+        if [[ "${JOTOFIX_INTEGRATED:-0}" != 1 || "${JOTOFIX_OPTIMIZE_SIZE:-0}" != 1 ]]; then
+            echo "C++ LTO experiment requires integrated runtime and -Os" >&2
             exit 1
         fi
+        case "$(uname -s)" in
+            Linux) ;;
+            MINGW*|MSYS*|UCRT*)
+                if [[ "${JOTOFIX_WINDOWS_STATIC:-0}" != 1 ]]; then
+                    echo "C++ LTO experiment requires static Windows dependencies" >&2
+                    exit 1
+                fi
+                ;;
+            *) echo "C++ LTO experiment: unsupported platform" >&2; exit 1 ;;
+        esac
         cat >> config.mk <<'JOTO_LTO_FLAGS'
 
 # JOTOFix experimental C++ LTO, with bounded parallelism
