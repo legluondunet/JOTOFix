@@ -536,7 +536,9 @@ bytes, saving 658,658 bytes (2.76%). Windows C++ LTO remains disabled.
 Wine log JOTOFix(20261218-002950).log: correct revision, 187 verified
 files, six embedded assets, PS4 controller, WASAPI stream started,
 return to navigation, negative Message dialog response, exit status 0.
-No fatal Lingo errors or refused thaw recorded. Subjective audio,
-video, responsiveness and native Windows behavior still require
-confirmation; do not infer full-game or save/restore validation.
-No merge or additional compilation.
+No fatal Lingo errors or refused thaw recorded. The tester subsequently
+confirmed no difference in fluidity, responsiveness, sound or video
+playback compared with build 43. Accept SDL3 MinSizeRel for the tested
+Wine gameplay conditions and use build 45 as the new Windows reference.
+Native Windows behavior, full-game coverage and affirmative save/restore
+remain outstanding. No merge or additional compilation.
