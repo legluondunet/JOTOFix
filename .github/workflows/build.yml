@@ -193,6 +193,7 @@ jobs:
       JOTOFIX_TRIM_WIN_RESOURCES: 1
       JOTOFIX_GC_SECTIONS: 1
       JOTOFIX_OPTIMIZE_SIZE: 1
+      JOTOFIX_DISABLE_IMGUI: 1
     steps:
       - uses: actions/checkout@v4
         with:
@@ -299,6 +300,9 @@ jobs:
           objdump -h build/engine/JOTOFix.exe > build/engine/docs/sections-after-strip.txt
           LC_ALL=C objdump -p build/engine/JOTOFix.exe | sed -n '/The .rsrc Resource Directory section:/,$p' > build/engine/docs/pe-resources.txt
           cat build/engine/docs/pe-resources.txt
+          if grep -qi "FONTS-IMGUI.DAT" build/engine/docs/pe-resources.txt; then
+            echo "Unexpected ImGui resource in player build" >&2; exit 1
+          fi
           # Publish the measured sizes even if the development artifact expires.
           {
             echo '### Windows executable size'
@@ -363,7 +367,7 @@ jobs:
               const previous = await github.paginate(github.rest.actions.listArtifactsForRepo, {...params, name: artifact.name, per_page: 100});
               for (const old of previous) {
                 // Preserve the validated Windows baseline until the LTO trial is accepted.
-                if (old.id === 17176230216) continue;
+                if (old.id === 17178424873) continue;
                 if (old.id === artifact.id || old.expired || old.workflow_run?.head_branch !== context.ref.replace("refs/heads/", "") || old.workflow_run?.id === context.runId || !old.created_at || old.created_at >= artifact.created_at) continue;
                 try {
                   await github.rest.actions.deleteArtifact({...params, artifact_id: old.id});
