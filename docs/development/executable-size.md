@@ -560,3 +560,33 @@ graphical debugger can be enabled in future diagnostic builds. Verify
 PE resources, executable size, clean startup and gameplay before
 accepting. Protect build 45 as the current tested Windows reference
 until validation, subject to normal artifact expiration.
+
+
+### Build 46: Windows player without the ImGui graphical debugger
+
+Revision f44d6de0cd32b76fe32d9f863fd9f6583b9711bb, run 50194010116.
+Windows CI succeeded; 22 integrated tests passed. The PE resource
+check confirmed the absence of FONTS-IMGUI.DAT. Unstripped executable:
+161,541,864 bytes; stripped: 26,701,312 bytes, saving 4,995,072 bytes
+(15.76%) versus build 45. Compressed artifact: 18,728,953 bytes,
+saving 4,502,684 bytes (19.38%). Normal debug logging is retained.
+Wine log JOTOFix(20261218-070807).log confirms the correct revision,
+187 verified game files, six embedded assets, PS4 controller, WASAPI
+audio stream, return to navigation, negative Message dialog responses
+and exit status 0. The tester confirmed everything works. Accept this
+as the tested Windows/Wine player reference. Native Windows and a
+positive save/restore test on this specific build are not separately
+confirmed by the supplied log. No merge.
+
+### Next trial: Linux player without the ImGui graphical debugger
+
+Build 41 (run 50133088508) also compiled the Dear ImGui graphical
+debugger. Its stripped Linux executable was 23,983,600 bytes; its
+compressed artifact was 16,485,519 bytes. Apply the same existing
+JOTOFIX_DISABLE_IMGUI=1 configuration to Linux alone for the next CI
+run. Keep static SDL3 Release, C++ LTO, -Os, section GC, codecs, assets
+and ordinary debug logging unchanged. Linux ELF does not use the
+Windows PE resource layout, so do not assume the same size reduction.
+Measure the final executable and archive and validate native gameplay
+before accepting; do not rebuild the tested Windows configuration
+during this experiment.
