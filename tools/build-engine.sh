@@ -726,11 +726,25 @@ PKGCONF
     echo "Static dependency flags:"
     pkg-config --libs freetype2 libpng sdl3
 fi
-DWP=false ./configure "${sdl_options[@]}" --disable-all-engines --enable-engine-static=director \
+# Optional player build: omit the Dear ImGui graphical debugger and its fonts.
+# Retain the normal debug/logging configuration and all Director game resources.
+imgui_options=()
+case "${JOTOFIX_DISABLE_IMGUI:-0}" in
+    0) ;;
+    1) imgui_options+=(--disable-imgui) ;;
+    *) echo "Invalid JOTOFIX_DISABLE_IMGUI value" >&2; exit 1 ;;
+esac
+DWP=false ./configure "${sdl_options[@]}" "${imgui_options[@]}" --disable-all-engines --enable-engine-static=director \
     --disable-detection-full --enable-gif --disable-mikmod \
     --disable-cloud --disable-libcurl --disable-eventrecorder --disable-tts \
     --disable-mt32emu --disable-lua --disable-nuked-opl --disable-discord \
     --disable-sdlnet --enable-debug --enable-optimizations
+if [[ "${JOTOFIX_DISABLE_IMGUI:-0}" == 1 ]]; then
+    if grep -Eq '^#define[[:space:]]+USE_IMGUI([[:space:]]|$)' config.h; then
+        echo "ImGui unexpectedly enabled" >&2; exit 1
+    fi
+    echo "JOTOFix graphical ImGui debugger disabled; regular debug logging retained"
+fi
 # Opt-in dead-section elimination for ELF and MinGW PE builds. Append after configure
 # so that its feature probes and normal optimization level are unchanged.
 case "${JOTOFIX_GC_SECTIONS:-0}" in
