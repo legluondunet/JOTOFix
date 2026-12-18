@@ -523,3 +523,20 @@ Rust configuration and system DLL checks unchanged; measure the SDL3
 static archive and final executable. This is a separate experiment,
 not a validated improvement. Preserve build 43 until acceptance, subject
 to the existing artifact expiration policy.
+
+
+### Build 45: Windows SDL3 MinSizeRel trial
+
+Revision 174d0f6decb2a5f8353bb0992126429e459b322a, run 50190115291.
+Windows CI succeeded; both Director patches applied and 22 integrated
+tests passed. SDL3 static archive: 4,601,812 bytes. Final executable:
+180,755,489 bytes unstripped and 31,696,384 bytes stripped, saving
+1,504,256 bytes (4.53%) versus build 43. Compressed artifact: 23,231,637
+bytes, saving 658,658 bytes (2.76%). Windows C++ LTO remains disabled.
+Wine log JOTOFix(20261218-002950).log: correct revision, 187 verified
+files, six embedded assets, PS4 controller, WASAPI stream started,
+return to navigation, negative Message dialog response, exit status 0.
+No fatal Lingo errors or refused thaw recorded. Subjective audio,
+video, responsiveness and native Windows behavior still require
+confirmation; do not infer full-game or save/restore validation.
+No merge or additional compilation.
