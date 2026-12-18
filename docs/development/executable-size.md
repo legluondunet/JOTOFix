@@ -501,3 +501,25 @@ no slowdown during the build 43 Wine session. Accept build 43 for the
 tested Wine gameplay conditions. Native Windows validation, affirmative
 save/restore on this build and full-game coverage remain outstanding.
 No merge or additional build.
+
+
+### Build 44: Windows C++ LTO trial (failed)
+
+Revision 34808b6afb2b8000d784b453b899614887e81e9a, run 50188385635.
+Both Director patches applied and all 22 integrated tests passed. GCC
+16.2.0 (MinGW) reported multiple definitions of C++ virtual tables and
+thunks during the LTO link, followed by an internal compiler error in
+binds_to_current_def_p (symtab.cc:2611, GIMPLE dse pass) while compiling
+TextCastMember::importStxt. No executable/artifact produced. Do not mask
+the duplicate definitions or change Director code solely to work around
+the compiler. Retain build 43 as the tested Windows reference and disable
+Windows C++ LTO in the next trial; Linux LTO remains unchanged.
+
+### Next trial: size-oriented static SDL3
+
+Use CMake MinSizeRel for the pinned Windows SDL3 static library instead
+of Release. Keep all SDL subsystems, runtime assets, Director flags,
+Rust configuration and system DLL checks unchanged; measure the SDL3
+static archive and final executable. This is a separate experiment,
+not a validated improvement. Preserve build 43 until acceptance, subject
+to the existing artifact expiration policy.
