@@ -193,6 +193,7 @@ jobs:
       JOTOFIX_TRIM_WIN_RESOURCES: 1
       JOTOFIX_GC_SECTIONS: 1
       JOTOFIX_OPTIMIZE_SIZE: 1
+      JOTOFIX_CPP_LTO: 1
     steps:
       - uses: actions/checkout@v4
         with:
@@ -361,6 +362,8 @@ jobs:
             for (const artifact of current.filter(a => allowed.has(a.name) && !a.expired)) {
               const previous = await github.paginate(github.rest.actions.listArtifactsForRepo, {...params, name: artifact.name, per_page: 100});
               for (const old of previous) {
+                // Preserve the validated Windows baseline until the LTO trial is accepted.
+                if (old.id === 17176230216) continue;
                 if (old.id === artifact.id || old.expired || old.workflow_run?.head_branch !== context.ref.replace("refs/heads/", "") || old.workflow_run?.id === context.runId || !old.created_at || old.created_at >= artifact.created_at) continue;
                 try {
                   await github.rest.actions.deleteArtifact({...params, artifact_id: old.id});
