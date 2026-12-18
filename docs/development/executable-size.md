@@ -542,3 +542,21 @@ playback compared with build 43. Accept SDL3 MinSizeRel for the tested
 Wine gameplay conditions and use build 45 as the new Windows reference.
 Native Windows behavior, full-game coverage and affirmative save/restore
 remain outstanding. No merge or additional compilation.
+
+
+### Next trial: optional graphical debugger omission
+
+Build 45's PE resource directory lists FONTS-IMGUI.DAT at 4,000,965
+bytes, SHADERS.DAT at 657,234 bytes, ACHIEVEMENTS.DAT at 249,239 bytes,
+and HELPDIALOG.ZIP at 207,764 bytes. Its configure and compiler logs
+confirm the Dear ImGui graphical debugger is enabled and compiled.
+The pinned configure supports --disable-imgui, and fonts-imgui.dat is
+conditional on USE_IMGUI. Trial JOTOFIX_DISABLE_IMGUI=1 for Windows
+player builds only, preserving ordinary --enable-debug, logs, SDL3
+MinSizeRel, codecs and other resources. This deliberately omits an
+optional development interface; it is not a lossless change in all
+features. Keep the default build-script setting unchanged so the
+graphical debugger can be enabled in future diagnostic builds. Verify
+PE resources, executable size, clean startup and gameplay before
+accepting. Protect build 45 as the current tested Windows reference
+until validation, subject to normal artifact expiration.
