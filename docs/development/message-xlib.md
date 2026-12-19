@@ -95,3 +95,10 @@ final-session log JOTOFix(20261219-144710).log records Message answer 0
 and clean exit code 0; the affirmative session log was not supplied.
 The corresponding affirmative save/reload regression on Linux build 47
 remains to be confirmed separately.
+
+### Native Linux follow-up
+
+The tester confirmed that the affirmative save and restoration of actual
+progression had already succeeded on build 47. As with the Windows report,
+the positive path is user-confirmed rather than independently evidenced by
+the final-session log. Both platform regression checks are accepted.
