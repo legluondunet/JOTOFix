@@ -1,0 +1,63 @@
+diff --git a/engines/director/lingo/lingo-events.cpp b/engines/director/lingo/lingo-events.cpp
+--- a/engines/director/lingo/lingo-events.cpp
++++ b/engines/director/lingo/lingo-events.cpp
+@@ -711,12 +711,23 @@
+ 	Window *savedWindow = _vm->getCurrentWindow();
+ 	if (savedWindow)
+ 		savedWindow->incRefCount();
+-	_vm->setCurrentWindow(this->getWindow());
+-	_lingo->processEvents(queue, false);
+-	if (savedWindow) {
+-		_vm->setCurrentWindow(savedWindow);
+-		savedWindow->decRefCount();
+-	}
++	Window *targetWindow = this->getWindow();
++	const bool crossWindow = savedWindow && targetWindow != savedWindow;
++	// Only select the target's state if the caller owns its current state
++	// and the target has no active handler.
++	const bool syncState = crossWindow &&
++		_lingo->_state == savedWindow->getLingoState() &&
++		targetWindow->getLingoState()->callstack.empty();
++	_vm->setCurrentWindow(targetWindow);
++	if (syncState)
++		_lingo->switchStateFromWindow();
++	_lingo->processEvents(queue, false);
++	if (savedWindow) {
++		_vm->setCurrentWindow(savedWindow);
++		if (syncState)
++			_lingo->switchStateFromWindow();
++		savedWindow->decRefCount();
++	}
+ }
+ 
+ void Movie::broadcastEvent(LEvent event) {
+@@ -737,12 +748,23 @@
+ 	Window *savedWindow = _vm->getCurrentWindow();
+ 	if (savedWindow)
+ 		savedWindow->incRefCount();
+-	_vm->setCurrentWindow(this->getWindow());
+-	_lingo->processEvents(queue, false);
+-	if (savedWindow) {
+-		_vm->setCurrentWindow(savedWindow);
+-		savedWindow->decRefCount();
+-	}
++	Window *targetWindow = this->getWindow();
++	const bool crossWindow = savedWindow && targetWindow != savedWindow;
++	// Only select the target's state if the caller owns its current state
++	// and the target has no active handler.
++	const bool syncState = crossWindow &&
++		_lingo->_state == savedWindow->getLingoState() &&
++		targetWindow->getLingoState()->callstack.empty();
++	_vm->setCurrentWindow(targetWindow);
++	if (syncState)
++		_lingo->switchStateFromWindow();
++	_lingo->processEvents(queue, false);
++	if (savedWindow) {
++		_vm->setCurrentWindow(savedWindow);
++		if (syncState)
++			_lingo->switchStateFromWindow();
++		savedWindow->decRefCount();
++	}
+ }
+ 
+ void Lingo::processEvents(Common::Queue<LingoEvent> &queue, bool isInputEvent) {

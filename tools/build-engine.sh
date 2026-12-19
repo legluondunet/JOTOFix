@@ -12,6 +12,9 @@ if [[ ! -d "$source_dir/.git" ]]; then
     git init "$source_dir"
 fi
 cd "$source_dir"
+# Keep source and unified patch contexts in LF form on Windows as well.
+git config --local core.autocrlf false
+git config --local core.eol lf
 git fetch --depth=1 "$repo" "$revision"
 git checkout --detach FETCH_HEAD
 test "$(git rev-parse HEAD)" = "$revision"
@@ -604,6 +607,95 @@ if "JOTO audio driver=" not in s:
 	}''')
     p.write_text(s)
 PYAUDIO
+# Record the movie and script stack directly before the count type check.
+# TYPECHECK3 warns and returns, without invoking Lingo::lingoError.
+# Diagnostic only: preserve the original error and script behavior.
+python3 - <<'PYLINGO'
+from pathlib import Path
+p = Path("engines/director/lingo/lingo-builtins.cpp")
+s = p.read_text()
+start = s.index("void LB::b_count(int nargs) {")
+end = s.index("\nvoid LB::b_deleteAt(", start)
+body = s[start:end]
+old = "\tdefault:\n\t\tTYPECHECK3(list, ARRAY, PARRAY, OBJECT);"
+new = """	default:
+		if (list.type == INT)
+			warning("JOTO count invalid integer=%d", list.u.i);
+		{
+			Movie *movie = g_director->getCurrentMovie();
+			warning("JOTO count movie=%s", movie && movie->getArchive()
+				? movie->getArchive()->getPathName().toString(Common::Path::kNativeSeparator).c_str()
+				: "<none>");
+			warning("JOTO count trace: %s", g_lingo->formatCallStack(g_lingo->_state->pc).c_str());
+		}
+		TYPECHECK3(list, ARRAY, PARRAY, OBJECT);"""
+if "JOTO count trace" not in body:
+    assert body.count(old) == 1
+    s = s[:start] + body.replace(old, new) + s[end:]
+    p.write_text(s)
+PYLINGO
+# Trace the transition between NAVLOAD and NAVIGATE without changing Lingo
+# semantics or allowing a missing handler to run in the wrong movie.
+python3 - <<'PYNAV'
+from pathlib import Path
+p = Path("engines/director/lingo/lingo.cpp")
+s = p.read_text()
+a = s.index("Symbol Lingo::getHandler(")
+b = s.index("\nvoid LingoArchive::patchCode(", a)
+body = s[a:b]
+old = "\tsym.type = VOIDSYM;"
+new = """	if (name.equalsIgnoreCase("initNavigation")) {
+		Movie *movie = g_director->getCurrentMovie();
+		if (movie) {
+			Window *window = movie->getWindow();
+			Score *score = movie->getScore();
+			warning("JOTO nav missing initNavigation: %s", movie->formatMovieInfo().c_str());
+			if (window && score)
+				warning("JOTO nav missing frame=%u next_frame=%d frozen=%u recursion=%u pending_movie=%d play_state=%d",
+					(unsigned)score->getCurrentFrameNum(), score->getNextFrame(),
+					(unsigned)window->frozenLingoStateCount(), (unsigned)window->frozenLingoRecursionCount(),
+					!window->_nextMovie.movie.empty(), (int)score->_playState);
+		}
+	}
+	sym.type = VOIDSYM;"""
+if "JOTO nav missing" not in body:
+    assert body.count(old) == 1
+    s = s[:a] + body.replace(old, new) + s[b:]
+    p.write_text(s)
+p = Path("engines/director/score.cpp")
+s = p.read_text()
+old = """	// Stage has been set up, run the StartMovie script
+	if (_haveInteractivity && _version >= kFileVer300)
+		_movie->processEvent(kEventStartMovie);"""
+new = """	// Stage has been set up, run the StartMovie script
+	if (_haveInteractivity && _version >= kFileVer300) {
+		const Common::String moviePath = _movie->getArchive()->getPathName().toString(Common::Path::kNativeSeparator);
+		const bool traceNavigation = moviePath.hasSuffixIgnoreCase("navload.dxr") || moviePath.hasSuffixIgnoreCase("navigate.dxr");
+		if (traceNavigation)
+			warning("JOTO nav startMovie begin movie=%s frame=%u frozen=%u pending_movie=%d", moviePath.c_str(),
+				(unsigned)_curFrameNumber, (unsigned)_window->frozenLingoStateCount(), !_window->_nextMovie.movie.empty());
+		_movie->processEvent(kEventStartMovie);
+		if (traceNavigation)
+			warning("JOTO nav startMovie dispatch returned movie=%s", moviePath.c_str());
+	}"""
+if "JOTO nav startMovie begin" not in s:
+    assert s.count(old) == 1
+    s = s.replace(old, new)
+    p.write_text(s)
+PYNAV
+# Director event handling fixes, validated in Linux builds 39 and 40.
+# Apply to every platform without game-specific checks or diagnostic traces.
+for patch in "$root/engine/patches/0001-director-defer-reentrant-input.patch" \
+             "$root/engine/patches/0002-director-sync-event-window-state.patch"; do
+    # A Windows checkout may have converted an external patch to CRLF.
+    if sed 's/\r$//' "$patch" | git apply --check; then
+        sed 's/\r$//' "$patch" | git apply
+    elif ! sed 's/\r$//' "$patch" | git apply --reverse --check; then
+        echo "JOTOFix Director patch does not match pinned source: $patch" >&2
+        exit 1
+    fi
+    echo "JOTOFix Director patch active: $(basename "$patch")"
+done
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-2}"
@@ -617,13 +709,184 @@ case "$sdl_major" in
         ;;
     *) echo "Unsupported SDL major version: $sdl_major" >&2; exit 1 ;;
 esac
-DWP=false ./configure "${sdl_options[@]}" --disable-all-engines --enable-engine-static=director \
+# Opt-in Windows experiment: select static archives during configure probes
+# as well as final linking. pkgconf's private dependency flags are needed by
+# libraries such as FreeType. Do not change the validated Linux build.
+if [[ "${JOTOFIX_WINDOWS_STATIC:-0}" == 1 ]]; then
+    case "$(uname -s)" in MINGW*|MSYS*|UCRT*) ;; *) exit 1 ;; esac
+    export LDFLAGS="${LDFLAGS:-} -static"
+    pkgconf_wrapper="$root/build/static-pkgconf"
+    mkdir -p "$pkgconf_wrapper"
+    cat > "$pkgconf_wrapper/pkg-config" <<'PKGCONF'
+#!/usr/bin/env bash
+exec /mingw64/bin/pkgconf.exe --static "$@"
+PKGCONF
+    chmod +x "$pkgconf_wrapper/pkg-config"
+    export PATH="$pkgconf_wrapper:$PATH"
+    echo "Static dependency flags:"
+    pkg-config --libs freetype2 libpng sdl3
+fi
+# Optional player build: omit the Dear ImGui graphical debugger and its fonts.
+# Retain the normal debug/logging configuration and all Director game resources.
+imgui_options=()
+case "${JOTOFIX_DISABLE_IMGUI:-0}" in
+    0) ;;
+    1) imgui_options+=(--disable-imgui) ;;
+    *) echo "Invalid JOTOFIX_DISABLE_IMGUI value" >&2; exit 1 ;;
+esac
+DWP=false ./configure "${sdl_options[@]}" "${imgui_options[@]}" --disable-all-engines --enable-engine-static=director \
     --disable-detection-full --enable-gif --disable-mikmod \
     --disable-cloud --disable-libcurl --disable-eventrecorder --disable-tts \
     --disable-mt32emu --disable-lua --disable-nuked-opl --disable-discord \
     --disable-sdlnet --enable-debug --enable-optimizations
+if [[ "${JOTOFIX_DISABLE_IMGUI:-0}" == 1 ]]; then
+    if grep -Eq '^#define[[:space:]]+USE_IMGUI([[:space:]]|$)' config.h; then
+        echo "ImGui unexpectedly enabled" >&2; exit 1
+    fi
+    echo "JOTOFix graphical ImGui debugger disabled; regular debug logging retained"
+fi
+# Opt-in dead-section elimination for ELF and MinGW PE builds. Append after configure
+# so that its feature probes and normal optimization level are unchanged.
+case "${JOTOFIX_GC_SECTIONS:-0}" in
+    0) ;;
+    1)
+        if [[ "${JOTOFIX_INTEGRATED:-0}" != 1 ]]; then
+            echo "GC sections requires an integrated build" >&2
+            exit 1
+        fi
+        case "$(uname -s)" in
+            Linux) ;;
+            MINGW*|MSYS*|UCRT*)
+                if [[ "${JOTOFIX_WINDOWS_STATIC:-0}" != 1 ]]; then
+                    echo "GC sections on Windows requires the static build" >&2
+                    exit 1
+                fi
+                ;;
+            *) echo "GC sections: unsupported platform" >&2; exit 1 ;;
+        esac
+        cat >> config.mk <<'JOTO_GC_FLAGS'
+
+# JOTOFix section-level size optimization
+CXXFLAGS += -ffunction-sections -fdata-sections
+LDFLAGS += -Wl,--gc-sections
+JOTO_GC_FLAGS
+        echo "JOTOFix GC sections enabled: -ffunction-sections -fdata-sections -Wl,--gc-sections"
+        ;;
+    *) echo "Invalid JOTOFIX_GC_SECTIONS value" >&2; exit 1 ;;
+esac
+# Opt-in size optimization: append after configure so -Os supersedes its
+# default -O level without changing feature detection or other flags.
+case "${JOTOFIX_OPTIMIZE_SIZE:-0}" in
+    0) ;;
+    1)
+        if [[ "${JOTOFIX_INTEGRATED:-0}" != 1 ]]; then
+            echo "Size optimization requires an integrated build" >&2
+            exit 1
+        fi
+        case "$(uname -s)" in
+            Linux) ;;
+            MINGW*|MSYS*|UCRT*)
+                if [[ "${JOTOFIX_WINDOWS_STATIC:-0}" != 1 ]]; then
+                    echo "Size optimization on Windows requires the static build" >&2
+                    exit 1
+                fi
+                ;;
+            *) echo "Size optimization: unsupported platform" >&2; exit 1 ;;
+        esac
+        cat >> config.mk <<'JOTO_SIZE_FLAGS'
+
+# JOTOFix experimental C++ optimization level
+CXXFLAGS += -Os
+JOTO_SIZE_FLAGS
+        echo "JOTOFix C++ size optimization enabled: -Os"
+        ;;
+    *) echo "Invalid JOTOFIX_OPTIMIZE_SIZE value" >&2; exit 1 ;;
+esac
+# Opt-in C++ link-time optimization. Keep Rust and SDL build settings
+# unchanged; use the compiler driver for the final native link.
+case "${JOTOFIX_CPP_LTO:-0}" in
+    0) ;;
+    1)
+        if [[ "${JOTOFIX_INTEGRATED:-0}" != 1 || "${JOTOFIX_OPTIMIZE_SIZE:-0}" != 1 ]]; then
+            echo "C++ LTO experiment requires integrated runtime and -Os" >&2
+            exit 1
+        fi
+        case "$(uname -s)" in
+            Linux) ;;
+            MINGW*|MSYS*|UCRT*)
+                if [[ "${JOTOFIX_WINDOWS_STATIC:-0}" != 1 ]]; then
+                    echo "C++ LTO experiment requires static Windows dependencies" >&2
+                    exit 1
+                fi
+                ;;
+            *) echo "C++ LTO experiment: unsupported platform" >&2; exit 1 ;;
+        esac
+        cat >> config.mk <<'JOTO_LTO_FLAGS'
+
+# JOTOFix experimental C++ LTO, with bounded parallelism
+CXXFLAGS += -flto=2
+LDFLAGS += -Os -flto=2
+JOTO_LTO_FLAGS
+        echo "JOTOFix C++ LTO enabled: -flto=2 (link -Os)"
+        ;;
+    *) echo "Invalid JOTOFIX_CPP_LTO value" >&2; exit 1 ;;
+esac
+# Opt-in removal of duplicate Win32 resources. Keep all six Rust assets
+# and their cache restoration unchanged, along with PE metadata and icons.
+case "${JOTOFIX_TRIM_WIN_RESOURCES:-0}" in
+    0) ;;
+    1)
+        case "$(uname -s)" in
+            MINGW*|MSYS*|UCRT*) ;;
+            *) echo "Resource trim requires Windows" >&2; exit 1 ;;
+        esac
+        if [[ "${JOTOFIX_INTEGRATED:-0}" != 1 || "${JOTOFIX_WINDOWS_STATIC:-0}" != 1 ]]; then
+            echo "Resource trim requires integrated static Windows build" >&2
+            exit 1
+        fi
+        python3 - <<'PYRESOURCES'
+from pathlib import Path
+import re
+
+# Six assets are restored by the launcher; CJK fonts are omitted as on Linux.
+rc = Path("dists/scummvm.rc")
+data = Path("dists/engine-data")
+for file, names in [
+    (rc, ["scummremastered.zip", "gui-icons.dat", "translations.dat"]),
+    (data / "engine_data_core.mk", ["classicmacfonts.dat", "macgui.dat"]),
+    (data / "engine_data.mk", ["fonts.dat"]),
+    (data / "engine_data_big.mk", ["fonts-cjk.dat"]),
+]:
+    source = file.read_text()
+    for name in names:
+        if file == rc:
+            pattern = r"(?m)^" + re.escape(name) + r'[ \t]+FILE[ \t]+"([^"\n]+)"[ \t]*$'
+        else:
+            pattern = r"(?m)^DIST_FILES_LIST[ \t]*\+=[ \t]*(dists/engine-data/" + re.escape(name) + r")[ \t]*$"
+        matches = list(re.finditer(pattern, source))
+        if len(matches) != 1:
+            raise SystemExit(f"Unexpected resource declaration: {file}: {name}")
+        asset = Path(matches[0].group(1))
+        print(f"JOTOFix omitted PE resource {name}: {asset.stat().st_size} bytes")
+        source = re.sub(pattern, "", source)
+    file.write_text(source)
+PYRESOURCES
+        ;;
+    *) echo "Invalid JOTOFIX_TRIM_WIN_RESOURCES value" >&2; exit 1 ;;
+esac
 # Do not silently fall back to another SDL version.
 grep -Eq "^USE_SDL${sdl_major}[[:space:]]*=[[:space:]]*1[[:space:]]*$" config.mk
+if [[ "${JOTOFIX_WINDOWS_STATIC:-0}" == 1 ]]; then
+    # Keep every codec/font feature present in the validated Windows build.
+    # A probe failure must not silently downgrade the runtime.
+    for feature in USE_FREETYPE2 USE_JPEG USE_PNG USE_ZLIB; do
+        if ! grep -Eq "^#define[[:space:]]+$feature([[:space:]]|$)" config.h; then
+            echo "Required feature missing from static configuration: $feature" >&2
+            exit 1
+        fi
+    done
+    grep '^LIBS[[:space:]]*[:+?]*=' config.mk || true
+fi
 case "$(uname -s)" in
     MINGW*|MSYS*|UCRT*) exe=JOTOFixEngine.exe ;;
     *) exe=JOTOFixEngine ;;
@@ -762,10 +1025,16 @@ if sys.argv[1] == "windows":
 PYICON
     # Cargo reports the platform-specific native dependencies of the staticlib.
     # Use a distinct target directory to avoid mixing standalone and integrated builds.
+    # Reuse the engine's existing zlib dependency; do not silently disable it.
+    grep -Eq '^#define[[:space:]]+USE_ZLIB([[:space:]]|$)' config.h
+    packed_translations="$root/build/packed-assets/translations.zlib"
+    python3 "$root/tools/pack-translations.py" "$source_dir/gui/themes/translations.dat" "$packed_translations"
+    export JOTOFIX_PACKED_TRANSLATIONS="$packed_translations"
     export JOTOFIX_ENGINE_SOURCE="$source_dir"
     export CARGO_TARGET_DIR="$rust_target_dir"
     if [[ "$platform" == windows ]]; then
         export JOTOFIX_ENGINE_SOURCE="$(cygpath -m "$source_dir")"
+        export JOTOFIX_PACKED_TRANSLATIONS="$(cygpath -m "$packed_translations")"
         export CARGO_TARGET_DIR="$(cygpath -m "$rust_target_dir")"
     fi
     (cd "$root" && cargo +stable test "${rust_target[@]}" --locked --offline --release --lib --features integrated)
@@ -783,9 +1052,9 @@ PYICON
 else
     make -j"${JOBS:-$(getconf _NPROCESSORS_ONLN)}" EXECUTABLE="$exe"
 fi
-mkdir -p "$root/build/engine"
+mkdir -p "$root/build/engine/docs"
 cp "$exe" "$root/build/engine/"
-cp COPYING COPYRIGHT "$root/build/engine/"
+cp COPYING COPYRIGHT "$root/build/engine/docs/"
 # The integrated build embeds these exact assets in Rust. Only the fallback
 # two-executable layout needs an external resource package.
 if [[ "$integrated" != 1 ]]; then

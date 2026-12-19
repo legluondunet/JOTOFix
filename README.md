@@ -9,16 +9,17 @@ A dedicated native Jewels of the Oracle runtime derived from the GPL-3.0-or-late
 - Original JEWELS.EXE and original DLLs are read as game data, not executed.
 - Desktop fullscreen with the original 4:3 aspect ratio, with optional windowed mode.
 - Native save/load, save confirmation and clean shutdown validated in tested sessions. Native video and sound playback validated in tested sequences.
-- Windows 11: all ten functional checks passed, including original icon, WASAPI audio, video, fullscreen, Alt+Tab, save/load and clean exit.
-- Exhaustive puzzle testing, support for other editions and Linux gameplay regression testing of the latest icon/audio changes are pending.
+- Windows 11: all requested functional checks passed on the current optimized build 46 according to the tester, including icon, audio/video, fullscreen, Alt+Tab, save/load and clean exit. Build 46 is also tested under Wine.
+- Linux build 47 is tested natively. Both player builds omit the optional graphical ImGui debugger while retaining normal diagnostic logs. Affirmative save and restoration of progression are now tester-confirmed on Linux build 47 as well.
+- Exhaustive puzzle and edition compatibility testing remains pending.
 
-The Director source revision is pinned in [engine/source.lock](engine/source.lock). The build fetches it into an ignored directory and builds only Director, retaining necessary shared ScummVM infrastructure. The integrated executable uses a separate process of itself for gameplay, preserving main-thread SDL initialization and logging. Six free engine resource files are embedded and restored automatically to a cache when missing or different. Linux still relies on compatible system libraries other than SDL. Windows development packages may include native dependency DLLs. See linked-libraries.txt in the development artifact.
+The Director source revision is pinned in [engine/source.lock](engine/source.lock). The build fetches it into an ignored directory and builds only Director, retaining necessary shared ScummVM infrastructure. The integrated executable uses a separate process of itself for gameplay, preserving main-thread SDL initialization and logging. Six free engine resource files are embedded and restored automatically to a cache when missing or different. Linux still relies on compatible system libraries other than SDL. The current Windows x64 static development package has no third-party runtime DLLs; CI checks that only Windows system libraries are imported. See docs/linked-libraries.txt in the development artifact.
 
 ## Installation and launch
 
-Download **JOTOFix-linux-x86_64-single-dev** or **JOTOFix-windows-x64-single-dev** from the full **Build JOTOFix** workflow. Artifacts expire after one day. Builds run only on manual dispatch; select Windows, Linux or both. Windows debug executables are opt-in. A successful build removes older archives of the same kind on its branch. Download any reference version you need to keep locally. These are development builds, not final releases.
+Download **JOTOFix-linux-x86_64-single-dev** or **JOTOFix-windows-x64-static-dev** from the full **Build JOTOFix** workflow. Artifacts expire after one day. Select Windows, Linux or both on manual dispatch; audit measures resource sizes without compiling. Builds run only on manual dispatch to conserve CI minutes and storage. Both Linux and Windows runtime executables are stripped before upload. Full debug executables are opt-in via the debug_symbols input. A successful build removes older archives of the same kind on its branch. Download any reference version you need to keep locally. These are development builds, not final releases.
 
-Extract the full artifact and place the original French Windows v2.00 CD ISO beside JOTOFix. Keep any supplied Windows DLLs beside JOTOFix.exe. No MSYS2 installation is needed.
+Extract the full artifact and place the original French Windows v2.00 CD ISO beside JOTOFix. No MSYS2 installation is needed. Older development builds may include required runtime DLLs; keep any supplied DLLs beside their executable.
 
 Linux:
 
@@ -69,6 +70,12 @@ Fullscreen defaults to 1 if omitted. Set Fullscreen=0 to use windowed mode. Log=
 JOTOFix
 JEWELS.iso
 JOTOFix.ini
+docs/
+  README.md
+  COPYING
+  COPYRIGHT
+  SDL3-LICENSE.txt
+  third-party-licenses/  (Windows)
 game/
 saves/
 state/
@@ -76,7 +83,7 @@ state/
   runtime-data/
 ```
 
-The executable and original ISO are needed to start a fresh installation (and any supplied native dependency DLLs on Windows). The configuration, game files, saves and state directories are generated. Keep saves/ when updating. The root runtime-data/ directory and separate JOTOFixEngine executable are no longer required in either integrated build.
+The executable and original ISO are needed to start a fresh installation. The current Windows package is standalone apart from Windows system DLLs. All distributed documentation, license notices and build reports are grouped under docs/. The configuration, game files, saves and state directories are generated. Keep saves/ when updating. The root runtime-data/ directory and separate JOTOFixEngine executable are no longer required in either integrated build.
 
 ## Development roadmap
 
@@ -85,12 +92,15 @@ The executable and original ISO are needed to start a fresh installation (and an
 - [x] SDL3 migration.
 - [x] Rust/C++ integration and embedded resource cache.
 - [x] Native Windows x64 integrated build and ten-point Windows 11 validation.
-- [ ] Linux gameplay regression check for the latest SDL3 audio/icon changes.
-- [ ] Reduce or eliminate bundled Windows dependency DLLs where practical.
+- [x] Linux native SDL3 regression check in tested sessions.
+- [x] Eliminate bundled third-party Windows runtime DLLs in the current static build.
+- [x] Reduce player executable size, including disabling the optional graphical ImGui debugger in CI builds.
+- [x] Native Windows 11 retest of optimized build 46, including user-confirmed save/restore.
+- [x] Affirmative save/restore on Linux build 47 (tester-confirmed).
 - [ ] Dedicated game interface and further removal of generic engine infrastructure.
 - [ ] Complete puzzle and edition compatibility testing.
 
-See [development validation](docs/development/media-validation.md), [save confirmation](docs/development/message-xlib.md) and [single-executable integration](docs/development/single-executable.md) and [Windows validation](docs/development/windows-native.md) for the scope of tests and known limitations.
+See [development validation](docs/development/media-validation.md), [save confirmation](docs/development/message-xlib.md) and [single-executable integration](docs/development/single-executable.md) and [Windows validation](docs/development/windows-native.md) for the scope of tests and known limitations. See [executable size measurements](docs/development/executable-size.md) for current player builds.
 
 ## Director runtime diagnostics
 
