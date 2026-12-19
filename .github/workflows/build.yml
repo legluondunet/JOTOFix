@@ -151,12 +151,17 @@ jobs:
             | awk '$3 == "t" || $3 == "T"' | tail -n 40 > build/engine/docs/largest-code-symbols.txt
           # Record which generic GUI symbols survive the dedicated-player patch.
           nm -C --defined-only build/engine/JOTOFix > "$RUNNER_TEMP/player-symbols.txt"
-          grep -E 'GUI::dumpAllDialogs|MainMenuDialog::|GUI::Launcher|GUI::GlobalOptionsDialog|GUI::SaveLoadChooser|GUI::MessageDialog|GUI::ThemeEngine' "$RUNNER_TEMP/player-symbols.txt" > build/engine/docs/remaining-gui-symbols.txt || true
-          for pattern in 'GUI::dumpAllDialogs' 'MainMenuDialog::' 'GUI::Launcher' 'GUI::GlobalOptionsDialog' 'GUI::SaveLoadChooser' 'GUI::MessageDialog' 'GUI::ThemeEngine'; do
+          grep -E 'GUI::dumpAllDialogs|MainMenuDialog::|GUI::Launcher|GUI::GlobalOptionsDialog|GUI::SaveLoadChooser|GUI::FileBrowserDialog|GUI::MessageDialog|GUI::ThemeEngine' "$RUNNER_TEMP/player-symbols.txt" > build/engine/docs/remaining-gui-symbols.txt || true
+          for pattern in 'GUI::dumpAllDialogs' 'MainMenuDialog::' 'GUI::Launcher' 'GUI::GlobalOptionsDialog' 'GUI::SaveLoadChooser' 'GUI::FileBrowserDialog' 'GUI::MessageDialog' 'GUI::ThemeEngine'; do
             printf '%s: %s\n' "$pattern" "$(grep -cF "$pattern" build/engine/docs/remaining-gui-symbols.txt || true)"
           done
           if grep -F 'GUI::dumpAllDialogs' build/engine/docs/remaining-gui-symbols.txt; then
             echo "GUI dumper unexpectedly linked" >&2; exit 1
+          fi
+          grep -F 'OSystem_SDL::jotoChooseSaveFile' "$RUNNER_TEMP/player-symbols.txt" > build/engine/docs/native-file-dialog-symbols.txt
+          grep -F 'SDL_ShowFileDialogWithProperties' "$RUNNER_TEMP/player-symbols.txt" >> build/engine/docs/native-file-dialog-symbols.txt
+          if grep -F 'GUI::FileBrowserDialog::' "$RUNNER_TEMP/player-symbols.txt"; then
+            echo "Generic ScummVM file browser unexpectedly linked" >&2; exit 1
           fi
           strip --strip-all build/engine/JOTOFix
           after=$(wc -c < build/engine/JOTOFix)
@@ -300,6 +305,15 @@ jobs:
             cp build/engine/JOTOFix.exe build/windows-debug/JOTOFix.exe
             printf '%s\n' "$JOTOFIX_BUILD_REVISION" > build/windows-debug/docs/revision.txt
           fi
+          # Verify the Director path is linked to SDL's native file chooser,
+          # not to the old ScummVM FileBrowserDialog, before stripping.
+          nm -C --defined-only build/engine/JOTOFix.exe > build/player-symbols.txt
+          grep -F 'OSystem_SDL::jotoChooseSaveFile' build/player-symbols.txt > build/engine/docs/native-file-dialog-symbols.txt
+          grep -F 'SDL_ShowFileDialogWithProperties' build/player-symbols.txt >> build/engine/docs/native-file-dialog-symbols.txt
+          if grep -F 'GUI::FileBrowserDialog::' build/player-symbols.txt; then
+            echo "Generic ScummVM file browser unexpectedly linked" >&2; exit 1
+          fi
+          cat build/engine/docs/native-file-dialog-symbols.txt
           objdump -h build/engine/JOTOFix.exe > build/engine/docs/sections-before-strip.txt
           before=$(wc -c < build/engine/JOTOFix.exe)
           strip --strip-all build/engine/JOTOFix.exe
