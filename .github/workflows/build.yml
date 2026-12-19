@@ -53,7 +53,7 @@ jobs:
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
   linux:
-    if: github.event_name == 'push' || inputs.platform == 'linux' || inputs.platform == 'both'
+    if: inputs.platform == 'linux' || inputs.platform == 'both'
     name: Linux x86_64 (SDL3)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -192,7 +192,7 @@ jobs:
           retention-days: 1
           compression-level: 9
   windows:
-    if: inputs.platform == 'windows' || inputs.platform == 'both'
+    if: github.event_name == 'push' || inputs.platform == 'windows' || inputs.platform == 'both'
     name: Windows x64 (SDL3 static dependencies)
     runs-on: windows-latest
     timeout-minutes: 60
@@ -289,6 +289,7 @@ jobs:
           mkdir -p build/engine/docs
           cp engine/source.lock README.md build/engine/docs/
           cp build/sdl-source/LICENSE.txt build/engine/docs/SDL3-LICENSE.txt
+          cp tools/personalize-windows-icon.py build/engine/docs/
           printf 'SDL 3.4.18\ncommit=829a65d769d935c4852f8159e964312c0957260a\nlinkage=static\n' > build/engine/docs/SDL-version.txt
       - name: Separate Windows debugging information from runtime
         shell: msys2 {0}
@@ -323,13 +324,40 @@ jobs:
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
           du -ah build/engine | sort -hr | head -n 15 || true
+      - name: Test local original-icon extraction and PE personalization
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          python3 tools/test-personalize-windows-icon.py
+          if grep -E '^[[:xdigit:]]+   Entry: ID: 0x00000[3e],' build/engine/docs/pe-resources.txt; then
+            echo "Unexpected embedded icon in public player" >&2; exit 1
+          fi
+          mkdir -p build/icon-test
+          python3 - <<'PY'
+          import hashlib
+          import runpy
+          from pathlib import Path
+          ns = runpy.run_path("tools/test-personalize-windows-icon.py")
+          tool = ns["icon_tool"]
+          entries, source = tool.select_icons(ns["fixture"]()[0])
+          original = Path("build/engine/JOTOFix.exe")
+          before = hashlib.sha256(original.read_bytes()).digest()
+          tool.personalize(original, Path("build/icon-test/JOTOFix-icon-test.exe"), entries)
+          assert hashlib.sha256(original.read_bytes()).digest() == before
+          PY
+          objdump -p build/icon-test/JOTOFix-icon-test.exe > build/icon-test/resources.txt
+          grep -E 'Entry: ID: 0x0003e9,' build/icon-test/resources.txt
+          grep -E 'Entry: ID: 0x004e20,' build/icon-test/resources.txt
       - name: Test packaged executable outside MSYS2
         shell: pwsh
         run: |
           $env:PATH = "$env:SystemRoot\\System32;$env:SystemRoot"
           & .\\build\\engine\\JOTOFix.exe --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & .\\build\\engine\\JOTOFix.exe --internal-engine --list-engines
+          & .\build\engine\JOTOFix.exe --internal-engine --list-engines
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((Get-Item .\build\engine\JOTOFix.exe).VersionInfo.ProductName -ne "JOTOFix") { throw "Incorrect product metadata" }
+          & .\build\icon-test\JOTOFix-icon-test.exe --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Check documentation layout
         shell: bash
