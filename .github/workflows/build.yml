@@ -1,11 +1,6 @@
 name: Build JOTOFix
 
 on:
-  push:
-    branches:
-      - ci/linux-stone29-trace
-    paths:
-      - '.github/workflows/build.yml'
   workflow_dispatch:
     inputs:
       platform:
@@ -53,7 +48,7 @@ jobs:
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
   linux:
-    if: github.event_name == 'push' || inputs.platform == 'linux' || inputs.platform == 'both'
+    if: inputs.platform == 'linux' || inputs.platform == 'both'
     name: Linux x86_64 (SDL3)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -367,8 +362,6 @@ jobs:
             for (const artifact of current.filter(a => allowed.has(a.name) && !a.expired)) {
               const previous = await github.paginate(github.rest.actions.listArtifactsForRepo, {...params, name: artifact.name, per_page: 100});
               for (const old of previous) {
-                // Preserve the validated Windows baseline until the LTO trial is accepted.
-                if (old.id === 17178424873) continue;
                 if (old.id === artifact.id || old.expired || old.workflow_run?.head_branch !== context.ref.replace("refs/heads/", "") || old.workflow_run?.id === context.runId || !old.created_at || old.created_at >= artifact.created_at) continue;
                 try {
                   await github.rest.actions.deleteArtifact({...params, artifact_id: old.id});
