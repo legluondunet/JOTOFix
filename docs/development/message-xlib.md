@@ -86,3 +86,12 @@ progression after reload, negative response 0 on the final quit, and
 process exit status 0. The log cannot prove the visual progression was
 restored by itself; that requires the tester's confirmation. Do not
 distribute the original game data or personal save files.
+
+### Native Windows follow-up (2026-12-19)
+
+For build 46, the tester reported all requested checks working,
+including affirmative save and restoring actual progression. The supplied
+final-session log JOTOFix(20261219-144710).log records Message answer 0
+and clean exit code 0; the affirmative session log was not supplied.
+The corresponding affirmative save/reload regression on Linux build 47
+remains to be confirmed separately.
