@@ -85,6 +85,9 @@ state/
 
 The executable and original ISO are needed to start a fresh installation. The current Windows package is standalone apart from Windows system DLLs. All distributed documentation, license notices and build reports are grouped under docs/. The configuration, game files, saves and state directories are generated. Keep saves/ when updating. The root runtime-data/ directory and separate JOTOFixEngine executable are no longer required in either integrated build.
 
+The native file-dialog trial uses SDL 3.2+ (the player builds pin SDL 3.4.18). Open and Save use the Windows file chooser or the Linux desktop portal when available (SDL can use Zenity on Linux if the portal is unavailable). They start in the portable `saves/` directory and only accept files directly inside it; existing Director-prefixed `.txt` save names remain compatible. Save names without the original prefix/extension are normalized as before, with an explicit extra confirmation if normalization would replace a different existing file. Cancellation leaves saves untouched. The ScummVM file browser is no longer used by Director. Native interactive validation of this trial is pending.
+
+
 ## Development roadmap
 
 - [x] Linux native runtime, ISO installation and verification.
