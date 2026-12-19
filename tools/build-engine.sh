@@ -706,6 +706,15 @@ elif ! sed 's/\r$//' "$gui_patch" | git apply --reverse --check; then
     exit 1
 fi
 echo "JOTOFix dedicated GUI patch active: generic main menu and GUI dumper removed"
+# Start directly in the game, with no generic ScummVM splash.
+splash_patch="$root/engine/patches/0007-jotofix-remove-startup-splash.patch"
+if sed 's/\r$//' "$splash_patch" | git apply --check; then
+    sed 's/\r$//' "$splash_patch" | git apply
+elif ! sed 's/\r$//' "$splash_patch" | git apply --reverse --check; then
+    echo "JOTOFix splash removal patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix startup splash removed"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-2}"
@@ -1000,24 +1009,32 @@ elif replacement not in s:
     assert s.count(needle) == 1
     p.write_text(s.replace(needle, replacement))
 PY
-    # Use the icon from the user's own original game executable at runtime.
+    # Use the user's original icon locally. Never fall back to ScummVM branding.
     cp "$root/engine/jotofix-icon.inc" backends/platform/sdl/jotofix-icon.inc
-    python3 - "$platform" <<'PYICON'
+    python3 - "$platform" "$root/Cargo.toml" <<'PYICON'
 from pathlib import Path
+import re
 import sys
 p = Path("backends/platform/sdl/sdl-window.cpp")
 s = p.read_text()
-include = '#include "icons/scummvm.xpm"'
-if '#include "backends/platform/sdl/jotofix-icon.inc"' not in s:
-    assert s.count(include) == 1
-    s = s.replace(include, include + '\n#include "backends/platform/sdl/jotofix-icon.inc"')
+old_include = '#include "icons/scummvm.xpm"'
+new_include = '#include "backends/platform/sdl/jotofix-icon.inc"'
+marker = "// No generic ScummVM fallback icon in the dedicated player."
+if marker not in s:
+    assert s.count(old_include) == 1
+    s = s.replace(old_include, "" if new_include in s else new_include)
+    s = s.replace('_windowCaption("ScummVM")', '_windowCaption("JOTOFix")')
     entry = "void SdlWindow::setupIcon() {"
     assert s.count(entry) == 1
-    s = s.replace(entry, entry + """
+    start = s.index(entry)
+    end = s.index("\n}\n", start) + 2
+    assert "scummvm_icon" in s[start:end]
+    s = s[:start] + """void SdlWindow::setupIcon() {
+    // No generic ScummVM fallback icon in the dedicated player.
 #if SDL_VERSION_ATLEAST(3, 0, 0)
-    if (setupJotoOriginalIcon(_window))
-        return;
-#endif""")
+    setupJotoOriginalIcon(_window);
+#endif
+}""" + s[end:]
     p.write_text(s)
 if sys.argv[1] == "windows":
     p = Path("backends/platform/sdl/win32/win32-window.cpp")
@@ -1032,6 +1049,31 @@ if sys.argv[1] == "windows":
     if dispatch not in s:
         assert s.count(entry) == 1
         p.write_text(s.replace(entry, entry + dispatch))
+    # No copyrighted game art is included in CI. The user can personalize
+    # a local copy with the exact icon read from their own installed game.
+    p = Path("dists/scummvm.rc")
+    s = p.read_text()
+    for line in ('IDI_ICON               ICON    "icons/scummvm.ico"\n',
+                 'IDI_COUNT              ICON    "icons/count.ico"\n',
+                 'ID_GDF_XML             DATA    "dists/win32/scummvm.gdf.xml"\n'):
+        s = s.replace(line, "")
+    version = re.search(r'^version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"',
+                        Path(sys.argv[2]).read_text(), re.M).group(1)
+    numeric = version.replace(".", ",") + ",0"
+    s = s.replace("SCUMMVM_VER_MAJOR,SCUMMVM_VER_MINOR,SCUMMVM_VER_PATCH,0", numeric)
+    s = s.replace('SCUMMVM_VERSION "\\0"', f'"{version}\\0"')
+    for key, value in {
+        "Comments": "JOTOFix; derived from the ScummVM Director engine",
+        "CompanyName": "JOTOFix project",
+        "FileDescription": "JOTOFix - Jewels of the Oracle runtime",
+        "InternalName": "JOTOFix",
+        "OriginalFilename": "JOTOFix.exe",
+        "ProductName": "JOTOFix",
+    }.items():
+        pattern = rf'(^\s*VALUE "{key}", )"[^"]*"'
+        s, count = re.subn(pattern, lambda m: m.group(1) + f'"{value}\\0"', s, flags=re.M)
+        assert count == 1, key
+    p.write_text(s)
 PYICON
     # Cargo reports the platform-specific native dependencies of the staticlib.
     # Use a distinct target directory to avoid mixing standalone and integrated builds.
