@@ -696,6 +696,16 @@ for patch in "$root/engine/patches/0001-director-defer-reentrant-input.patch" \
     fi
     echo "JOTOFix Director patch active: $(basename "$patch")"
 done
+# Remove generic ScummVM menu and GUI dumping, but retain Director's
+# MacGUI, error dialogs and the native Message XObject for now.
+gui_patch="$root/engine/patches/0006-jotofix-remove-generic-menu-and-gui-dumper.patch"
+if sed 's/\r$//' "$gui_patch" | git apply --check; then
+    sed 's/\r$//' "$gui_patch" | git apply
+elif ! sed 's/\r$//' "$gui_patch" | git apply --reverse --check; then
+    echo "JOTOFix dedicated GUI patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix dedicated GUI patch active: generic main menu and GUI dumper removed"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-2}"
