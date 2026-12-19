@@ -626,3 +626,13 @@ answer 0 and exit code 0; the affirmative save/reload is user-reported.
 Builds 46 (native Windows and Wine) and 47 (native Linux) are the
 accepted platform references, subject to the remaining specific Linux
 save/reload regression test and exhaustive puzzle/edition coverage.
+
+### Build 47: native Linux save/reload follow-up
+
+The tester confirmed that affirmative saving and restoration of actual
+progression had already been tested successfully on native Linux. This
+closes the remaining platform-specific regression check for the size
+optimization phase. The affirmative test is user-confirmed; a separate
+positive-answer log was not supplied. Builds 46 (Windows native and Wine)
+and 47 (native Linux) are accepted for the tested reference edition and
+scenarios. Complete puzzle and other-edition coverage remains open.
