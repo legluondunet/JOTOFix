@@ -9,8 +9,8 @@ A dedicated native Jewels of the Oracle runtime derived from the GPL-3.0-or-late
 - Original JEWELS.EXE and original DLLs are read as game data, not executed.
 - Desktop fullscreen with the original 4:3 aspect ratio, with optional windowed mode.
 - Native save/load, save confirmation and clean shutdown validated in tested sessions. Native video and sound playback validated in tested sequences.
-- Windows 11: all ten functional checks passed on an earlier integrated build, including original icon, WASAPI audio, video, fullscreen, Alt+Tab, save/load and clean exit. The current smaller Windows build 46 is tested under Wine; repeat the functional checks on native Windows.
-- Linux build 47 is tested natively. Both player builds omit the optional graphical ImGui debugger while retaining normal diagnostic logs. Repeat an affirmative save and restore of progression on both current builds.
+- Windows 11: all requested functional checks passed on the current optimized build 46 according to the tester, including icon, audio/video, fullscreen, Alt+Tab, save/load and clean exit. Build 46 is also tested under Wine.
+- Linux build 47 is tested natively. Both player builds omit the optional graphical ImGui debugger while retaining normal diagnostic logs. An explicit affirmative save and restore regression test remains outstanding on Linux build 47.
 - Exhaustive puzzle and edition compatibility testing remains pending.
 
 The Director source revision is pinned in [engine/source.lock](engine/source.lock). The build fetches it into an ignored directory and builds only Director, retaining necessary shared ScummVM infrastructure. The integrated executable uses a separate process of itself for gameplay, preserving main-thread SDL initialization and logging. Six free engine resource files are embedded and restored automatically to a cache when missing or different. Linux still relies on compatible system libraries other than SDL. The current Windows x64 static development package has no third-party runtime DLLs; CI checks that only Windows system libraries are imported. See docs/linked-libraries.txt in the development artifact.
@@ -95,7 +95,8 @@ The executable and original ISO are needed to start a fresh installation. The cu
 - [x] Linux native SDL3 regression check in tested sessions.
 - [x] Eliminate bundled third-party Windows runtime DLLs in the current static build.
 - [x] Reduce player executable size, including disabling the optional graphical ImGui debugger in CI builds.
-- [ ] Repeat affirmative save/restore on Linux build 47 and Windows build 46; retest build 46 on native Windows 11.
+- [x] Native Windows 11 retest of optimized build 46, including user-confirmed save/restore.
+- [ ] Repeat affirmative save/restore on Linux build 47.
 - [ ] Dedicated game interface and further removal of generic engine infrastructure.
 - [ ] Complete puzzle and edition compatibility testing.
 
