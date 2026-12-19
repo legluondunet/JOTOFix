@@ -1,6 +1,11 @@
 name: Build JOTOFix
 
 on:
+  push:
+    branches:
+      - ci/jotofix-gui-trim
+    paths:
+      - '.github/workflows/build.yml'
   workflow_dispatch:
     inputs:
       platform:
@@ -48,7 +53,7 @@ jobs:
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
   linux:
-    if: inputs.platform == 'linux' || inputs.platform == 'both'
+    if: github.event_name == 'push' || inputs.platform == 'linux' || inputs.platform == 'both'
     name: Linux x86_64 (SDL3)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -144,6 +149,15 @@ jobs:
           # retaining an extra executable or changing the compiler options.
           nm -S --size-sort --radix=d --defined-only --demangle build/engine/JOTOFix \
             | awk '$3 == "t" || $3 == "T"' | tail -n 40 > build/engine/docs/largest-code-symbols.txt
+          # Record which generic GUI symbols survive the dedicated-player patch.
+          nm -C --defined-only build/engine/JOTOFix > "$RUNNER_TEMP/player-symbols.txt"
+          grep -E 'GUI::dumpAllDialogs|MainMenuDialog::|GUI::Launcher|GUI::GlobalOptionsDialog|GUI::SaveLoadChooser|GUI::MessageDialog|GUI::ThemeEngine' "$RUNNER_TEMP/player-symbols.txt" > build/engine/docs/remaining-gui-symbols.txt || true
+          for pattern in 'GUI::dumpAllDialogs' 'MainMenuDialog::' 'GUI::Launcher' 'GUI::GlobalOptionsDialog' 'GUI::SaveLoadChooser' 'GUI::MessageDialog' 'GUI::ThemeEngine'; do
+            printf '%s: %s\n' "$pattern" "$(grep -cF "$pattern" build/engine/docs/remaining-gui-symbols.txt || true)"
+          done
+          if grep -F 'GUI::dumpAllDialogs' build/engine/docs/remaining-gui-symbols.txt; then
+            echo "GUI dumper unexpectedly linked" >&2; exit 1
+          fi
           strip --strip-all build/engine/JOTOFix
           after=$(wc -c < build/engine/JOTOFix)
           printf 'unstripped_bytes=%s\nstripped_bytes=%s\n' "$before" "$after" | tee build/engine/docs/executable-size.txt
