@@ -715,18 +715,28 @@ elif ! sed 's/\r$//' "$splash_patch" | git apply --reverse --check; then
     exit 1
 fi
 echo "JOTOFix startup splash removed"
+# Route Director's save/load FileIO requests directly to the SDL3 desktop chooser.
+native_dialog_patch="$root/engine/patches/0008-jotofix-native-file-dialogs.patch"
+if sed 's/\r$//' "$native_dialog_patch" | git apply --check; then
+    sed 's/\r$//' "$native_dialog_patch" | git apply
+elif ! sed 's/\r$//' "$native_dialog_patch" | git apply --reverse --check; then
+    echo "JOTOFix native file dialog patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix native desktop file dialogs enabled"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
-sdl_major="${JOTOFIX_SDL_MAJOR:-2}"
+sdl_major="${JOTOFIX_SDL_MAJOR:-3}"
 sdl_options=()
 case "$sdl_major" in
-    2) ;;
     3)
-        pkg-config --exists sdl3
+        pkg-config --atleast-version=3.2.0 sdl3 || {
+            echo "JOTOFix native file dialogs require SDL 3.2.0 or newer" >&2; exit 1;
+        }
         echo "Building with SDL3 $(pkg-config --modversion sdl3)"
         sdl_options+=(--prefer-sdl3)
         ;;
-    *) echo "Unsupported SDL major version: $sdl_major" >&2; exit 1 ;;
+    *) echo "JOTOFix now requires SDL3 for native file dialogs (requested SDL$sdl_major)" >&2; exit 1 ;;
 esac
 # Opt-in Windows experiment: select static archives during configure probes
 # as well as final linking. pkgconf's private dependency flags are needed by
