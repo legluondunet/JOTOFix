@@ -1,0 +1,328 @@
+diff --git a/backends/platform/sdl/sdl.cpp b/backends/platform/sdl/sdl.cpp
+index 868d26e..012d3e8 100644
+--- a/backends/platform/sdl/sdl.cpp
++++ b/backends/platform/sdl/sdl.cpp
+@@ -24,6 +24,9 @@
+ 
+ #include "backends/platform/sdl/sdl.h"
+ #include "common/config-manager.h"
++#include "common/events.h"
++#include "common/fs.h"
++#include "common/savefile.h"
+ #include "gui/EventRecorder.h"
+ #include "common/taskbar.h"
+ #include "common/textconsole.h"
+@@ -74,6 +77,9 @@
+ 
+ #if SDL_VERSION_ATLEAST(3, 0, 0)
+ #include <SDL3/SDL_clipboard.h>
++#if SDL_VERSION_ATLEAST(3, 2, 0)
++#include <SDL3/SDL_dialog.h>
++#endif
+ #elif SDL_VERSION_ATLEAST(2, 0, 0)
+ #include <SDL_clipboard.h>
+ #endif
+@@ -857,6 +863,224 @@ void OSystem_SDL::messageBox(LogMessageType::Type type, const char *message) {
+ }
+ #endif
+ 
++#if SDL_VERSION_ATLEAST(3, 2, 0)
++namespace {
++
++// SDL may complete a file dialog on a worker thread. Copy its transient
++// result there, but do not touch Director or the save manager until the
++// engine thread has resumed.
++struct JotoDialogResult {
++	SDL_Mutex *mutex;
++	char *path;
++	char *error;
++	bool done;
++};
++
++static void SDLCALL jotoFileDialogCallback(void *userdata, const char *const *files, int) {
++	JotoDialogResult &result = *static_cast<JotoDialogResult *>(userdata);
++	SDL_LockMutex(result.mutex);
++	if (!files)
++		result.error = SDL_strdup(SDL_GetError());
++	else if (files[0]) {
++		result.path = SDL_strdup(files[0]);
++		if (!result.path)
++			result.error = SDL_strdup("Could not copy the selected path");
++	}
++	result.done = true;
++	SDL_UnlockMutex(result.mutex);
++}
++
++static Common::String jotoSaveName(Common::String name, const Common::String &prefix, const Common::String &suffix) {
++	if (!name.hasPrefixIgnoreCase(prefix))
++		name = prefix + name;
++	if (!name.hasSuffixIgnoreCase(suffix))
++		name += suffix;
++	return name;
++}
++
++static bool jotoSamePath(const Common::Path &a, const Common::Path &b) {
++#ifdef WIN32
++	return a.equalsIgnoreCase(b);
++#else
++	return a == b;
++#endif
++}
++
++static void jotoDialogNotice(SDL_Window *window, const char *message) {
++	SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "JOTOFix", message, window);
++}
++
++// The OS has only confirmed the path originally entered. If Director's
++// prefix/extension or its case-insensitive save cache maps that name to a
++// different existing file, explicitly confirm the actual destination.
++static bool jotoConfirmMappedOverwrite(SDL_Window *window, const Common::String &filename) {
++	const Common::String message = Common::String::format("Replace the existing save file %s?", filename.c_str());
++	const SDL_MessageBoxButtonData buttons[] = {
++		{SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Cancel"},
++		{0, 1, "Replace"}
++	};
++	const SDL_MessageBoxData data = {
++		SDL_MESSAGEBOX_WARNING, window, "JOTOFix", message.c_str(), 2, buttons, nullptr
++	};
++	int button = 0;
++	return SDL_ShowMessageBox(&data, &button) && button == 1;
++}
++
++} // namespace
++#endif
++
++Common::String OSystem_SDL::jotoChooseSaveFile(bool save, const Common::String &suggested,
++		const Common::String &title, const Common::String &prefix, const Common::String &suffix) {
++#if SDL_VERSION_ATLEAST(3, 2, 0)
++	const Common::Path saveDir = ConfMan.getPath("savepath").normalize();
++	if (saveDir.empty() || !Common::FSNode(saveDir).isDirectory()) {
++		warning("JOTOFix native file dialog: portable saves directory is unavailable");
++		return Common::String();
++	}
++
++	// Like Common::DialogManager, temporarily leave fullscreen to let the
++	// system chooser appear above the game, and discard its input on return.
++	const bool wasFullscreen = getFeatureState(OSystem::kFeatureFullscreenMode);
++	if (wasFullscreen) {
++		beginGFXTransaction();
++		setFeatureState(OSystem::kFeatureFullscreenMode, false);
++		endGFXTransaction();
++	}
++	SDL_Window *window = _window ? _window->getSDLWindow() : nullptr;
++
++	Common::String result;
++	Common::String initial = saveDir.toString(Common::Path::kNativeSeparator);
++	initial += Common::Path::kNativeSeparator;
++	if (save && !suggested.empty()) {
++		// Director may supply a DOS or classic Mac path rather than a basename.
++		Common::String name = suggested;
++		for (uint i = 0; i < suggested.size(); ++i) {
++			if (suggested[i] == '/' || suggested[i] == '\\' || suggested[i] == ':')
++				name = suggested.substr(i + 1);
++		}
++		if (!name.empty())
++			initial += jotoSaveName(name, prefix, suffix);
++	}
++
++	SDL_DialogFileFilter filter = {"TXT", "txt"};
++	debug("JOTOFix native file dialog: %s", save ? "save" : "open");
++	for (;;) {
++		JotoDialogResult state = {SDL_CreateMutex(), nullptr, nullptr, false};
++		SDL_PropertiesID props = SDL_CreateProperties();
++		if (!state.mutex || !props ||
++				!SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_FILTERS_POINTER, &filter) ||
++				!SDL_SetNumberProperty(props, SDL_PROP_FILE_DIALOG_NFILTERS_NUMBER, 1) ||
++				(window && !SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_WINDOW_POINTER, window)) ||
++				!SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_LOCATION_STRING, initial.c_str()) ||
++				(!title.empty() && !SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_TITLE_STRING, title.c_str()))) {
++			warning("JOTOFix native file dialog: %s", SDL_GetError());
++			SDL_DestroyProperties(props);
++			SDL_DestroyMutex(state.mutex);
++			break;
++		}
++
++		SDL_ShowFileDialogWithProperties(save ? SDL_FILEDIALOG_SAVEFILE : SDL_FILEDIALOG_OPENFILE,
++				jotoFileDialogCallback, &state, props);
++
++		// SDL needs a running event pump for the Linux desktop portal. FileIO
++		// itself is synchronous: do not advance the game while waiting.
++		for (;;) {
++			SDL_LockMutex(state.mutex);
++			const bool done = state.done;
++			SDL_UnlockMutex(state.mutex);
++			if (done)
++				break;
++			SDL_PumpEvents();
++			SDL_Delay(10);
++		}
++		SDL_DestroyProperties(props);
++		SDL_DestroyMutex(state.mutex);
++		if (state.error) {
++			warning("JOTOFix native file dialog: %s", state.error);
++			SDL_free(state.error);
++			jotoDialogNotice(window, "The desktop file chooser could not be opened.");
++			SDL_free(state.path);
++			break;
++		}
++		if (!state.path) {
++			debug("JOTOFix native file dialog: cancelled");
++			break;
++		}
++		Common::String selected(state.path);
++		SDL_free(state.path);
++#ifdef WIN32
++		// SDL's Windows chooser normally uses backslashes, but accept either
++		// separator before constructing a Common::Path.
++		for (uint i = 0; i < selected.size(); ++i)
++			if (selected[i] == '/')
++				selected.setChar('\\', i);
++#endif
++		const Common::Path chosen = Common::Path(selected, Common::Path::kNativeSeparator).normalize();
++		if (!jotoSamePath(chosen.getParent().normalize(), saveDir)) {
++			jotoDialogNotice(window, "Please choose a file directly inside the game's saves folder.");
++			continue;
++		}
++
++		const Common::String name = chosen.baseName();
++		if (name.empty() || Common::FSNode(chosen).isDirectory()) {
++			jotoDialogNotice(window, "Please choose a save file, not a folder.");
++			continue;
++		}
++
++		// Rescan so files copied into the portable folder since startup are
++		// available. JOTOFix is built without cloud-synchronised (locked) saves.
++		Common::StringArray unlocked;
++		getSavefileManager()->updateSavefilesList(unlocked);
++		const Common::StringArray existing = getSavefileManager()->listSavefiles(prefix + "*" + suffix);
++		if (!save) {
++			bool found = false;
++			for (const auto &file : existing) {
++				if (jotoSamePath(Common::Path(file), Common::Path(name))) {
++					result = file;
++					found = true;
++					break;
++				}
++			}
++			if (!found) {
++				jotoDialogNotice(window, "Please select an existing JOTOFix save file.");
++				continue;
++			}
++		} else {
++			Common::String actual = jotoSaveName(name, prefix, suffix);
++			for (const auto &file : existing) {
++				if (file.equalsIgnoreCase(actual)) {
++					actual = file;
++					break;
++				}
++			}
++			const Common::Path destination = saveDir.appendComponent(actual);
++			const Common::FSNode destinationNode(destination);
++			if (destinationNode.isDirectory()) {
++				jotoDialogNotice(window, "The save filename belongs to a folder. Please choose another name.");
++				continue;
++			}
++			if (destinationNode.exists() && !jotoSamePath(destination, chosen) &&
++					!jotoConfirmMappedOverwrite(window, actual))
++				continue;
++			result = actual;
++		}
++		debug("JOTOFix native file dialog: selected %s", result.c_str());
++		break;
++	}
++
++	getEventManager()->getEventDispatcher()->clearEvents();
++	if (wasFullscreen) {
++		beginGFXTransaction();
++		setFeatureState(OSystem::kFeatureFullscreenMode, true);
++		endGFXTransaction();
++	}
++	return result;
++#else
++	warning("JOTOFix native file dialog requires SDL 3.2 or newer");
++	return Common::String();
++#endif
++}
++
+ #if SDL_VERSION_ATLEAST(2, 0, 14)
+ bool OSystem_SDL::openUrl(const Common::String &url) {
+ #if SDL_VERSION_ATLEAST(3, 0, 0)
+diff --git a/backends/platform/sdl/sdl.h b/backends/platform/sdl/sdl.h
+index 4d01df9..fb75cdb 100644
+--- a/backends/platform/sdl/sdl.h
++++ b/backends/platform/sdl/sdl.h
+@@ -86,6 +86,9 @@ public:
+ 	bool openUrl(const Common::String &url) override;
+ #endif
+ 
++	Common::String jotoChooseSaveFile(bool save, const Common::String &suggested,
++			const Common::String &title, const Common::String &prefix, const Common::String &suffix) override;
++
+ 	void setWindowCaption(const Common::U32String &caption) override;
+ 	void addSysArchivesToSearchSet(Common::SearchSet &s, int priority = 0) override;
+ 	Common::MutexInternal *createMutex() override;
+diff --git a/common/system.h b/common/system.h
+index 3aa1449..9c6807e 100644
+--- a/common/system.h
++++ b/common/system.h
+@@ -1964,6 +1964,14 @@ public:
+ 	 */
+ 	virtual void messageBox(LogMessageType::Type type, const char *message) {}
+ 
++	// JOTOFix: native desktop chooser for Director's portable save files.
++	// An empty result means cancellation or a backend that cannot show it.
++	virtual Common::String jotoChooseSaveFile(bool save, const Common::String &suggested,
++			const Common::String &title, const Common::String &prefix, const Common::String &suffix) {
++		return Common::String();
++	}
++
++
+ 	/**
+ 	 * Open the log file in a way that allows the user to review it,
+ 	 * and possibly email it (or parts of it) to the ScummVM team,
+diff --git a/engines/director/util.cpp b/engines/director/util.cpp
+index c4fa2d0..f7f1dbd 100644
+--- a/engines/director/util.cpp
++++ b/engines/director/util.cpp
+@@ -33,7 +33,6 @@
+ 
+ #include "director/types.h"
+ #include "graphics/macgui/macwindowmanager.h"
+-#include "gui/filebrowser-dialog.h"
+ 
+ #include "director/director.h"
+ #include "director/movie.h"
+@@ -994,28 +993,11 @@ Common::Path findAudioPath(const Common::String &path, bool currentFolder, bool
+ }
+ 
+ Common::String getFileNameFromModal(bool save, const Common::String &suggested, const Common::String &title, const char *ext) {
+-	Common::String prefix = savePrefix();
+-	Common::String mask = prefix + "*";
+-	if (ext) {
+-		mask += ".";
+-		mask += ext;
+-
+-		/*
+-		 The file browser dialog and the save system forces a .txt file extension.
+-		 To support other file extensions we need to add .txt to the end if the file extension is different.
+-		*/
+-		if (strncmp(ext, "txt", 3) != 0) {
+-			mask += ".txt";
+-		}
+-	}
+-	GUI::FileBrowserDialog browser(title.c_str(), "txt", save ? GUI::kFBModeSave : GUI::kFBModeLoad, mask.c_str(), suggested.c_str());
+-	if (browser.runModal() <= 0) {
+-		return Common::String();
+-	}
+-	Common::String result = browser.getResult();
+-	if (!result.empty() && !result.hasPrefixIgnoreCase(prefix))
+-		result = prefix + result;
+-	return result;
++	// Keep the filename contract used by FileIO and the existing save archive.
++	Common::String suffix = ".txt";
++	if (ext && strncmp(ext, "txt", 3) != 0)
++		suffix = Common::String(".") + ext + ".txt";
++	return g_system->jotoChooseSaveFile(save, suggested, title, savePrefix(), suffix);
+ }
+ 
+ Common::String savePrefix() {
