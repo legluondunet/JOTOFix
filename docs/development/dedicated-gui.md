@@ -62,3 +62,54 @@ not by itself a gameplay failure. This trial compiles Linux only.
    text rendering facilities, as well as GPL notices.
 3. Remove theme/translation/icon assets only after their last consumer
    is gone and the original game menus, dialogs and fonts are retested.
+
+## Build 48: Linux CI results
+
+Revision 980294dfeffe0d2ecd38e5393539f3030b74efa7, run 50514891985:
+20 standalone and 22 integrated tests passed. Stripped executable
+22,663,792 bytes, down 524,544 bytes (2.26%) from build 47. Archive
+15,840,144 bytes, down 213,854 bytes (1.33%). Symbol audit: no
+dumpAllDialogs, MainMenuDialog, GUI::Launcher, GUI::GlobalOptionsDialog
+or GUI::SaveLoadChooser symbols survived; 15 GUI::MessageDialog and
+53 GUI::ThemeEngine symbols remain. Native gameplay test is still pending.
+
+## Trial 2: startup identity and original icon
+
+Remove the generic splash, delay and logo bitmap rather than covering
+them with a new image. Preserve Director, game assets, backend and sound
+mixing, SDL3 output and native game startup movies. Attribution remains in
+README, COPYRIGHT and COPYING; no upstream copyright notices are removed.
+
+The existing SDL3 window icon loader reads the installed user's
+game/jewels.exe, resource 1, 32x32 in the validated French edition.
+It does not execute the legacy binary. Remove the generic ScummVM icon
+fallback and initial window caption. Windows PE version metadata describes
+JOTOFix and retains legacy copyright notices, but the public artifact
+contains no copied original game art or ScummVM icon resource.
+
+For Windows file icons, use the local Python 3 standard-library tool
+personalize-windows-icon.py (included under docs/ in Windows artifacts):
+from the portable directory after installation, run
+
+    py -3 docs/personalize-windows-icon.py --player JOTOFix.exe --output JOTOFix-icon.exe
+
+It reads the original Win16 NE icon resource group from game/jewels.exe
+and changes resources only in a new copy, never overwriting the player.
+The original file remains available and the copy shares game/, saves/
+and state/. If desired, with the player closed, rename the original
+as a backup and the personalized copy to JOTOFix.exe. To export ICO
+alone on either OS, use --ico jewels.ico. The output must remain beside
+the original player. The game icon is sourced locally; no original
+art is committed or included in the public CI artifact. The test
+fixtures are synthetic, not original game images. Python is required
+only for the optional local file-icon personalization.
+
+SDL3 is the platform backend (display/presentation, sound output,
+input/controller support). Retain the proven Director playback,
+audio mixer and original MOV/CMV decoders; SDL3 is not a replacement
+for those media-format decoders.
+
+Acceptance: no orange ScummVM screen or ScummVM window caption, original
+game movies/audio/menus unaffected, existing save confirmation unchanged,
+game icon loaded for the window. Verify the optional local personalized
+EXE has the correct icon and still runs, without changing the original.
