@@ -46,3 +46,23 @@ All ten checks passed on revision 6ef77ef. Both Linux and Windows CI builds
 passed (workflow 49249625138). Linux in-game regression testing of the new
 SDL3 audio and icon changes remains pending; Windows tests do not establish
 complete puzzle compatibility or that all non-system DLLs can be eliminated.
+
+## Current optimized Windows player (build 46, 2026-12-19)
+
+Revision f44d6de0cd32b76fe32d9f863fd9f6583b9711bb, workflow
+50194010116, Windows job rerun 155814269329. The original artifact
+expired and only the Windows job was rebuilt, without source changes.
+The replacement Windows x64 static artifact was 18,729,197 bytes; no third-party
+runtime DLLs are required.
+
+The tester confirmed that all requested native Windows checks passed,
+including installation, gameplay, audio/video, Alt+Tab, saving with
+Yes, restoring progression and closing with No. The supplied final
+session log JOTOFix(20261219-144710).log confirms the revision, a native
+Windows path, 187 verified game files, six cached embedded resources,
+original icon, PS4 controller, WASAPI stream startup, navigation,
+Message answer 0 and clean exit code 0. No fatal error was recorded.
+The affirmative save/reload outcome is tester-confirmed rather than
+independently demonstrated by the supplied final log; the first
+session's affirmative-answer log is not available here. This validates
+the tested Windows use cases, not exhaustive puzzle/edition coverage.
