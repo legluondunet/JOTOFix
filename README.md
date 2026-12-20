@@ -80,6 +80,9 @@ game/
 saves/
 state/
   director.ini
+  JOTOFix.png
+  JOTOFix.ico
+  oracle-icon.rgba
   runtime-data/
 ```
 
@@ -87,6 +90,14 @@ The executable and original ISO are needed to start a fresh installation. The cu
 
 The native file-dialog trial uses SDL 3.2+ (the player builds pin SDL 3.4.18). Open and Save use the Windows file chooser or the Linux desktop portal when available (SDL can use Zenity on Linux if the portal is unavailable). They start in the portable `saves/` directory and only accept files directly inside it; existing Director-prefixed `.txt` save names remain compatible. Save names without the original prefix/extension are normalized as before, with an explicit extra confirmation if normalization would replace a different existing file. Cancellation leaves saves untouched. The ScummVM file browser is no longer used by Director. Native interactive validation of this trial is pending.
 
+
+## Oracle icon
+
+No original game bitmap is shipped inside the public executable or in the repository. During installation and subsequent launch, JOTOFix extracts the 73 × 42 pixel gold Oracle face from `game/cipher/shared.dxr` (Director cast member 1000, "About BOX", palette 999) and centers it on a transparent 80 × 80 canvas. SDL3 uses this local artwork as the window icon. The portable state directory contains `JOTOFix.png` (for desktop launchers), `JOTOFix.ico` (16, 24, 32, 48, 64, 128 and 256 pixel sizes), and the native RGBA cache. It never stretches the source image or ships original artwork in CI.
+
+Use `JOTOFix --extract-icon` (Windows: `.\\JOTOFix.exe --extract-icon`) to regenerate the icon files without starting the game.
+
+**Windows Explorer:** once the original game has been installed, run `.\\JOTOFix.exe --personalize-icon` from PowerShell in the portable folder. It creates a sibling `JOTOFix-Oracle.exe` with the original Oracle icon embedded in its local PE resources, using only Windows system APIs. It does not need Python, never overwrites an existing destination, and leaves the running public executable unchanged. Test the new executable, then you can replace the original by renaming it after closing both processes. For a future update, copy the new public executable over your old player and repeat personalization. On Linux an ELF executable has no equivalent Windows icon resource; set the desktop launcher icon to `state/JOTOFix.png`.
 
 ## Development roadmap
 
