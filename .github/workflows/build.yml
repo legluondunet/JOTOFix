@@ -302,8 +302,15 @@ jobs:
             cp build/engine/JOTOFix.exe build/windows-debug/JOTOFix.exe
             printf '%s\n' "$JOTOFIX_BUILD_REVISION" > build/windows-debug/docs/revision.txt
           fi
-          # Audit the shared translucent save and message overlays before stripping; LTO may inline the dialogs.
+          # Audit both dedicated overlays and the remaining fallback GUI code before stripping.
           nm -C --defined-only build/engine/JOTOFix.exe > build/player-symbols.txt
+          grep -E 'GUI::dumpAllDialogs|MainMenuDialog::|GUI::Launcher|GUI::GlobalOptionsDialog|GUI::SaveLoadChooser|GUI::FileBrowserDialog|GUI::MessageDialog|GUI::ThemeEngine' build/player-symbols.txt > build/engine/docs/remaining-gui-symbols.txt || true
+          for pattern in 'GUI::dumpAllDialogs' 'MainMenuDialog::' 'GUI::Launcher' 'GUI::GlobalOptionsDialog' 'GUI::SaveLoadChooser' 'GUI::FileBrowserDialog' 'GUI::MessageDialog' 'GUI::ThemeEngine'; do
+            printf '%s: %s\n' "$pattern" "$(grep -cF "$pattern" build/engine/docs/remaining-gui-symbols.txt || true)"
+          done
+          if grep -F 'GUI::dumpAllDialogs' build/engine/docs/remaining-gui-symbols.txt; then
+            echo "GUI dumper unexpectedly linked" >&2; exit 1
+          fi
           grep -E 'Director::(JotoSaveDialog::|getFileNameFromModal)|Joto::(MessagePanel::|Overlay::)' build/player-symbols.txt > build/engine/docs/in-game-file-dialog-symbols.txt || true
           objdump -h build/engine/JOTOFix.exe > build/engine/docs/sections-before-strip.txt
           before=$(wc -c < build/engine/JOTOFix.exe)
