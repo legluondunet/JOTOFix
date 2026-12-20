@@ -160,11 +160,7 @@ jobs:
           if grep -F 'GUI::dumpAllDialogs' build/engine/docs/remaining-gui-symbols.txt; then
             echo "GUI dumper unexpectedly linked" >&2; exit 1
           fi
-          grep -F 'OSystem_SDL::jotoChooseSaveFile' "$RUNNER_TEMP/player-symbols.txt" > build/engine/docs/native-file-dialog-symbols.txt
-          grep -F 'SDL_ShowFileDialogWithProperties' "$RUNNER_TEMP/player-symbols.txt" >> build/engine/docs/native-file-dialog-symbols.txt
-          if grep -F 'GUI::FileBrowserDialog::' "$RUNNER_TEMP/player-symbols.txt"; then
-            echo "::warning::Generic file browser symbols remain linked; native Director chooser symbols verified separately"
-          fi
+          grep -F 'GUI::FileBrowserDialog::' "$RUNNER_TEMP/player-symbols.txt" > build/engine/docs/in-game-file-dialog-symbols.txt
           strip --strip-all build/engine/JOTOFix
           after=$(wc -c < build/engine/JOTOFix)
           printf 'unstripped_bytes=%s\nstripped_bytes=%s\n' "$before" "$after" | tee build/engine/docs/executable-size.txt
@@ -306,15 +302,9 @@ jobs:
             cp build/engine/JOTOFix.exe build/windows-debug/JOTOFix.exe
             printf '%s\n' "$JOTOFIX_BUILD_REVISION" > build/windows-debug/docs/revision.txt
           fi
-          # Verify the Director path is linked to SDL's native file chooser,
-          # not to the old ScummVM FileBrowserDialog, before stripping.
+          # Retain the integrated chooser for controller-only gameplay.
           nm -C --defined-only build/engine/JOTOFix.exe > build/player-symbols.txt
-          grep -F 'OSystem_SDL::jotoChooseSaveFile' build/player-symbols.txt > build/engine/docs/native-file-dialog-symbols.txt
-          grep -F 'SDL_ShowFileDialogWithProperties' build/player-symbols.txt >> build/engine/docs/native-file-dialog-symbols.txt
-          if grep -F 'GUI::FileBrowserDialog::' build/player-symbols.txt; then
-            echo "::warning::Generic file browser symbols remain linked; native Director chooser symbols verified separately"
-          fi
-          cat build/engine/docs/native-file-dialog-symbols.txt
+          grep -F 'GUI::FileBrowserDialog::' build/player-symbols.txt > build/engine/docs/in-game-file-dialog-symbols.txt
           objdump -h build/engine/JOTOFix.exe > build/engine/docs/sections-before-strip.txt
           before=$(wc -c < build/engine/JOTOFix.exe)
           strip --strip-all build/engine/JOTOFix.exe
