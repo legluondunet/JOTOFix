@@ -742,6 +742,15 @@ elif ! sed 's/\r$//' "$message_ui_patch" | git apply --reverse --check; then
     exit 1
 fi
 echo "JOTOFix shared translucent save and message interface active"
+# Keep only the compiled diagnostic theme; omit external launcher themes and icons.
+theme_trim_patch="$root/engine/patches/0012-jotofix-remove-external-gui-themes.patch"
+if sed 's/\r$//' "$theme_trim_patch" | git apply --check; then
+    sed 's/\r$//' "$theme_trim_patch" | git apply
+elif ! sed 's/\r$//' "$theme_trim_patch" | git apply --reverse --check; then
+    echo "JOTOFix GUI resource trim patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix external ScummVM GUI themes and launcher icons removed"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-3}"
@@ -786,6 +795,9 @@ DWP=false ./configure "${sdl_options[@]}" "${imgui_options[@]}" --disable-all-en
     --disable-cloud --disable-libcurl --disable-eventrecorder --disable-tts \
     --disable-mt32emu --disable-lua --disable-nuked-opl --disable-discord \
     --disable-sdlnet --enable-debug --enable-optimizations
+if grep -Eq '^#define[[:space:]]+DISABLE_GUI_BUILTIN_THEME([[:space:]]|$)' config.h; then
+    echo "JOTOFix requires the compiled diagnostic theme after removing external themes" >&2; exit 1
+fi
 if [[ "${JOTOFIX_DISABLE_IMGUI:-0}" == 1 ]]; then
     if grep -Eq '^#define[[:space:]]+USE_IMGUI([[:space:]]|$)' config.h; then
         echo "ImGui unexpectedly enabled" >&2; exit 1
@@ -878,7 +890,7 @@ JOTO_LTO_FLAGS
         ;;
     *) echo "Invalid JOTOFIX_CPP_LTO value" >&2; exit 1 ;;
 esac
-# Opt-in removal of duplicate Win32 resources. Keep all six Rust assets
+# Opt-in removal of duplicate Win32 resources. Keep the four Rust assets
 # and their cache restoration unchanged, along with PE metadata and icons.
 case "${JOTOFIX_TRIM_WIN_RESOURCES:-0}" in
     0) ;;
@@ -895,11 +907,11 @@ case "${JOTOFIX_TRIM_WIN_RESOURCES:-0}" in
 from pathlib import Path
 import re
 
-# Six assets are restored by the launcher; CJK fonts are omitted as on Linux.
+# Four assets are restored by the launcher; CJK fonts are omitted as on Linux.
 rc = Path("dists/scummvm.rc")
 data = Path("dists/engine-data")
 for file, names in [
-    (rc, ["scummremastered.zip", "gui-icons.dat", "translations.dat"]),
+    (rc, ["translations.dat"]),
     (data / "engine_data_core.mk", ["classicmacfonts.dat", "macgui.dat"]),
     (data / "engine_data.mk", ["fonts.dat"]),
     (data / "engine_data_big.mk", ["fonts-cjk.dat"]),
@@ -1141,7 +1153,7 @@ if [[ "$integrated" != 1 ]]; then
     mkdir -p "$root/build/engine/runtime-data"
     cp dists/engine-data/classicmacfonts.dat dists/engine-data/macgui.dat \
        dists/engine-data/fonts.dat \
-       gui/themes/translations.dat gui/themes/gui-icons.dat gui/themes/scummremastered.zip \
+       gui/themes/translations.dat \
        "$root/build/engine/runtime-data/"
 fi
 # Verify that the development executable still starts after packaging.
