@@ -109,6 +109,8 @@ jobs:
           cp engine/source.lock README.md build/engine/docs/
           ldd build/engine/JOTOFix | tee build/engine/docs/linked-libraries.txt
           if grep -F 'not found' build/engine/docs/linked-libraries.txt; then exit 1; fi
+      - name: Test local Oracle icon extraction with synthetic Director resources
+        run: python3 tools/test-oracle-icon.py build/engine/JOTOFix build/oracle-icon-test
           if [[ "$JOTOFIX_SDL_MAJOR" == 3 ]]; then
             if grep -Ei 'libSDL[23]' build/engine/docs/linked-libraries.txt; then
               echo "SDL3 must be linked statically" >&2
@@ -294,7 +296,6 @@ jobs:
           mkdir -p build/engine/docs
           cp engine/source.lock README.md build/engine/docs/
           cp build/sdl-source/LICENSE.txt build/engine/docs/SDL3-LICENSE.txt
-          cp tools/personalize-windows-icon.py build/engine/docs/
           printf 'SDL 3.4.18\ncommit=829a65d769d935c4852f8159e964312c0957260a\nlinkage=static\n' > build/engine/docs/SDL-version.txt
       - name: Separate Windows debugging information from runtime
         shell: msys2 {0}
@@ -338,30 +339,19 @@ jobs:
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
           du -ah build/engine | sort -hr | head -n 15 || true
-      - name: Test local original-icon extraction and PE personalization
+      - name: Test local Oracle icon extraction and native PE personalization
         shell: msys2 {0}
         run: |
           set -euo pipefail
-          python3 tools/test-personalize-windows-icon.py
           if grep -E '^[[:xdigit:]]+   Entry: ID: 0x00000[3e],' build/engine/docs/pe-resources.txt; then
             echo "Unexpected embedded icon in public player" >&2; exit 1
           fi
-          mkdir -p build/icon-test
-          python3 - <<'PY'
-          import hashlib
-          import runpy
-          from pathlib import Path
-          ns = runpy.run_path("tools/test-personalize-windows-icon.py")
-          tool = ns["icon_tool"]
-          entries, source = tool.select_icons(ns["fixture"]()[0])
-          original = Path("build/engine/JOTOFix.exe")
-          before = hashlib.sha256(original.read_bytes()).digest()
-          tool.personalize(original, Path("build/icon-test/JOTOFix-icon-test.exe"), entries)
-          assert hashlib.sha256(original.read_bytes()).digest() == before
-          PY
-          objdump -p build/icon-test/JOTOFix-icon-test.exe > build/icon-test/resources.txt
+          python3 tools/test-oracle-icon.py build/engine/JOTOFix.exe build/icon-test
+          objdump -p build/icon-test/JOTOFix-Oracle.exe > build/icon-test/resources.txt
           grep -E 'Entry: ID: 0x0003e9,' build/icon-test/resources.txt
-          grep -E 'Entry: ID: 0x004e20,' build/icon-test/resources.txt
+          for id in 004e20 004e21 004e22 004e23 004e24 004e25 004e26; do
+            grep -E "Entry: ID: 0x${id}," build/icon-test/resources.txt
+          done
       - name: Test packaged executable outside MSYS2
         shell: pwsh
         run: |
@@ -371,7 +361,7 @@ jobs:
           & .\build\engine\JOTOFix.exe --internal-engine --list-engines
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ((Get-Item .\build\engine\JOTOFix.exe).VersionInfo.ProductName -ne "JOTOFix") { throw "Incorrect product metadata" }
-          & .\build\icon-test\JOTOFix-icon-test.exe --version
+          & .\build\icon-test\JOTOFix-Oracle.exe --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Check documentation layout
         shell: bash
