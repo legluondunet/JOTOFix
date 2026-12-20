@@ -98,6 +98,9 @@ pub fn install(path: &Path, dry_run: bool) -> io::Result<()> {
     }
     println!("\nresult=install_ok\ninstall_path={}", game.display());
     println!("Original NE files are retained as data, not executed.");
+    if let Err(error) = crate::oracle_icon::prepare(&game, &root.join("state")) {
+        eprintln!("JOTOFix: {error}; icon extraction is optional");
+    }
     Ok(())
 }
 
