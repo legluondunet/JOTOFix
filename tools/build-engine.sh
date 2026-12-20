@@ -724,6 +724,15 @@ elif ! sed 's/\r$//' "$controller_patch" | git apply --reverse --check; then
     exit 1
 fi
 echo "JOTOFix controller save overlay and Stone 29 input patch active"
+# Use a translucent, monochrome panel above the current game frame.
+overlay_patch="$root/engine/patches/0010-jotofix-translucent-save-panels.patch"
+if sed 's/\r$//' "$overlay_patch" | git apply --check; then
+    sed 's/\r$//' "$overlay_patch" | git apply
+elif ! sed 's/\r$//' "$overlay_patch" | git apply --reverse --check; then
+    echo "JOTOFix translucent save panel patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix translucent save panels active"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-3}"
