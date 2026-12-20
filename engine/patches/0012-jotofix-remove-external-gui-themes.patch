@@ -1,0 +1,70 @@
+diff --git a/dists/scummvm.rc b/dists/scummvm.rc
+index 5eb7102..fa1cb60 100644
+--- a/dists/scummvm.rc
++++ b/dists/scummvm.rc
+@@ -20,11 +20,6 @@ IDI_COUNT              ICON    "icons/count.ico"
+ 
+ ID_GDF_XML             DATA    "dists/win32/scummvm.gdf.xml"
+ 
+-scummclassic.zip       FILE    "gui/themes/scummclassic.zip"
+-scummmodern.zip        FILE    "gui/themes/scummmodern.zip"
+-scummremastered.zip    FILE    "gui/themes/scummremastered.zip"
+-residualvm.zip         FILE    "gui/themes/residualvm.zip"
+-gui-icons.dat          FILE    "gui/themes/gui-icons.dat"
+ shaders.dat            FILE    "gui/themes/shaders.dat"
+ 
+ #include "dists/scummvm_rc_engine_data_core.rh"
+diff --git a/gui/gui-manager.cpp b/gui/gui-manager.cpp
+index 550d10d..e0bca95 100644
+--- a/gui/gui-manager.cpp
++++ b/gui/gui-manager.cpp
+@@ -88,23 +88,14 @@ GuiManager::GuiManager() : CommandSender(nullptr), _redrawStatus(kRedrawDisabled
+ #endif // USE_TRANSLATION
+ 
+ 	initTextToSpeech();
+-	initIconsSet();
+-	_iconsSetChanged = false;
+-
+-	ConfMan.registerDefault("gui_theme", "scummremastered");
+-	Common::String themefile(ConfMan.get("gui_theme"));
+ 
++	// JOTOFix's game overlays do not need any external launcher theme.
++	// Keep the compiled classic theme only for exceptional GUI diagnostics.
++	ConfMan.registerDefault("gui_theme", "builtin");
+ 	ConfMan.registerDefault("gui_renderer", ThemeEngine::findModeConfigName(ThemeEngine::_defaultRendererMode));
+ 	ThemeEngine::GraphicsMode gfxMode = (ThemeEngine::GraphicsMode)ThemeEngine::findMode(ConfMan.get("gui_renderer"));
+-
+-	// Try to load the theme
+-	if (!loadNewTheme(themefile, gfxMode)) {
+-		// Loading the theme failed, try to load the built-in theme
+-		if (!loadNewTheme("builtin", gfxMode)) {
+-			// Loading the built-in theme failed as well. Bail out
+-			error("Failed to load any GUI theme, aborting");
+-		}
+-	}
++	if (!loadNewTheme("builtin", gfxMode))
++		error("Failed to load the built-in diagnostic theme");
+ 
+ #ifdef ENABLE_EVENTRECORDER
+ 	g_eventRec.releaseRecording();
+@@ -117,17 +108,11 @@ GuiManager::~GuiManager() {
+ }
+ 
+ void GuiManager::initIconsSet() {
++	// JOTOFix has no generic game launcher or downloadable icon catalog.
++	// Do not search old cache folders or platform resource archives for it.
+ 	Common::StackLock lock(_iconsMutex);
+-
+ 	_iconsSet.clear();
+-#ifdef EMSCRIPTEN
+-	Common::Path iconsPath = ConfMan.getPath("iconspath");
+-	_iconsSet = Common::SearchSet();
+-	_iconsSet.addDirectory("gui-icons/", iconsPath, 0, 3, false);
+-	_iconsSetChanged = true;
+-#else
+-	_iconsSetChanged = Common::generateZipSet(_iconsSet, "gui-icons.dat", "gui-icons*.dat");
+-#endif
++	_iconsSetChanged = false;
+ }
+ 
+ void GuiManager::computeScaleFactor() {
