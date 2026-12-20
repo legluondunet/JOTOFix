@@ -1,5 +1,5 @@
 //! Free engine assets embedded at build time from the pinned Director checkout.
-//! Cache only the six named resources inside state/, never original CD data.
+//! Cache only the four named resources inside state/, never original CD data.
 use std::borrow::Cow;
 use std::fs::{self, OpenOptions};
 use std::os::raw::{c_int, c_ulong};
@@ -12,8 +12,6 @@ const ASSETS: &[(&str, &[u8])] = &[
     ("macgui.dat", include_bytes!(concat!(env!("JOTOFIX_ENGINE_SOURCE"), "/dists/engine-data/macgui.dat"))),
     ("fonts.dat", include_bytes!(concat!(env!("JOTOFIX_ENGINE_SOURCE"), "/dists/engine-data/fonts.dat"))),
     ("translations.dat", include_bytes!(env!("JOTOFIX_PACKED_TRANSLATIONS"))),
-    ("gui-icons.dat", include_bytes!(concat!(env!("JOTOFIX_ENGINE_SOURCE"), "/gui/themes/gui-icons.dat"))),
-    ("scummremastered.zip", include_bytes!(concat!(env!("JOTOFIX_ENGINE_SOURCE"), "/gui/themes/scummremastered.zip"))),
 ];
 
 // The Director runtime already links zlib. c_ulong matches its ABI on
@@ -138,7 +136,10 @@ mod tests {
     fn embedded_assets_are_restored_and_repaired() {
         let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let dir = std::env::temp_dir().join(format!("jotofix-assets-{}-{nonce}", std::process::id()));
+        assert_eq!(ASSETS.len(), 4);
         assert_eq!(prepare(&dir).unwrap(), ASSETS.len());
+        assert!(!dir.join("gui-icons.dat").exists());
+        assert!(!dir.join("scummremastered.zip").exists());
         for &(name, bytes) in ASSETS {
             assert!(!bytes.is_empty());
             let expected = asset_bytes(name, bytes).unwrap();
@@ -149,6 +150,12 @@ mod tests {
         fs::write(dir.join("translations.dat"), b"broken translations").unwrap();
         assert_eq!(prepare(&dir).unwrap(), 2);
         assert_eq!(prepare(&dir).unwrap(), 0);
+        // Do not touch unrelated files, including optional resources cached by an older build.
+        fs::write(dir.join("gui-icons.dat"), b"prior cache").unwrap();
+        fs::write(dir.join("scummremastered.zip"), b"prior cache").unwrap();
+        assert_eq!(prepare(&dir).unwrap(), 0);
+        assert_eq!(fs::read(dir.join("gui-icons.dat")).unwrap().as_slice(), b"prior cache");
+        assert_eq!(fs::read(dir.join("scummremastered.zip")).unwrap().as_slice(), b"prior cache");
         fs::remove_dir_all(&dir).unwrap();
     }
 }
