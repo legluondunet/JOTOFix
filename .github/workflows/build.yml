@@ -160,7 +160,7 @@ jobs:
           if grep -F 'GUI::dumpAllDialogs' build/engine/docs/remaining-gui-symbols.txt; then
             echo "GUI dumper unexpectedly linked" >&2; exit 1
           fi
-          grep -F 'GUI::FileBrowserDialog::' "$RUNNER_TEMP/player-symbols.txt" > build/engine/docs/in-game-file-dialog-symbols.txt
+          grep -E 'Director::(JotoSaveDialog::|getFileNameFromModal)' "$RUNNER_TEMP/player-symbols.txt" > build/engine/docs/in-game-file-dialog-symbols.txt || true
           strip --strip-all build/engine/JOTOFix
           after=$(wc -c < build/engine/JOTOFix)
           printf 'unstripped_bytes=%s\nstripped_bytes=%s\n' "$before" "$after" | tee build/engine/docs/executable-size.txt
@@ -302,9 +302,9 @@ jobs:
             cp build/engine/JOTOFix.exe build/windows-debug/JOTOFix.exe
             printf '%s\n' "$JOTOFIX_BUILD_REVISION" > build/windows-debug/docs/revision.txt
           fi
-          # Retain the integrated chooser for controller-only gameplay.
+          # Audit the dedicated overlay before stripping; LTO may inline the dialog.
           nm -C --defined-only build/engine/JOTOFix.exe > build/player-symbols.txt
-          grep -F 'GUI::FileBrowserDialog::' build/player-symbols.txt > build/engine/docs/in-game-file-dialog-symbols.txt
+          grep -E 'Director::(JotoSaveDialog::|getFileNameFromModal)' build/player-symbols.txt > build/engine/docs/in-game-file-dialog-symbols.txt || true
           objdump -h build/engine/JOTOFix.exe > build/engine/docs/sections-before-strip.txt
           before=$(wc -c < build/engine/JOTOFix.exe)
           strip --strip-all build/engine/JOTOFix.exe
