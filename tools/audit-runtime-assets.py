@@ -14,7 +14,6 @@ ASSETS = (
     "dists/engine-data/classicmacfonts.dat",
     "dists/engine-data/macgui.dat",
     "dists/engine-data/fonts.dat",
-    "gui/themes/translations.dat",
 )
 
 
@@ -54,7 +53,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--source", type=Path, default=ROOT / "build/director-source")
-    mode.add_argument("--fetch", action="store_true", help="Read only the four active files from the pinned upstream revision")
+    mode.add_argument("--fetch", action="store_true", help="Read only the three active files from the pinned upstream revision")
     args = parser.parse_args()
     if args.fetch:
         base = pinned_raw_base()
@@ -69,3 +68,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
