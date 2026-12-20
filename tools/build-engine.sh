@@ -751,6 +751,14 @@ elif ! sed 's/\r$//' "$theme_trim_patch" | git apply --reverse --check; then
     exit 1
 fi
 echo "JOTOFix external ScummVM GUI themes and launcher icons removed"
+ui_font_patch="$root/engine/patches/0013-jotofix-game-language-system-font.patch"
+if sed 's/\r$//' "$ui_font_patch" | git apply --check; then
+    sed 's/\r$//' "$ui_font_patch" | git apply
+elif ! sed 's/\r$//' "$ui_font_patch" | git apply --reverse --check; then
+    echo "JOTOFix edition language and system font patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix native UI language and font support active"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-3}"
@@ -794,7 +802,19 @@ DWP=false ./configure "${sdl_options[@]}" "${imgui_options[@]}" --disable-all-en
     --disable-detection-full --enable-gif --disable-mikmod \
     --disable-cloud --disable-libcurl --disable-eventrecorder --disable-tts \
     --disable-mt32emu --disable-lua --disable-nuked-opl --disable-discord \
-    --disable-sdlnet --enable-debug --enable-optimizations
+    --disable-sdlnet --disable-translation --enable-debug --enable-optimizations
+if grep -Eq '^#define[[:space:]]+USE_TRANSLATION([[:space:]]|$)' config.h; then
+    echo "JOTOFix must not compile generic translation support" >&2; exit 1
+fi
+if ! grep -Eq '^#define[[:space:]]+USE_FREETYPE2([[:space:]]|$)' config.h; then
+    echo "JOTOFix requires FreeType for system UI fonts" >&2; exit 1
+fi
+# Fontconfig is a normal shared OS library on Linux; never bundle its fonts.
+if [[ "$(uname -s)" == Linux ]]; then
+    pkg-config --exists fontconfig || { echo "Install the Fontconfig development package" >&2; exit 1; }
+    printf '\nCXXFLAGS += -DJOTOFIX_USE_FONTCONFIG %s\nLIBS += %s\n' \
+        "$(pkg-config --cflags fontconfig)" "$(pkg-config --libs fontconfig)" >> config.mk
+fi
 if grep -Eq '^#define[[:space:]]+DISABLE_GUI_BUILTIN_THEME([[:space:]]|$)' config.h; then
     echo "JOTOFix requires the compiled diagnostic theme after removing external themes" >&2; exit 1
 fi
@@ -890,7 +910,7 @@ JOTO_LTO_FLAGS
         ;;
     *) echo "Invalid JOTOFIX_CPP_LTO value" >&2; exit 1 ;;
 esac
-# Opt-in removal of duplicate Win32 resources. Keep the four Rust assets
+# Opt-in removal of duplicate Win32 resources. Keep the three Rust assets
 # and their cache restoration unchanged, along with PE metadata and icons.
 case "${JOTOFIX_TRIM_WIN_RESOURCES:-0}" in
     0) ;;
@@ -907,21 +927,16 @@ case "${JOTOFIX_TRIM_WIN_RESOURCES:-0}" in
 from pathlib import Path
 import re
 
-# Four assets are restored by the launcher; CJK fonts are omitted as on Linux.
-rc = Path("dists/scummvm.rc")
+# Three assets are restored by the launcher; CJK fonts are omitted as on Linux.
 data = Path("dists/engine-data")
 for file, names in [
-    (rc, ["translations.dat"]),
     (data / "engine_data_core.mk", ["classicmacfonts.dat", "macgui.dat"]),
     (data / "engine_data.mk", ["fonts.dat"]),
     (data / "engine_data_big.mk", ["fonts-cjk.dat"]),
 ]:
     source = file.read_text()
     for name in names:
-        if file == rc:
-            pattern = r"(?m)^" + re.escape(name) + r'[ \t]+FILE[ \t]+"([^"\n]+)"[ \t]*$'
-        else:
-            pattern = r"(?m)^DIST_FILES_LIST[ \t]*\+=[ \t]*(dists/engine-data/" + re.escape(name) + r")[ \t]*$"
+        pattern = r"(?m)^DIST_FILES_LIST[ \t]*\+=[ \t]*(dists/engine-data/" + re.escape(name) + r")[ \t]*$"
         matches = list(re.finditer(pattern, source))
         if len(matches) != 1:
             raise SystemExit(f"Unexpected resource declaration: {file}: {name}")
@@ -1119,14 +1134,10 @@ PYICON
     # Use a distinct target directory to avoid mixing standalone and integrated builds.
     # Reuse the engine's existing zlib dependency; do not silently disable it.
     grep -Eq '^#define[[:space:]]+USE_ZLIB([[:space:]]|$)' config.h
-    packed_translations="$root/build/packed-assets/translations.zlib"
-    python3 "$root/tools/pack-translations.py" "$source_dir/gui/themes/translations.dat" "$packed_translations"
-    export JOTOFIX_PACKED_TRANSLATIONS="$packed_translations"
     export JOTOFIX_ENGINE_SOURCE="$source_dir"
     export CARGO_TARGET_DIR="$rust_target_dir"
     if [[ "$platform" == windows ]]; then
         export JOTOFIX_ENGINE_SOURCE="$(cygpath -m "$source_dir")"
-        export JOTOFIX_PACKED_TRANSLATIONS="$(cygpath -m "$packed_translations")"
         export CARGO_TARGET_DIR="$(cygpath -m "$rust_target_dir")"
     fi
     (cd "$root" && cargo +stable test "${rust_target[@]}" --locked --offline --release --lib --features integrated)
@@ -1153,7 +1164,6 @@ if [[ "$integrated" != 1 ]]; then
     mkdir -p "$root/build/engine/runtime-data"
     cp dists/engine-data/classicmacfonts.dat dists/engine-data/macgui.dat \
        dists/engine-data/fonts.dat \
-       gui/themes/translations.dat \
        "$root/build/engine/runtime-data/"
 fi
 # Verify that the development executable still starts after packaging.
@@ -1166,3 +1176,4 @@ else
     "$root/build/engine/$exe" --version
     "$root/build/engine/$exe" --list-engines
 fi
+
