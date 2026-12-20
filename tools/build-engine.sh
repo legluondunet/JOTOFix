@@ -715,7 +715,15 @@ elif ! sed 's/\r$//' "$splash_patch" | git apply --reverse --check; then
     exit 1
 fi
 echo "JOTOFix startup splash removed"
-# Keep the in-game file chooser for controller-only gameplay.
+# Replace the generic browser with the controller-first JOTOFix overlay.
+controller_patch="$root/engine/patches/0009-jotofix-controller-save-dialog.patch"
+if sed 's/\r$//' "$controller_patch" | git apply --check; then
+    sed 's/\r$//' "$controller_patch" | git apply
+elif ! sed 's/\r$//' "$controller_patch" | git apply --reverse --check; then
+    echo "JOTOFix controller interface patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix controller save overlay and Stone 29 input patch active"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-3}"
