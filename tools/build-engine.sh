@@ -733,6 +733,15 @@ elif ! sed 's/\r$//' "$overlay_patch" | git apply --reverse --check; then
     exit 1
 fi
 echo "JOTOFix translucent save panels active"
+# Reuse the save panel renderer for in-game alerts and confirmations.
+message_ui_patch="$root/engine/patches/0011-jotofix-translucent-message-panels.patch"
+if sed 's/\r$//' "$message_ui_patch" | git apply --check; then
+    sed 's/\r$//' "$message_ui_patch" | git apply
+elif ! sed 's/\r$//' "$message_ui_patch" | git apply --reverse --check; then
+    echo "JOTOFix message panel patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix shared translucent save and message interface active"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-3}"
