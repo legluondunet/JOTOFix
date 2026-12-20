@@ -302,7 +302,7 @@ jobs:
             cp build/engine/JOTOFix.exe build/windows-debug/JOTOFix.exe
             printf '%s\n' "$JOTOFIX_BUILD_REVISION" > build/windows-debug/docs/revision.txt
           fi
-          # Audit the dedicated overlay before stripping; LTO may inline the dialog.
+          # Audit the translucent, monochrome save overlay before stripping; LTO may inline the dialog.
           nm -C --defined-only build/engine/JOTOFix.exe > build/player-symbols.txt
           grep -E 'Director::(JotoSaveDialog::|getFileNameFromModal)' build/player-symbols.txt > build/engine/docs/in-game-file-dialog-symbols.txt || true
           objdump -h build/engine/JOTOFix.exe > build/engine/docs/sections-before-strip.txt
