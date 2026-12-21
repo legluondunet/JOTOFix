@@ -783,6 +783,14 @@ Path("graphics/joto-build-info.h").write_text(f'#define JOTOFIX_ABOUT_TEXT "{tex
 print(f"About: {text}")
 PYABOUT
 echo "JOTOFix right-stick arrows, modal cursor and About menu active"
+game_cursor_patch="$root/engine/patches/0015-jotofix-game-cursor-and-cast-diagnostics.patch"
+if sed 's/\r$//' "$game_cursor_patch" | git apply --check; then
+    sed 's/\r$//' "$game_cursor_patch" | git apply
+elif ! sed 's/\r$//' "$game_cursor_patch" | git apply --reverse --check; then
+    echo "JOTOFix game cursor and cast diagnostics patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix game cursor reuse and cast diagnostics active"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-3}"
@@ -1200,5 +1208,6 @@ else
     "$root/build/engine/$exe" --version
     "$root/build/engine/$exe" --list-engines
 fi
+
 
 
