@@ -814,7 +814,15 @@ elif ! sed 's/\r$//' "$step_mode_patch" | git apply --reverse --check; then
     echo "JOTOFix uniform step-by-step patch does not match pinned source" >&2
     exit 1
 fi
-echo "JOTOFix uniform step-by-step controller mode active (including Beetle Moves)"
+echo "JOTOFix puzzle-specific repeat exception removed"
+remove_step_mode_patch="$root/engine/patches/0019-jotofix-remove-step-mode.patch"
+if sed 's/\r$//' "$remove_step_mode_patch" | git apply --check; then
+    sed 's/\r$//' "$remove_step_mode_patch" | git apply
+elif ! sed 's/\r$//' "$remove_step_mode_patch" | git apply --reverse --check; then
+    echo "JOTOFix obsolete step mode removal patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix continuous controller arrows active in all puzzles"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-3}"
