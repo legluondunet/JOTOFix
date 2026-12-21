@@ -723,7 +723,7 @@ elif ! sed 's/\r$//' "$controller_patch" | git apply --reverse --check; then
     echo "JOTOFix controller interface patch does not match pinned source" >&2
     exit 1
 fi
-echo "JOTOFix controller save overlay and Stone 29 input patch active"
+echo "JOTOFix controller save overlay patch active"
 # Use a translucent, monochrome panel above the current game frame.
 overlay_patch="$root/engine/patches/0010-jotofix-translucent-save-panels.patch"
 if sed 's/\r$//' "$overlay_patch" | git apply --check; then
@@ -798,7 +798,7 @@ elif ! sed 's/\r$//' "$stick_repeat_patch" | git apply --reverse --check; then
     echo "JOTOFix stick repeat patch does not match pinned source" >&2
     exit 1
 fi
-echo "JOTOFix right-stick keyboard repeat active (Stone 29 retains single steps)"
+echo "JOTOFix right-stick keyboard repeat active"
 controller_menu_patch="$root/engine/patches/0017-jotofix-controller-menu-and-single-click.patch"
 if sed 's/\r$//' "$controller_menu_patch" | git apply --check; then
     sed 's/\r$//' "$controller_menu_patch" | git apply
@@ -807,6 +807,14 @@ elif ! sed 's/\r$//' "$controller_menu_patch" | git apply --reverse --check; the
     exit 1
 fi
 echo "JOTOFix unified directional controller controls and hold-to-show menu active"
+step_mode_patch="$root/engine/patches/0018-jotofix-uniform-step-by-step.patch"
+if sed 's/\r$//' "$step_mode_patch" | git apply --check; then
+    sed 's/\r$//' "$step_mode_patch" | git apply
+elif ! sed 's/\r$//' "$step_mode_patch" | git apply --reverse --check; then
+    echo "JOTOFix uniform step-by-step patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix uniform step-by-step controller mode active (including Beetle Moves)"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-3}"
