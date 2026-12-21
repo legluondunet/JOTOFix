@@ -1,0 +1,92 @@
+diff --git a/backends/events/default/default-events.cpp b/backends/events/default/default-events.cpp
+index 76f7521..99f612e 100644
+--- a/backends/events/default/default-events.cpp
++++ b/backends/events/default/default-events.cpp
+@@ -129,8 +129,8 @@ bool DefaultEventManager::pollEvent(Common::Event &event) {
+ 		// Handle autosaves if enabled
+ 		g_engine->handleAutoSave();
+ 
+-	// Process real releases before repeats. The optional one-click setting
+-	// affects only controller arrows; the Stone 29 guard still applies.
++	// Process real releases before repeats. Step-by-step mode affects controller
++	// arrows uniformly in all movies; physical keyboard input is unchanged.
+ 	if (_eventQueue.empty()) {
+ 		const bool singleClick = ConfMan.hasKey("joto_single_click") && ConfMan.getBool("joto_single_click");
+ 		const unsigned due = _jotoArrowKeys.repeats(g_system->getMillis(true), singleClick);
+diff --git a/engines/director/events.cpp b/engines/director/events.cpp
+index 41cffec..3c3c1f6 100644
+--- a/engines/director/events.cpp
++++ b/engines/director/events.cpp
+@@ -348,16 +348,6 @@ bool Movie::processSysEvent(Common::Event &event) {
+ 		return result;
+ 
+ 	case Common::EVENT_KEYDOWN:
+-		// In Jewels, Stone 29 (Beetle Moves) expects one direction per
+-		// physical press. Leave all other movies and key-up events unchanged.
+-		if (event.kbdRepeat && Common::String(_vm->getGameId()) == "jewels1" &&
+-			(event.kbd.keycode == Common::KEYCODE_LEFT || event.kbd.keycode == Common::KEYCODE_RIGHT ||
+-			 event.kbd.keycode == Common::KEYCODE_UP || event.kbd.keycode == Common::KEYCODE_DOWN)) {
+-			const Common::String file = getArchive() ? getArchive()->getFileName() : _macName;
+-			if (file.equalsIgnoreCase("stone_29.dxr") || file.equalsIgnoreCase("stone_29.dir") ||
+-				file.equalsIgnoreCase("stone_29"))
+-				return true;
+-		}
+ 		_vm->_keyCode = _vm->_KeyCodes.contains(event.kbd.keycode) ? _vm->_KeyCodes[event.kbd.keycode] : 0;
+ 		_vm->_key = event.kbd.ascii;
+ 		// While most non-letter keys don't affect "the keyPress", there
+diff --git a/engines/director/lingo/lingo-builtins.cpp b/engines/director/lingo/lingo-builtins.cpp
+index db8e37c..0a9ce5a 100644
+--- a/engines/director/lingo/lingo-builtins.cpp
++++ b/engines/director/lingo/lingo-builtins.cpp
+@@ -2840,6 +2840,11 @@ void LB::b_importFileInto(int nargs) {
+ 	score->refreshPointersForCastMemberID(dst.asMemberID());
+ }
+ 
++static Common::String jotoStepMenuLabel(const Graphics::MacMenu *menu) {
++	return menu->encodeLabel(Common::U32String(g_director->getLanguage() == Common::FR_FRA ?
++		"Pas \xc3\xa0 pas" : "Single step", Common::kUtf8));
++}
++
+ void menuCommandsCallback(int action, Common::String &text, void *data) {
+ 	if (action == Joto::kAboutCommand) {
+ 		g_director->_jotoAboutRequested = true;
+@@ -2852,7 +2857,7 @@ void menuCommandsCallback(int action, Common::String &text, void *data) {
+ 		Graphics::MacMenu *menu = g_director->_wm->getMenu();
+ 		if (menu)
+ 			menu->setCheckMark(menu->getSubMenuItem(menu->getMenuItem(Common::String("JOTOFix")),
+-				Common::String("1 click")), enabled);
++				jotoStepMenuLabel(menu)), enabled);
+ 		return;
+ 	}
+ 	g_director->getStage()->getCurrentMovie()->queueInputEvent(kEventMenuCallback, action);
+@@ -3030,13 +3035,13 @@ void LB::b_installMenu(int nargs) {
+ 	}
+ 
+ 	// Append the project menu without changing the order or action IDs of
+-	// the original game menus. Direct ASCII labels work in both menu encodings.
++	// the original game menus. Encode localized labels for the installed menu.
+ 	if (Common::String(g_director->getGameId()) == "jewels1") {
+ 		int id = menu->addMenuItem(nullptr, Common::String("JOTOFix"));
+ 		Graphics::MacMenuSubMenu *items = menu->addSubMenu(nullptr, id);
+ 		menu->addMenuItem(items, Common::String(g_director->getLanguage() == Common::FR_FRA ?
+ 			"A propos de" : "About"), Joto::kAboutCommand);
+-		menu->addMenuItem(items, Common::String("1 click"), Joto::kSingleClickCommand,
++		menu->addMenuItem(items, jotoStepMenuLabel(menu), Joto::kSingleClickCommand,
+ 			0, 0, true, ConfMan.hasKey("joto_single_click") && ConfMan.getBool("joto_single_click"));
+ 	}
+ }
+diff --git a/graphics/macgui/macmenu.h b/graphics/macgui/macmenu.h
+index 063181f..62cf3d0 100644
+--- a/graphics/macgui/macmenu.h
++++ b/graphics/macgui/macmenu.h
+@@ -107,6 +107,10 @@ public:
+ 	void setAlignment(Graphics::TextAlign align);
+ 	// Dynamically generated Director menus can store their labels in UTF-8.
+ 	void setUTF8Text(bool enabled) { _utf8Text = enabled; _dimensionsDirty = true; _contentIsDirty = true; }
++	// Encode injected labels in the same format as the installed menu.
++	Common::String encodeLabel(const Common::U32String &label) const {
++		return label.encode(_utf8Text ? Common::kUtf8 : getMenuEncoding());
++	}
+ 
+ 	void setCommandsCallback(void (*callback)(int, Common::String &, void *), void *data) { _ccallback = callback; _cdata = data; }
+ 	void setCommandsCallback(void (*callback)(int, Common::U32String &, void *), void *data) { _unicodeccallback = callback; _cdata = data; }
