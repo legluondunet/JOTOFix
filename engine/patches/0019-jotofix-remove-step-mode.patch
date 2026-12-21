@@ -1,0 +1,116 @@
+diff --git a/backends/events/default/default-events.cpp b/backends/events/default/default-events.cpp
+index 99f612e..246eb9d 100644
+--- a/backends/events/default/default-events.cpp
++++ b/backends/events/default/default-events.cpp
+@@ -129,11 +129,10 @@ bool DefaultEventManager::pollEvent(Common::Event &event) {
+ 		// Handle autosaves if enabled
+ 		g_engine->handleAutoSave();
+ 
+-	// Process real releases before repeats. Step-by-step mode affects controller
+-	// arrows uniformly in all movies; physical keyboard input is unchanged.
++	// Process real releases before repeats. Controller arrows repeat uniformly
++	// in all movies; physical keyboard input is unchanged.
+ 	if (_eventQueue.empty()) {
+-		const bool singleClick = ConfMan.hasKey("joto_single_click") && ConfMan.getBool("joto_single_click");
+-		const unsigned due = _jotoArrowKeys.repeats(g_system->getMillis(true), singleClick);
++		const unsigned due = _jotoArrowKeys.repeats(g_system->getMillis(true));
+ 		for (unsigned i = 0; i < 4; ++i) {
+ 			if (due & (1U << i)) {
+ 				Common::Event arrow;
+diff --git a/engines/director/lingo/lingo-builtins.cpp b/engines/director/lingo/lingo-builtins.cpp
+index 0a9ce5a..c95f529 100644
+--- a/engines/director/lingo/lingo-builtins.cpp
++++ b/engines/director/lingo/lingo-builtins.cpp
+@@ -25,7 +25,6 @@
+ #include "director/types.h"
+ #include "graphics/joto-message.h"
+ #include "graphics/joto-about.h"
+-#include "common/config-manager.h"
+ 
+ #include "graphics/macgui/macwindowmanager.h"
+ 
+@@ -2840,26 +2839,11 @@ void LB::b_importFileInto(int nargs) {
+ 	score->refreshPointersForCastMemberID(dst.asMemberID());
+ }
+ 
+-static Common::String jotoStepMenuLabel(const Graphics::MacMenu *menu) {
+-	return menu->encodeLabel(Common::U32String(g_director->getLanguage() == Common::FR_FRA ?
+-		"Pas \xc3\xa0 pas" : "Single step", Common::kUtf8));
+-}
+-
+ void menuCommandsCallback(int action, Common::String &text, void *data) {
+ 	if (action == Joto::kAboutCommand) {
+ 		g_director->_jotoAboutRequested = true;
+ 		return;
+ 	}
+-	if (action == Joto::kSingleClickCommand) {
+-		const bool enabled = !(ConfMan.hasKey("joto_single_click") && ConfMan.getBool("joto_single_click"));
+-		ConfMan.setBool("joto_single_click", enabled);
+-		ConfMan.flushToDisk();
+-		Graphics::MacMenu *menu = g_director->_wm->getMenu();
+-		if (menu)
+-			menu->setCheckMark(menu->getSubMenuItem(menu->getMenuItem(Common::String("JOTOFix")),
+-				jotoStepMenuLabel(menu)), enabled);
+-		return;
+-	}
+ 	g_director->getStage()->getCurrentMovie()->queueInputEvent(kEventMenuCallback, action);
+ }
+ 
+@@ -3035,14 +3019,12 @@ void LB::b_installMenu(int nargs) {
+ 	}
+ 
+ 	// Append the project menu without changing the order or action IDs of
+-	// the original game menus. Encode localized labels for the installed menu.
++	// the original game menus.
+ 	if (Common::String(g_director->getGameId()) == "jewels1") {
+ 		int id = menu->addMenuItem(nullptr, Common::String("JOTOFix"));
+ 		Graphics::MacMenuSubMenu *items = menu->addSubMenu(nullptr, id);
+ 		menu->addMenuItem(items, Common::String(g_director->getLanguage() == Common::FR_FRA ?
+ 			"A propos de" : "About"), Joto::kAboutCommand);
+-		menu->addMenuItem(items, jotoStepMenuLabel(menu), Joto::kSingleClickCommand,
+-			0, 0, true, ConfMan.hasKey("joto_single_click") && ConfMan.getBool("joto_single_click"));
+ 	}
+ }
+ 
+diff --git a/graphics/joto-about.h b/graphics/joto-about.h
+index 2bafcc8..9abd53f 100644
+--- a/graphics/joto-about.h
++++ b/graphics/joto-about.h
+@@ -2,6 +2,6 @@
+ #ifndef GRAPHICS_JOTO_ABOUT_H
+ #define GRAPHICS_JOTO_ABOUT_H
+ namespace Joto {
+-enum { kAboutCommand = 0x7fffffff, kSingleClickCommand = 0x7ffffffe };
++enum { kAboutCommand = 0x7fffffff };
+ }
+ #endif
+diff --git a/graphics/joto-stick.h b/graphics/joto-stick.h
+index 5e0efa2..a81d586 100644
+--- a/graphics/joto-stick.h
++++ b/graphics/joto-stick.h
+@@ -104,9 +104,7 @@ public:
+ 		_stick.reset();
+ 		_dpad = _held = 0;
+ 	}
+-	unsigned repeats(uint32 now, bool singleClick) {
+-		if (singleClick)
+-			return 0;
++	unsigned repeats(uint32 now) {
+ 		unsigned due = 0;
+ 		for (unsigned i = 0; i < 4; ++i) {
+ 			if ((_held & (1U << i)) && now - _last[i] >= _delay[i]) {
+diff --git a/graphics/macgui/macmenu.h b/graphics/macgui/macmenu.h
+index 62cf3d0..063181f 100644
+--- a/graphics/macgui/macmenu.h
++++ b/graphics/macgui/macmenu.h
+@@ -107,10 +107,6 @@ public:
+ 	void setAlignment(Graphics::TextAlign align);
+ 	// Dynamically generated Director menus can store their labels in UTF-8.
+ 	void setUTF8Text(bool enabled) { _utf8Text = enabled; _dimensionsDirty = true; _contentIsDirty = true; }
+-	// Encode injected labels in the same format as the installed menu.
+-	Common::String encodeLabel(const Common::U32String &label) const {
+-		return label.encode(_utf8Text ? Common::kUtf8 : getMenuEncoding());
+-	}
+ 
+ 	void setCommandsCallback(void (*callback)(int, Common::String &, void *), void *data) { _ccallback = callback; _cdata = data; }
+ 	void setCommandsCallback(void (*callback)(int, Common::U32String &, void *), void *data) { _unicodeccallback = callback; _cdata = data; }
