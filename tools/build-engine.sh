@@ -799,6 +799,14 @@ elif ! sed 's/\r$//' "$stick_repeat_patch" | git apply --reverse --check; then
     exit 1
 fi
 echo "JOTOFix right-stick keyboard repeat active (Stone 29 retains single steps)"
+controller_menu_patch="$root/engine/patches/0017-jotofix-controller-menu-and-single-click.patch"
+if sed 's/\r$//' "$controller_menu_patch" | git apply --check; then
+    sed 's/\r$//' "$controller_menu_patch" | git apply
+elif ! sed 's/\r$//' "$controller_menu_patch" | git apply --reverse --check; then
+    echo "JOTOFix controller menu and one-click patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix unified directional controller controls and hold-to-show menu active"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-3}"
