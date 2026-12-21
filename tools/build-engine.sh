@@ -791,6 +791,14 @@ elif ! sed 's/\r$//' "$game_cursor_patch" | git apply --reverse --check; then
     exit 1
 fi
 echo "JOTOFix game cursor reuse and cast diagnostics active"
+stick_repeat_patch="$root/engine/patches/0016-jotofix-right-stick-key-repeat.patch"
+if sed 's/\r$//' "$stick_repeat_patch" | git apply --check; then
+    sed 's/\r$//' "$stick_repeat_patch" | git apply
+elif ! sed 's/\r$//' "$stick_repeat_patch" | git apply --reverse --check; then
+    echo "JOTOFix stick repeat patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix right-stick keyboard repeat active (Stone 29 retains single steps)"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-3}"
@@ -1208,6 +1216,7 @@ else
     "$root/build/engine/$exe" --version
     "$root/build/engine/$exe" --list-engines
 fi
+
 
 
 
