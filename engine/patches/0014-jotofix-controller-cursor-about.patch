@@ -1,0 +1,513 @@
+diff --git a/backends/events/default/default-events.cpp b/backends/events/default/default-events.cpp
+index 226cb8e..be3eb98 100644
+--- a/backends/events/default/default-events.cpp
++++ b/backends/events/default/default-events.cpp
+@@ -81,6 +81,38 @@ void DefaultEventManager::init() {
+ #endif
+ }
+ 
++bool DefaultEventManager::notifyEvent(const Common::Event &ev) {
++	// Convert the right stick after the normal mapper, whose default bindings
++	// use the left stick for the virtual mouse. This also covers raw modal input
++	// when the mapper is disabled, without producing repeat KEYDOWN events.
++	const auto before = _jotoArrowStick.held();
++	const bool arrowAxis = ev.type == Common::EVENT_JOYAXIS_MOTION &&
++		(ev.joystick.axis == Common::JOYSTICK_AXIS_RIGHT_STICK_X ||
++		 ev.joystick.axis == Common::JOYSTICK_AXIS_RIGHT_STICK_Y);
++	if (arrowAxis)
++		_jotoArrowStick.update(ev.joystick.axis == Common::JOYSTICK_AXIS_RIGHT_STICK_X, ev.joystick.position);
++	else if (ev.type == Common::EVENT_FOCUS_LOST || ev.type == Common::EVENT_INPUT_CHANGED)
++		_jotoArrowStick.reset();
++	const auto after = _jotoArrowStick.held();
++	if (before != after) {
++		Common::Event arrow;
++		arrow.kbdRepeat = false;
++		if (before != Common::KEYCODE_INVALID) {
++			arrow.type = Common::EVENT_KEYUP;
++			arrow.kbd = Common::KeyState(before);
++			_eventQueue.push(arrow);
++		}
++		if (after != Common::KEYCODE_INVALID) {
++			arrow.type = Common::EVENT_KEYDOWN;
++			arrow.kbd = Common::KeyState(after);
++			_eventQueue.push(arrow);
++		}
++	}
++	if (!arrowAxis)
++		_eventQueue.push(ev);
++	return true;
++}
++
+ bool DefaultEventManager::pollEvent(Common::Event &event) {
+ 	_dispatcher.dispatch();
+ 
+diff --git a/backends/events/default/default-events.h b/backends/events/default/default-events.h
+index df5c2b8..d96a783 100644
+--- a/backends/events/default/default-events.h
++++ b/backends/events/default/default-events.h
+@@ -24,6 +24,7 @@
+ 
+ #include "common/events.h"
+ #include "common/queue.h"
++#include "graphics/joto-stick.h"
+ 
+ namespace Common {
+ class Keymapper;
+@@ -46,10 +47,8 @@ class DefaultEventManager : public Common::EventManager, Common::EventObserver {
+ 	Common::ArtificialEventSource _artificialEventSource;
+ 
+ 	Common::Queue<Common::Event> _eventQueue;
+-	bool notifyEvent(const Common::Event &ev) override {
+-		_eventQueue.push(ev);
+-		return true;
+-	}
++	Joto::ArrowStick _jotoArrowStick;
++	bool notifyEvent(const Common::Event &ev) override;
+ 
+ 	Common::Point _mousePos;
+ 	int _buttonState;
+diff --git a/backends/keymapper/keymapper.cpp b/backends/keymapper/keymapper.cpp
+index 33c6338..3f5221d 100644
+--- a/backends/keymapper/keymapper.cpp
++++ b/backends/keymapper/keymapper.cpp
+@@ -176,6 +176,11 @@ void Keymapper::setEnabledKeymapType(Keymap::KeymapType type) {
+ }
+ 
+ bool Keymapper::mapEvent(const Event &ev, List<Event> &mappedEvents) {
++	// JOTOFix converts this stick to keyboard arrows in the default event
++	// manager, including while its modal UI disables normal mappings.
++	if (ev.type == EVENT_JOYAXIS_MOTION &&
++		(ev.joystick.axis == JOYSTICK_AXIS_RIGHT_STICK_X || ev.joystick.axis == JOYSTICK_AXIS_RIGHT_STICK_Y))
++		return false;
+ 	if (!_enabled) {
+ 		return false;
+ 	}
+diff --git a/backends/keymapper/virtual-mouse.cpp b/backends/keymapper/virtual-mouse.cpp
+index 0dbe0b9..cb6d893 100644
+--- a/backends/keymapper/virtual-mouse.cpp
++++ b/backends/keymapper/virtual-mouse.cpp
+@@ -23,6 +23,7 @@
+ 
+ #include "backends/keymapper/action.h"
+ #include "backends/keymapper/keymap.h"
++#include "backends/keymapper/keymapper.h"
+ 
+ #include "common/config-manager.h"
+ #include "common/system.h"
+@@ -55,6 +56,14 @@ VirtualMouse::~VirtualMouse() {
+ }
+ 
+ bool VirtualMouse::pollEvent(Event &event) {
++	// JOTOFix modal panels handle raw left-stick motion while the mapper is
++	// disabled. Discard old velocity so a held stick cannot cause drift.
++	if (!g_system->getEventManager()->getKeymapper()->isEnabled()) {
++		_inputAxisPositionX = _inputAxisPositionY = 0;
++		_mouseVelocityX = _mouseVelocityY = 0;
++		_subPixelRemainderX = _subPixelRemainderY = 0;
++		return false;
++	}
+ 	// Update the virtual mouse once per frame (assuming 60Hz)
+ 	uint32 curTime = g_system->getMillis(true);
+ 	if (curTime < _lastUpdateMillis + kUpdateDelay) {
+diff --git a/engines/director/director.h b/engines/director/director.h
+index 82b393d..cc4ba22 100644
+--- a/engines/director/director.h
++++ b/engines/director/director.h
+@@ -251,6 +251,7 @@ public:
+ 	void processEventQUIT();
+ 	int getMacTicks();
+ 	Common::Array<Common::Event> _injectedEvents;
++	bool _jotoAboutRequested = false;
+ 
+ 	// game-quirks.cpp
+ 	bool lingoOpenWrapper(const char *target, Common::Platform platform, const Common::String &whichApplication, const Common::String &whichDocument);
+diff --git a/engines/director/events.cpp b/engines/director/events.cpp
+index a99f961..41cffec 100644
+--- a/engines/director/events.cpp
++++ b/engines/director/events.cpp
+@@ -27,6 +27,7 @@
+ #include "audio/mixer.h"
+ 
+ #include "graphics/joto-message.h"
++#include "graphics/joto-build-info.h"
+ 
+ #include "graphics/macgui/macwindowmanager.h"
+ 
+@@ -96,6 +97,16 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
+ 			}
+ 		}
+ 
++		// The menu callback only requests the panel; the Mac menu must close
++		// and restore the game frame before the new overlay captures it.
++		if (_jotoAboutRequested) {
++			_jotoAboutRequested = false;
++			PauseToken pause = pauseEngine();
++			debug("JOTOFix About: %s", JOTOFIX_ABOUT_TEXT);
++			Joto::MessagePanel about(Common::U32String(JOTOFIX_ABOUT_TEXT), Common::U32String("OK"));
++			about.run();
++		}
++
+ 		// We want to handle these events regardless.
+ 		switch (event.type) {
+ 		case Common::EVENT_QUIT:
+diff --git a/engines/director/joto-save-dialog.h b/engines/director/joto-save-dialog.h
+index 1d93918..14c9ea5 100644
+--- a/engines/director/joto-save-dialog.h
++++ b/engines/director/joto-save-dialog.h
+@@ -22,7 +22,6 @@ class JotoSaveDialog : private Joto::Overlay {
+ 	Common::String _name, _pending, _result;
+ 	Mode _mode = List, _previous = List;
+ 	int _selected = 0, _top = 0, _key = Keys - 1, _confirm = 0;
+-	int _axisX = 0, _axisY = 0;
+ 	bool _upper = false, _done = false, _mouseDown = false;
+ 	bool _directName = false;
+ 
+@@ -230,6 +229,8 @@ class JotoSaveDialog : private Joto::Overlay {
+ 	}
+ 
+ 	void keyboard(const Common::Event &ev) {
++		_pointerMode = false;
++		pointerReset();
+ 		switch (ev.kbd.keycode) {
+ 		case Common::KEYCODE_UP: move(0, -1); break;
+ 		case Common::KEYCODE_DOWN: move(0, 1); break;
+@@ -248,12 +249,17 @@ class JotoSaveDialog : private Joto::Overlay {
+ 	}
+ 
+ 	void joystick(byte b) {
++		if (b == Common::JOYSTICK_BUTTON_DPAD_UP || b == Common::JOYSTICK_BUTTON_DPAD_DOWN ||
++			b == Common::JOYSTICK_BUTTON_DPAD_LEFT || b == Common::JOYSTICK_BUTTON_DPAD_RIGHT) {
++			_pointerMode = false;
++			pointerReset();
++		}
+ 		switch (b) {
+ 		case Common::JOYSTICK_BUTTON_DPAD_UP: move(0, -1); break;
+ 		case Common::JOYSTICK_BUTTON_DPAD_DOWN: move(0, 1); break;
+ 		case Common::JOYSTICK_BUTTON_DPAD_LEFT: move(-1, 0); break;
+ 		case Common::JOYSTICK_BUTTON_DPAD_RIGHT: move(1, 0); break;
+-		case Common::JOYSTICK_BUTTON_A: activate(); break;
++		case Common::JOYSTICK_BUTTON_A: if (_pointerMode) click(_pointer); else activate(); break;
+ 		case Common::JOYSTICK_BUTTON_B: back(); break;
+ 		case Common::JOYSTICK_BUTTON_X: if (_mode == Name) erase(); break;
+ 		case Common::JOYSTICK_BUTTON_Y: if (_mode == Name) { _name.clear(); _dirty = true; } break;
+@@ -261,17 +267,6 @@ class JotoSaveDialog : private Joto::Overlay {
+ 		}
+ 	}
+ 
+-	void axis(byte a, int v) {
+-		if (a != Common::JOYSTICK_AXIS_LEFT_STICK_X && a != Common::JOYSTICK_AXIS_LEFT_STICK_Y) return;
+-		bool horizontal = a == Common::JOYSTICK_AXIS_LEFT_STICK_X;
+-		int &last = horizontal ? _axisX : _axisY;
+-		if (v > -7000 && v < 7000) last = 0;
+-		else if (!last && (v > 16000 || v < -16000)) {
+-			last = v > 0 ? 1 : -1;
+-			move(horizontal ? last : 0, horizontal ? 0 : last);
+-		}
+-	}
+-
+ 	void click(Common::Point p) {
+ 		if (!mapPoint(p)) return;
+ 		if (_mode != Confirm && cancelRect().contains(p)) { back(); return; }
+@@ -311,19 +306,22 @@ public:
+ 				switch (ev.type) {
+ 				case Common::EVENT_KEYDOWN: keyboard(ev); break;
+ 				case Common::EVENT_JOYBUTTON_DOWN: joystick(ev.joystick.button); break;
+-				case Common::EVENT_JOYAXIS_MOTION: axis(ev.joystick.axis, ev.joystick.position); break;
++				case Common::EVENT_JOYAXIS_MOTION: pointerAxis(ev.joystick.axis, ev.joystick.position); break;
++				case Common::EVENT_MOUSEMOVE: pointerMove(ev.mouse); break;
+ 				case Common::EVENT_LBUTTONDOWN: _mouseDown = true; break;
+ 				case Common::EVENT_LBUTTONUP: if (_mouseDown) click(ev.mouse); _mouseDown = false; break;
+ 				case Common::EVENT_RBUTTONDOWN: back(); break;
+ 				case Common::EVENT_WHEELUP: if (_mode == List) move(0, -1); break;
+ 				case Common::EVENT_WHEELDOWN: if (_mode == List) move(0, 1); break;
+ 				case Common::EVENT_SCREEN_CHANGED: resetFrame(); _dirty = true; break;
+-				case Common::EVENT_FOCUS_LOST: _mouseDown = false; _axisX = _axisY = 0; break;
++				case Common::EVENT_FOCUS_LOST:
++				case Common::EVENT_INPUT_CHANGED: _mouseDown = false; pointerReset(); _pointerMode = false; break;
+ 				case Common::EVENT_QUIT:
+ 				case Common::EVENT_RETURN_TO_LAUNCHER: _done = true; break;
+ 				default: break;
+ 				}
+ 			}
++			tickPointer();
+ 			g_system->updateScreen();
+ 			g_system->delayMillis(10);
+ 		}
+diff --git a/engines/director/lingo/lingo-builtins.cpp b/engines/director/lingo/lingo-builtins.cpp
+index 5bfd726..18a292a 100644
+--- a/engines/director/lingo/lingo-builtins.cpp
++++ b/engines/director/lingo/lingo-builtins.cpp
+@@ -24,6 +24,7 @@
+ 
+ #include "director/types.h"
+ #include "graphics/joto-message.h"
++#include "graphics/joto-about.h"
+ 
+ #include "graphics/macgui/macwindowmanager.h"
+ 
+@@ -2839,6 +2840,10 @@ void LB::b_importFileInto(int nargs) {
+ }
+ 
+ void menuCommandsCallback(int action, Common::String &text, void *data) {
++	if (action == Joto::kAboutCommand) {
++		g_director->_jotoAboutRequested = true;
++		return;
++	}
+ 	g_director->getStage()->getCurrentMovie()->queueInputEvent(kEventMenuCallback, action);
+ }
+ 
+@@ -3012,6 +3017,15 @@ void LB::b_installMenu(int nargs) {
+ 	if (!submenuText.empty()) {
+ 		menu->createSubMenuFromString(submenu, submenuText.c_str(), 0);
+ 	}
++
++	// Append the project menu without changing the order or action IDs of
++	// the original game menus. Direct ASCII labels work in both menu encodings.
++	if (Common::String(g_director->getGameId()) == "jewels1") {
++		int id = menu->addMenuItem(nullptr, Common::String("JOTOFix"));
++		Graphics::MacMenuSubMenu *items = menu->addSubMenu(nullptr, id);
++		menu->addMenuItem(items, Common::String(g_director->getLanguage() == Common::FR_FRA ?
++			"A propos de" : "About"), Joto::kAboutCommand);
++	}
+ }
+ 
+ void LB::b_label(int nargs) {
+diff --git a/graphics/cursorman.h b/graphics/cursorman.h
+index ee700b4..9f940d1 100644
+--- a/graphics/cursorman.h
++++ b/graphics/cursorman.h
+@@ -255,6 +255,7 @@ public:
+ 	 * and returns false.
+ 	 */
+ 	void lock(bool locked);
++	bool isLocked() const { return _locked; }
+ 
+ 	/**
+ 	 * Sets default arrow cursor
+diff --git a/graphics/joto-about.h b/graphics/joto-about.h
+new file mode 100644
+index 0000000..9abd53f
+--- /dev/null
++++ b/graphics/joto-about.h
+@@ -0,0 +1,7 @@
++/* JOTOFix menu command, separate from the game's Lingo event scripts. */
++#ifndef GRAPHICS_JOTO_ABOUT_H
++#define GRAPHICS_JOTO_ABOUT_H
++namespace Joto {
++enum { kAboutCommand = 0x7fffffff };
++}
++#endif
+diff --git a/graphics/joto-message.h b/graphics/joto-message.h
+index f77785c..8ef5b18 100644
+--- a/graphics/joto-message.h
++++ b/graphics/joto-message.h
+@@ -15,7 +15,7 @@ class MessagePanel : private Overlay {
+ 	const Common::U32String _message, _primary, _secondary;
+ 	const bool _allowCancel;
+ 	int _selected, _scale = 2, _first = 0, _maxLines = 6, _lineHeight = 28;
+-	int _axisX = 0, _axisY = 0, _result = Interrupted;
++	int _result = Interrupted;
+ 	int _buttonY = 208;
+ 	bool _closed = false, _mouseDown = false;
+ 	Common::Array<Common::U32String> _lines;
+@@ -86,6 +86,8 @@ class MessagePanel : private Overlay {
+ 	}
+ 
+ 	void key(const Common::Event &ev) {
++		_pointerMode = false;
++		pointerReset();
+ 		switch (ev.kbd.keycode) {
+ 		case Common::KEYCODE_LEFT: move(-1, 0); break;
+ 		case Common::KEYCODE_RIGHT: move(1, 0); break;
+@@ -109,28 +111,22 @@ class MessagePanel : private Overlay {
+ 	}
+ 
+ 	void joystick(byte b) {
++		if (b == Common::JOYSTICK_BUTTON_DPAD_UP || b == Common::JOYSTICK_BUTTON_DPAD_DOWN ||
++			b == Common::JOYSTICK_BUTTON_DPAD_LEFT || b == Common::JOYSTICK_BUTTON_DPAD_RIGHT) {
++			_pointerMode = false;
++			pointerReset();
++		}
+ 		switch (b) {
+ 		case Common::JOYSTICK_BUTTON_DPAD_LEFT: move(-1, 0); break;
+ 		case Common::JOYSTICK_BUTTON_DPAD_RIGHT: move(1, 0); break;
+ 		case Common::JOYSTICK_BUTTON_DPAD_UP: move(0, -1); break;
+ 		case Common::JOYSTICK_BUTTON_DPAD_DOWN: move(0, 1); break;
+-		case Common::JOYSTICK_BUTTON_A: select(_selected); break;
++		case Common::JOYSTICK_BUTTON_A: if (_pointerMode) click(_pointer); else select(_selected); break;
+ 		case Common::JOYSTICK_BUTTON_B: cancel(); break;
+ 		default: break;
+ 		}
+ 	}
+ 
+-	void axis(byte a, int v) {
+-		if (a != Common::JOYSTICK_AXIS_LEFT_STICK_X && a != Common::JOYSTICK_AXIS_LEFT_STICK_Y) return;
+-		const bool horizontal = a == Common::JOYSTICK_AXIS_LEFT_STICK_X;
+-		int &last = horizontal ? _axisX : _axisY;
+-		if (v > -7000 && v < 7000) last = 0;
+-		else if (!last && (v > 16000 || v < -16000)) {
+-			last = v > 0 ? 1 : -1;
+-			move(horizontal ? last : 0, horizontal ? 0 : last);
+-		}
+-	}
+-
+ 	void click(Common::Point p) {
+ 		if (!mapPoint(p)) return;
+ 		if (choice(Accepted).contains(p)) select(Accepted);
+@@ -155,19 +151,22 @@ public:
+ 				switch (ev.type) {
+ 				case Common::EVENT_KEYDOWN: key(ev); break;
+ 				case Common::EVENT_JOYBUTTON_DOWN: joystick(ev.joystick.button); break;
+-				case Common::EVENT_JOYAXIS_MOTION: axis(ev.joystick.axis, ev.joystick.position); break;
++				case Common::EVENT_JOYAXIS_MOTION: pointerAxis(ev.joystick.axis, ev.joystick.position); break;
++				case Common::EVENT_MOUSEMOVE: pointerMove(ev.mouse); break;
+ 				case Common::EVENT_LBUTTONDOWN: _mouseDown = true; break;
+ 				case Common::EVENT_LBUTTONUP: if (_mouseDown) click(ev.mouse); _mouseDown = false; break;
+ 				case Common::EVENT_RBUTTONDOWN: cancel(); break;
+ 				case Common::EVENT_WHEELUP: scroll(-1); break;
+ 				case Common::EVENT_WHEELDOWN: scroll(1); break;
+ 				case Common::EVENT_SCREEN_CHANGED: resetFrame(); _dirty = true; break;
+-				case Common::EVENT_FOCUS_LOST: _mouseDown = false; _axisX = _axisY = 0; break;
++				case Common::EVENT_FOCUS_LOST:
++				case Common::EVENT_INPUT_CHANGED: _mouseDown = false; pointerReset(); _pointerMode = false; break;
+ 				case Common::EVENT_QUIT:
+ 				case Common::EVENT_RETURN_TO_LAUNCHER: _closed = true; break;
+ 				default: break;
+ 				}
+ 			}
++			tickPointer();
+ 			g_system->updateScreen();
+ 			g_system->delayMillis(10);
+ 		}
+diff --git a/graphics/joto-overlay.h b/graphics/joto-overlay.h
+index 9368259..e718e33 100644
+--- a/graphics/joto-overlay.h
++++ b/graphics/joto-overlay.h
+@@ -4,6 +4,7 @@
+ 
+ #include "backends/keymapper/keymapper.h"
+ #include "common/events.h"
++#include "common/algorithm.h"
+ #include "common/system.h"
+ #include "graphics/cursorman.h"
+ #include "graphics/font.h"
+@@ -17,7 +18,7 @@ namespace Joto {
+ class Overlay {
+ 	Overlay *_previous = nullptr;
+ 	Graphics::Font *_bodyFont = nullptr, *_headingFont = nullptr;
+-	bool _mapped = false, _mouseVisible = false;
++	bool _mapped = false, _mouseVisible = false, _cursorLocked = false;
+ 	static Overlay *&active() {
+ 		static Overlay *current = nullptr;
+ 		return current;
+@@ -37,6 +38,39 @@ protected:
+ 	virtual void draw() = 0;
+ 	enum { W = 480, H = 360 };
+ 	bool _dirty = true, _alpha = false;
++	bool _pointerMode = false;
++	int _pointerX = 0, _pointerY = 0;
++	Common::Point _pointer;
++	uint32 _pointerTick = 0;
++
++	void pointerAxis(byte axis, int value) {
++		if (axis == Common::JOYSTICK_AXIS_LEFT_STICK_X) _pointerX = value;
++		else if (axis == Common::JOYSTICK_AXIS_LEFT_STICK_Y) _pointerY = value;
++		else return;
++		if (value < -7000 || value > 7000) _pointerMode = true;
++	}
++	void pointerReset() { _pointerX = _pointerY = 0; }
++	void pointerMove(Common::Point p) { _pointer = p; }
++
++	void tickPointer() {
++		const uint32 now = g_system->getMillis();
++		if (now - _pointerTick < 10) return;
++		_pointerTick = now;
++		const int w = g_system->getOverlayWidth(), h = g_system->getOverlayHeight();
++		if (w <= 0 || h <= 0) return;
++		auto delta = [w](int axis) {
++			const int magnitude = axis < 0 ? -axis : axis;
++			if (magnitude <= 7000) return 0;
++			const int step = MAX(1, (magnitude - 7000) * w / (25768 * 160));
++			return axis < 0 ? -step : step;
++		};
++		const int dx = delta(_pointerX), dy = delta(_pointerY);
++		if (!dx && !dy) return;
++		_pointerMode = true;
++		_pointer.x = CLIP((int)_pointer.x + dx, 0, w - 1);
++		_pointer.y = CLIP((int)_pointer.y + dy, 0, h - 1);
++		g_system->warpMouse(_pointer.x, _pointer.y);
++	}
+ 	Graphics::Surface _surface, _frame, _background;
+ 	Common::Rect _area;
+ 
+@@ -181,7 +215,16 @@ protected:
+ 		_mouseVisible = CursorMan.isVisible();
+ 		mapper->setEnabled(false);
+ 		g_system->showOverlay(true);
++		// The game can hide or replace its cursor, including with a blank image.
++		// Push a real arrow and restore both the cursor and palette on close.
++		_cursorLocked = CursorMan.isLocked();
++		CursorMan.lock(false);
++		CursorMan.setDefaultArrowCursor(true);
+ 		CursorMan.showMouse(true);
++		_pointer = g_system->getEventManager()->getMousePos();
++		_pointerTick = g_system->getMillis();
++		_pointerMode = false;
++		pointerReset();
+ 		_surface.create(W, H, Graphics::PixelFormat::createFormatRGBA32());
+ 		resetFrame();
+ 		_dirty = true;
+@@ -201,7 +244,10 @@ protected:
+ 		} else {
+ 			g_system->hideOverlay();
+ 		}
++		CursorMan.popCursor();
++		CursorMan.popCursorPalette();
+ 		CursorMan.showMouse(_mouseVisible);
++		CursorMan.lock(_cursorLocked);
+ 		g_system->getEventManager()->getKeymapper()->setEnabled(_mapped);
+ 		g_system->updateScreen();
+ 	}
+diff --git a/graphics/joto-stick.h b/graphics/joto-stick.h
+new file mode 100644
+index 0000000..7d151aa
+--- /dev/null
++++ b/graphics/joto-stick.h
+@@ -0,0 +1,37 @@
++/* JOTOFix right-stick keyboard emulation. GPL-3.0-or-later. */
++#ifndef GRAPHICS_JOTO_STICK_H
++#define GRAPHICS_JOTO_STICK_H
++
++#include "common/keyboard.h"
++
++namespace Joto {
++// A single held cardinal direction, with hysteresis and no auto-repeat.
++// Once engaged, keep that direction until its axis is released; a diagonal
++// cannot trigger a second arrow just because the other axis jitters.
++class ArrowStick {
++	int _x = 0, _y = 0;
++	Common::KeyCode _held = Common::KEYCODE_INVALID;
++public:
++	Common::KeyCode held() const { return _held; }
++	void reset() { _x = _y = 0; _held = Common::KEYCODE_INVALID; }
++	void update(bool horizontal, int value) {
++		(horizontal ? _x : _y) = value;
++		const int release = 7000, press = 16000;
++		switch (_held) {
++		case Common::KEYCODE_LEFT:  if (_x < -release) return; break;
++		case Common::KEYCODE_RIGHT: if (_x > release) return; break;
++		case Common::KEYCODE_UP:    if (_y < -release) return; break;
++		case Common::KEYCODE_DOWN:  if (_y > release) return; break;
++		default: break;
++		}
++		_held = Common::KEYCODE_INVALID;
++		const int ax = _x < 0 ? -_x : _x, ay = _y < 0 ? -_y : _y;
++		if (ax >= press && ax >= ay)
++			_held = _x < 0 ? Common::KEYCODE_LEFT : Common::KEYCODE_RIGHT;
++		else if (ay >= press)
++			_held = _y < 0 ? Common::KEYCODE_UP : Common::KEYCODE_DOWN;
++	}
++};
++}
++
++#endif
