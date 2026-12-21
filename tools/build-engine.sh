@@ -759,6 +759,30 @@ elif ! sed 's/\r$//' "$ui_font_patch" | git apply --reverse --check; then
     exit 1
 fi
 echo "JOTOFix native UI language and font support active"
+# Fixed right-stick arrows, controller/mouse cursor in modals, and native About.
+controller_about_patch="$root/engine/patches/0014-jotofix-controller-cursor-about.patch"
+if sed 's/\r$//' "$controller_about_patch" | git apply --check; then
+    sed 's/\r$//' "$controller_about_patch" | git apply
+elif ! sed 's/\r$//' "$controller_about_patch" | git apply --reverse --check; then
+    echo "JOTOFix controller and About patch does not match pinned source" >&2
+    exit 1
+fi
+# Use the launcher project's revision, not the pinned Director source revision.
+export JOTOFIX_BUILD_REVISION="${JOTOFIX_BUILD_REVISION:-$(git -C "$root" rev-parse HEAD 2>/dev/null || echo local)}"
+python3 - "$root/Cargo.toml" <<'PYABOUT'
+from pathlib import Path
+import os
+import re
+import sys
+version = re.search(r'^version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"', Path(sys.argv[1]).read_text(), re.M).group(1)
+revision = os.environ["JOTOFIX_BUILD_REVISION"]
+if revision != "local" and not re.fullmatch(r"[a-fA-F0-9]{7,40}", revision):
+    raise SystemExit("Invalid JOTOFix build revision")
+text = f"JOTOFix {version}-{revision[:7]} by Legluondunet"
+Path("graphics/joto-build-info.h").write_text(f'#define JOTOFIX_ABOUT_TEXT "{text}"\n')
+print(f"About: {text}")
+PYABOUT
+echo "JOTOFix right-stick arrows, modal cursor and About menu active"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-3}"
@@ -1176,4 +1200,5 @@ else
     "$root/build/engine/$exe" --version
     "$root/build/engine/$exe" --list-engines
 fi
+
 
