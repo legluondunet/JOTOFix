@@ -88,7 +88,7 @@ state/
 
 The executable and original ISO are needed to start a fresh installation. The current Windows package is standalone apart from Windows system DLLs. All distributed documentation, license notices and build reports are grouped under docs/. The configuration, game files, saves and state directories are generated. Keep saves/ when updating. The root runtime-data/ directory and separate JOTOFixEngine executable are no longer required in either integrated build.
 
-Save and load retain the integrated file chooser and existing portable save format. The desktop file-dialog experiment was abandoned to preserve the goal of complete controller-only gameplay. The dedicated translucent panels support keyboard, mouse and controller navigation, virtual keyboard entry and overwrite confirmation. The right stick emits arrow keys once per direction; the left stick moves the pointer, and the D-pad navigates selections. A/Cross activates the selected item or clicks at the controller pointer, B/Circle cancels. The in-game JOTOFix menu opens a version-and-commit About panel. All of these panels reuse the last non-transparent cursor actually rendered by the game score, including its palette, transparency, hotspot and scaling.
+Save and load retain the integrated file chooser and existing portable save format. The desktop file-dialog experiment was abandoned to preserve the goal of complete controller-only gameplay. The dedicated translucent panels support keyboard, mouse and controller navigation, virtual keyboard entry and overwrite confirmation. The right stick emits arrow keys immediately and repeats while held (300 ms delay, then every 80 ms); the Beetle Moves puzzle (Stone 29) ignores repeat events and moves once per direction; the left stick moves the pointer, and the D-pad navigates selections. A/Cross activates the selected item or clicks at the controller pointer, B/Circle cancels. The in-game JOTOFix menu opens a version-and-commit About panel. All of these panels reuse the last non-transparent cursor actually rendered by the game score, including its palette, transparency, hotspot and scaling.
 
 
 ## Oracle icon
@@ -129,6 +129,7 @@ gdb -q -batch -ex 'set pagination off' -ex run -ex 'thread apply all bt' --args 
 ## Licensing
 
 The reused code is GPL-3.0-or-later, with component-specific notices. Preserve upstream copyright and license files. Corresponding source is identified by the immutable revision in engine/source.lock, the pinned SDL revision and the build scripts in this repository. Before a public release, provide complete corresponding source including modifications, build scripts and required license notices for bundled dependencies. The final linked project must comply with applicable GPL terms. Original game data remain the property of their respective rights holders.
+
 
 
 
