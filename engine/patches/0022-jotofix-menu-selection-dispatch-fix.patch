@@ -1,0 +1,86 @@
+diff --git a/backends/events/default/default-events.cpp b/backends/events/default/default-events.cpp
+index af6ea24..3dba6f9 100644
+--- a/backends/events/default/default-events.cpp
++++ b/backends/events/default/default-events.cpp
+@@ -126,6 +126,15 @@ bool DefaultEventManager::notifyEvent(const Common::Event &ev) {
+ bool DefaultEventManager::pollEvent(Common::Event &event) {
+ 	_dispatcher.dispatch();
+ 
++	// Consume the virtual mouse's request after the mapped source loop.
++	// Engine actions belong in this queue, not in VirtualMouse::pollEvent.
++	if (_virtualMouse->takeJotoMenuSelection() && _jotoMenuTrigger.held()) {
++		Common::Event selection;
++		selection.type = Common::EVENT_CUSTOM_ENGINE_ACTION_START;
++		selection.customType = Joto::kMenuStickReleaseAction;
++		_eventQueue.push(selection);
++	}
++
+ 	if (g_engine)
+ 		// Handle autosaves if enabled
+ 		g_engine->handleAutoSave();
+diff --git a/backends/keymapper/virtual-mouse.cpp b/backends/keymapper/virtual-mouse.cpp
+index 3240b87..fc3b3c6 100644
+--- a/backends/keymapper/virtual-mouse.cpp
++++ b/backends/keymapper/virtual-mouse.cpp
+@@ -63,6 +63,7 @@ bool VirtualMouse::pollEvent(Event &event) {
+ 		_mouseVelocityX = _mouseVelocityY = 0;
+ 		_subPixelRemainderX = _subPixelRemainderY = 0;
+ 		_jotoSelection.reset();
++		_jotoSelectionReady = false;
+ 		return false;
+ 	}
+ 	// Update the virtual mouse once per frame (assuming 60Hz)
+@@ -72,13 +73,13 @@ bool VirtualMouse::pollEvent(Event &event) {
+ 	}
+ 	_lastUpdateMillis = curTime;
+ 
+-	// Let the two mapped axes settle together before generating a single
+-	// menu-only selection. No mouse button event is injected into the game.
++	// Let the two mapped axes settle together. A mapped EventSource must
++	// never output an engine action directly (EventDispatcher asserts).
++	// Report the selection to DefaultEventManager out of band instead.
+ 	if (_jotoMenuActive &&
+ 		_jotoSelection.released(_mouseVelocityX == 0.f && _mouseVelocityY == 0.f, curTime)) {
+-		event.type = EVENT_CUSTOM_ENGINE_ACTION_START;
+-		event.customType = Joto::kMenuStickReleaseAction;
+-		return true;
++		_jotoSelectionReady = true;
++		return false;
+ 	}
+ 
+ 	// Adjust the speed of the cursor according to the virtual screen resolution
+@@ -131,6 +132,7 @@ bool VirtualMouse::pollEvent(Event &event) {
+ bool VirtualMouse::notifyEvent(const Event &event) {
+ 	if (event.type == EVENT_FOCUS_LOST || event.type == EVENT_INPUT_CHANGED) {
+ 		_jotoSelection.reset();
++		_jotoSelectionReady = false;
+ 		_inputAxisPositionX = _inputAxisPositionY = 0;
+ 		_mouseVelocityX = _mouseVelocityY = 0.f;
+ 		_subPixelRemainderX = _subPixelRemainderY = 0.f;
+diff --git a/backends/keymapper/virtual-mouse.h b/backends/keymapper/virtual-mouse.h
+index ac151df..a5c0247 100644
+--- a/backends/keymapper/virtual-mouse.h
++++ b/backends/keymapper/virtual-mouse.h
+@@ -60,6 +60,13 @@ public:
+ 	void setJotoMenuActive(bool active) {
+ 		_jotoMenuActive = active;
+ 		_jotoSelection.reset();
++		_jotoSelectionReady = false;
++	}
++	// The engine event is queued only after EventDispatcher has finished.
++	bool takeJotoMenuSelection() {
++		const bool ready = _jotoMenuActive && _jotoSelectionReady;
++		_jotoSelectionReady = false;
++		return ready;
+ 	}
+ 
+ private:
+@@ -90,7 +97,7 @@ private:
+ 	float _subPixelRemainderY;
+ 
+ 	uint32 _lastUpdateMillis;
+-	bool _jotoMenuActive = false;
++	bool _jotoMenuActive = false, _jotoSelectionReady = false;
+ 	Joto::StickNeutralSelection _jotoSelection;
+ };
+ 
