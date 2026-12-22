@@ -1,0 +1,207 @@
+diff --git a/backends/events/default/default-events.cpp b/backends/events/default/default-events.cpp
+index b792457..4339e3a 100644
+--- a/backends/events/default/default-events.cpp
++++ b/backends/events/default/default-events.cpp
+@@ -46,6 +46,7 @@ DefaultEventManager::DefaultEventManager(Common::EventSource *boss) :
+ 	_confirmExitDialogActive(false) {
+ 
+ 	assert(boss);
++	Joto::menuTrigger().reset();
+ 
+ 	_dispatcher.registerSource(boss, false);
+ 	_dispatcher.registerSource(&_artificialEventSource, false);
+@@ -91,7 +92,7 @@ void DefaultEventManager::queueJotoMenuEvent(Common::EventType type, uint32 acti
+ bool DefaultEventManager::notifyEvent(const Common::Event &ev) {
+ 	// D-pad and right stick share a keyboard state, including in the modal UI.
+ 	const unsigned before = _jotoArrowKeys.held();
+-	const bool menuBefore = _jotoMenuTrigger.held();
++	const bool menuBefore = Joto::menuTrigger().held();
+ 	const bool arrowAxis = Joto::rightStickEvent(ev);
+ 	const int dpad = Joto::dpadIndex(ev);
+ 	const bool trigger = Joto::menuTriggerEvent(ev);
+@@ -101,11 +102,27 @@ bool DefaultEventManager::notifyEvent(const Common::Event &ev) {
+ 			ev.joystick.position, now);
+ 	else if (dpad >= 0)
+ 		_jotoArrowKeys.updateDpad(dpad, ev.type == Common::EVENT_JOYBUTTON_DOWN, now);
+-	else if (trigger)
+-		_jotoMenuTrigger.update(ev.joystick.position);
++	else if (trigger) {
++		const int value = ev.joystick.position;
++		// One raw begin/end pair per physical pull, rather than a log per
++		// analog axis sample. The peak distinguishes a light pull.
++		if (value > 1000) {
++			if (!_jotoTriggerPeak)
++				debug("JOTOFix R2 input: begin value=%d", value);
++			if (value > _jotoTriggerPeak)
++				_jotoTriggerPeak = value;
++		} else if (_jotoTriggerPeak) {
++			debug("JOTOFix R2 input: end peak=%d", (int)_jotoTriggerPeak);
++			_jotoTriggerPeak = 0;
++		}
++		Joto::menuTrigger().update(value);
++	}
+ 	else if (ev.type == Common::EVENT_FOCUS_LOST || ev.type == Common::EVENT_INPUT_CHANGED) {
+ 		_jotoArrowKeys.reset();
+-		_jotoMenuTrigger.reset();
++		if (Joto::menuTrigger().held() || _jotoTriggerPeak)
++			debug("JOTOFix R2 input: reset event=%d", (int)ev.type);
++		_jotoTriggerPeak = 0;
++		Joto::menuTrigger().reset();
+ 	}
+ 	const unsigned after = _jotoArrowKeys.held();
+ 	for (unsigned i = 0; i < 4; ++i) {
+@@ -117,8 +134,9 @@ bool DefaultEventManager::notifyEvent(const Common::Event &ev) {
+ 			_eventQueue.push(arrow);
+ 		}
+ 	}
+-	if (menuBefore != _jotoMenuTrigger.held()) {
+-		if (_jotoMenuTrigger.held()) {
++	if (menuBefore != Joto::menuTrigger().held()) {
++		if (Joto::menuTrigger().held()) {
++			debug("JOTOFix R2: pressed value=%d mapper=%d", (int)ev.joystick.position, (int)_keymapper->isEnabled());
+ 			// A new R2 press during a save/confirmation panel must survive
+ 			// that panel, but only if R2 remains held when it closes.
+ 			_jotoMenuOpenPending = !_keymapper->isEnabled();
+@@ -126,6 +144,7 @@ bool DefaultEventManager::notifyEvent(const Common::Event &ev) {
+ 			if (!_jotoMenuOpenPending)
+ 				queueJotoMenuEvent(Common::EVENT_CUSTOM_ENGINE_ACTION_START, Joto::kMenuTriggerAction);
+ 		} else {
++			debug("JOTOFix R2: released");
+ 			// Finish an intentional stick release before closing the menu,
+ 			// including when R2 follows it within the debounce interval.
+ 			if (trigger && !_jotoMenuOpenPending && _virtualMouse->finishJotoMenuSelection())
+@@ -145,14 +164,14 @@ bool DefaultEventManager::pollEvent(Common::Event &event) {
+ 	_dispatcher.dispatch();
+ 
+ 	// Retry a press begun inside a modal overlay after mapping is restored.
+-	if (_jotoMenuOpenPending && _jotoMenuTrigger.held() && _keymapper->isEnabled()) {
++	if (_jotoMenuOpenPending && Joto::menuTrigger().held() && _keymapper->isEnabled()) {
+ 		_jotoMenuOpenPending = false;
+ 		_virtualMouse->setJotoMenuActive(true);
+ 		queueJotoMenuEvent(Common::EVENT_CUSTOM_ENGINE_ACTION_START, Joto::kMenuTriggerAction);
+ 	}
+ 
+ 	// Consume the virtual mouse's request after the mapped source loop.
+-	if (_virtualMouse->takeJotoMenuSelection() && _jotoMenuTrigger.held())
++	if (_virtualMouse->takeJotoMenuSelection() && Joto::menuTrigger().held())
+ 		queueJotoMenuEvent(Common::EVENT_CUSTOM_ENGINE_ACTION_START, Joto::kMenuStickReleaseAction);
+ 
+ 	if (g_engine)
+diff --git a/backends/events/default/default-events.h b/backends/events/default/default-events.h
+index d29469d..0ec353a 100644
+--- a/backends/events/default/default-events.h
++++ b/backends/events/default/default-events.h
+@@ -48,7 +48,7 @@ class DefaultEventManager : public Common::EventManager, Common::EventObserver {
+ 
+ 	Common::Queue<Common::Event> _eventQueue;
+ 	Joto::ArrowKeys _jotoArrowKeys;
+-	Joto::MenuTrigger _jotoMenuTrigger;
++	uint16 _jotoTriggerPeak = 0;
+ 	bool _jotoMenuOpenPending = false;
+ 	void queueJotoMenuEvent(Common::EventType type, uint32 action);
+ 	bool notifyEvent(const Common::Event &ev) override;
+diff --git a/engines/director/events.cpp b/engines/director/events.cpp
+index 3c3c1f6..31e3b8a 100644
+--- a/engines/director/events.cpp
++++ b/engines/director/events.cpp
+@@ -23,6 +23,8 @@
+ #include "common/keyboard.h"
+ #include "common/system.h"
+ #include "graphics/joto-language.h"
++#include "graphics/joto-stick.h"
++#include "backends/keymapper/keymapper.h"
+ 
+ #include "audio/mixer.h"
+ 
+@@ -60,7 +62,25 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
+ 	debugC(9, kDebugEvents, "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n");
+ 
+ 	Common::Event event;
+-	while (pollEvent(event)) {
++	while (true) {
++		if (!pollEvent(event)) {
++			// R2 may have been polled by a script, movie transition, or
++			// temporary panel before the menubar became available. A
++			// held, unacknowledged request is retried in normal processing.
++			Common::EventManager *events = g_system->getEventManager();
++			if (skipWindowManager || !Joto::menuTrigger().pending() || !_wm->getMenu() ||
++				!events->getKeymapper()->isEnabled() || events->shouldQuit() || events->shouldReturnToLauncher())
++				break;
++			event = Common::Event();
++			event.type = Common::EVENT_CUSTOM_ENGINE_ACTION_START;
++			event.customType = Joto::kMenuTriggerAction;
++			debug("JOTOFix R2: retry pending menu open");
++		}
++
++		if (event.type == Common::EVENT_CUSTOM_ENGINE_ACTION_START &&
++			event.customType == Joto::kMenuTriggerAction && (skipWindowManager || !_wm->getMenu()))
++			debug("JOTOFix R2: open deferred wm_skipped=%d menu_present=%d",
++				(int)skipWindowManager, (int)(_wm->getMenu() != nullptr));
+ 		if (Director::DT::isMouseInputIgnored()) {
+ 			if (Common::isMouseEvent(event)) {
+ 				if (event.type == Common::EVENT_LBUTTONDOWN) {
+diff --git a/graphics/joto-stick.h b/graphics/joto-stick.h
+index c87fe98..1e85a29 100644
+--- a/graphics/joto-stick.h
++++ b/graphics/joto-stick.h
+@@ -64,13 +64,29 @@ inline bool menuTriggerEvent(const Common::Event &ev) {
+ enum { kMenuTriggerAction = 0x4a4f544f, kMenuStickReleaseAction = 0x4a4f5450 };
+ 
+ class MenuTrigger {
+-	bool _held = false;
++	bool _held = false, _pending = false;
+ public:
+ 	bool held() const { return _held; }
+-	void update(int value) { _held = _held ? value > 7000 : value >= 16000; }
+-	void reset() { _held = false; }
++	bool pending() const { return _held && _pending; }
++	void acknowledge() { _pending = false; }
++	void update(int value) {
++		// A light pull should open the menu; keep hysteresis to reject jitter.
++		const bool next = _held ? value > 2500 : value >= 5500;
++		if (next != _held) {
++			_held = next;
++			_pending = next;
++		}
++	}
++	void reset() { _held = _pending = false; }
+ };
+ 
++// A request survives event polling during movie transitions and overlays.
++// Only the actual menubar acknowledges it, and release cancels it.
++inline MenuTrigger &menuTrigger() {
++	static MenuTrigger trigger;
++	return trigger;
++}
++
+ // Arm only after real virtual-mouse movement. Wait for a stable neutral
+ // stick so a transient zero between mapped axes cannot execute a command.
+ class StickNeutralSelection {
+diff --git a/graphics/macgui/macmenu.cpp b/graphics/macgui/macmenu.cpp
+index dc67709..af0cb92 100644
+--- a/graphics/macgui/macmenu.cpp
++++ b/graphics/macgui/macmenu.cpp
+@@ -1362,15 +1362,21 @@ bool MacMenu::processEvent(Common::Event &event) {
+ 		 event.type == Common::EVENT_CUSTOM_ENGINE_ACTION_END) &&
+ 		event.customType == Joto::kMenuTriggerAction) {
+ 		if (event.type == Common::EVENT_CUSTOM_ENGINE_ACTION_START) {
+-			_jotoTriggerWasVisible = _isVisible;
++			// Ignore an old queued open after a release or an already
++			// acknowledged press. A held request is acknowledged here.
++			if (!Joto::menuTrigger().pending())
++				return true;
++			if (!_jotoTriggerMenu)
++				_jotoTriggerWasVisible = _isVisible;
+ 			if (!_active) {
+ 				_wm->activateMenu();
+ 				setActive(true);
+ 			}
+ 			_jotoTriggerMenu = true;
+ 			_contentIsDirty = true;
++			Joto::menuTrigger().acknowledge();
+ 			debug("JOTOFix menu: opened by R2");
+-		} else if (_jotoTriggerMenu) {
++		} else if (_jotoTriggerMenu && !Joto::menuTrigger().held()) {
+ 			debug("JOTOFix menu: R2 released");
+ 			closeMenu();
+ 		}
