@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 81: Windows 3.1-inspired menu refinement.
+  # Build 82: Options overlay and Windows 95-inspired menu refinement.
   push:
     branches: [ui/menu-appearance-options]
     paths: ['.github/workflows/build.yml']
