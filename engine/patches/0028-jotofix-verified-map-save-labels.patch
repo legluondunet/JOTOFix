@@ -1,0 +1,109 @@
+diff --git a/engines/director/joto-location.h b/engines/director/joto-location.h
+index 0c32240..171c2dc 100644
+--- a/engines/director/joto-location.h
++++ b/engines/director/joto-location.h
+@@ -66,24 +66,51 @@ inline const char *puzzleTitle(int number, bool fr) {
+ 	}
+ }
+ 
++inline int puzzleFromNode(Common::String node) {
++	node.toUppercase();
++	if (node.size() >= 3 && node[0] == 'P' && digit(node[1]) && digit(node[2]))
++		return (node[1] - '0') * 10 + node[2] - '0';
++	return 0;
++}
++
+ inline Common::String titleForNode(Common::String node, int index, bool fr) {
+ 	node.toUppercase();
+-	// The map names use Pxx for puzzle locations, e.g. P09M, P16M2.
+-	// A and W are the altar and well rooms (A3FI, W9D6B, etc.).
+-	if (node.size() >= 2 && digit(node[1])) {
+-		if (node[0] == 'P' && node.size() >= 3 && digit(node[2])) {
+-			const int number = (node[1] - '0') * 10 + node[2] - '0';
+-			if (const char *title = puzzleTitle(number, fr))
+-				return title;
+-			return Common::String::format("%s %d", fr ? "Galerie des enigmes" : "Puzzle gallery", number);
++	// The map confirms PxxE/PxxX as the entrance/exit for every one
++	// of the 24 puzzles, and PxxP/PD/PE as its puzzle board.
++	const int number = puzzleFromNode(node);
++	if (number > 0) {
++		if (const char *title = puzzleTitle(number, fr)) {
++			Common::String label(title);
++			if (node == "P29M")
++				return label + (fr ? " - Coffre" : " - Chest");
++			if (node == "P16M2")
++				return label + (fr ? " - Poetes" : " - Poets");
++			if (node.size() == 4 && node[3] == 'E')
++				return label + (fr ? " - Entree" : " - Entrance");
++			if (node.size() == 4 && node[3] == 'X')
++				return label + (fr ? " - Sortie" : " - Exit");
++			return label;
+ 		}
++		return Common::String::format("%s %d", fr ? "Galerie des enigmes" : "Puzzle gallery", number);
++	}
++	// The additional map zones are named by the original navigation
++	// instructions' folders: ALTAROOM, WELLROOM, ENTRANCE and ENDGAME.
++	if (node == "WELLDOOR")
++		return fr ? "Entree du puits" : "Well entrance";
++	if (node == "CREDITS")
++		return fr ? "Generique" : "Credits";
++	if (node.size() >= 2 && digit(node[1])) {
+ 		if (node[0] == 'A')
+ 			return fr ? "Salle de l'autel" : "Altar room";
+-		if (node[0] == 'W')
++		if (node[0] == 'W') {
++			if (node.size() == 3 && node[2] == 'S')
++				return fr ? "Pierres du puits" : "Well stones";
+ 			return fr ? "Salle du puits" : "Well room";
++		}
++		if (node[0] == 'E')
++			return "Epilogue";
+ 	}
+-	// Avoid exposing technical script/movie names when the location does
+-	// not have a known title. A node number still distinguishes locations.
++	// Keep a neutral fallback for modified or unfamiliar maps.
+ 	if (index > 0)
+ 		return Common::String::format("Exploration %d", index);
+ 	return "Exploration";
+diff --git a/engines/director/util.cpp b/engines/director/util.cpp
+index bd6108d..d9e792e 100644
+--- a/engines/director/util.cpp
++++ b/engines/director/util.cpp
+@@ -1005,22 +1005,30 @@ static Common::String jotoMovieName(Movie *movie) {
+ static Common::String jotoSaveLocation(bool fr) {
+ 	const Common::String movie = jotoMovieName(g_director->getCurrentMovie());
+ 	int puzzle = JotoLocation::puzzleFromMovie(movie);
+-	// The layout movie (scrnsz1.dxr) owns the game menu. If a puzzle
+-	// is running in a visible Movie-In-A-Window, identify that instead.
+-	if (!JotoLocation::puzzleTitle(puzzle, fr)) {
++	const char *title = JotoLocation::puzzleTitle(puzzle, fr);
++	Common::String location;
++	if (title) {
++		location = title;
++	} else if (!g_director->_jotoNavNode.empty()) {
++		// The actual navigation node takes precedence over a movie merely
++		// preloaded in another window (loadPuzzle before visitPuzzleRoom).
++		puzzle = JotoLocation::puzzleFromNode(g_director->_jotoNavNode);
++		location = JotoLocation::titleForNode(g_director->_jotoNavNode, g_director->_jotoNavNodeIndex, fr);
++	} else {
++		// A visible puzzle is only a fallback if no node has been reported.
+ 		for (Window *window : *g_director->getWindowList()) {
+ 			if (!window || !window->getMacWindow() || !window->getMacWindow()->isVisible())
+ 				continue;
+ 			const int candidate = JotoLocation::puzzleFromMovie(jotoMovieName(window->getCurrentMovie()));
+-			if (JotoLocation::puzzleTitle(candidate, fr)) {
++			if (const char *candidateTitle = JotoLocation::puzzleTitle(candidate, fr)) {
+ 				puzzle = candidate;
++				location = candidateTitle;
+ 				break;
+ 			}
+ 		}
++		if (location.empty())
++			location = JotoLocation::titleForNode(g_director->_jotoNavNode, g_director->_jotoNavNodeIndex, fr);
+ 	}
+-	const char *title = JotoLocation::puzzleTitle(puzzle, fr);
+-	Common::String location = title ? Common::String(title) : JotoLocation::titleForNode(
+-		g_director->_jotoNavNode, g_director->_jotoNavNodeIndex, fr);
+ 	debug("JOTOFix save location: movie=%s puzzle=%d node=%d name=%s label=%s",
+ 		movie.c_str(), puzzle, g_director->_jotoNavNodeIndex, g_director->_jotoNavNode.c_str(), location.c_str());
+ 	return location;
