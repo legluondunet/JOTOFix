@@ -1,5 +1,5 @@
 diff --git a/engines/director/events.cpp b/engines/director/events.cpp
-index 0900373..666d1a6 100644
+index 0900373..9f8e79b 100644
 --- a/engines/director/events.cpp
 +++ b/engines/director/events.cpp
 @@ -29,7 +29,7 @@
@@ -7,7 +7,7 @@ index 0900373..666d1a6 100644
  
  #include "graphics/joto-message.h"
 -#include "graphics/joto-build-info.h"
-+#include "graphics/joto-about.h"
++#include "graphics/joto-about-panel.h"
  
  #include "graphics/macgui/macwindowmanager.h"
  
@@ -33,15 +33,15 @@ index 0900373..666d1a6 100644
  		}
  
  		// We want to handle these events regardless.
-diff --git a/graphics/joto-about.h b/graphics/joto-about.h
+diff --git a/graphics/joto-about-panel.h b/graphics/joto-about-panel.h
 new file mode 100644
-index 0000000..8ad86c6
+index 0000000..4fad64c
 --- /dev/null
-+++ b/graphics/joto-about.h
++++ b/graphics/joto-about-panel.h
 @@ -0,0 +1,127 @@
 +/* JOTOFix project credits and source link. GPL-3.0-or-later. */
-+#ifndef GRAPHICS_JOTO_ABOUT_H
-+#define GRAPHICS_JOTO_ABOUT_H
++#ifndef GRAPHICS_JOTO_ABOUT_PANEL_H
++#define GRAPHICS_JOTO_ABOUT_PANEL_H
 +
 +#include "graphics/joto-overlay.h"
 +#include "graphics/joto-language.h"
