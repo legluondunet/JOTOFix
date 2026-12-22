@@ -301,7 +301,7 @@ jobs:
             cp build/engine/JOTOFix.exe build/windows-debug/JOTOFix.exe
             printf '%s\n' "$JOTOFIX_BUILD_REVISION" > build/windows-debug/docs/revision.txt
           fi
-          # Build 70: retain the hidden game menubar only for its owning movie.
+          # Build 71: explicit menu clicks, automatic save names and confirmed deletion.
           nm -C --defined-only build/engine/JOTOFix.exe > build/player-symbols.txt
           grep -E 'GUI::dumpAllDialogs|MainMenuDialog::|GUI::Launcher|GUI::GlobalOptionsDialog|GUI::SaveLoadChooser|GUI::FileBrowserDialog|GUI::MessageDialog|GUI::ThemeEngine' build/player-symbols.txt > build/engine/docs/remaining-gui-symbols.txt || true
           for pattern in 'GUI::dumpAllDialogs' 'MainMenuDialog::' 'GUI::Launcher' 'GUI::GlobalOptionsDialog' 'GUI::SaveLoadChooser' 'GUI::FileBrowserDialog' 'GUI::MessageDialog' 'GUI::ThemeEngine'; do
