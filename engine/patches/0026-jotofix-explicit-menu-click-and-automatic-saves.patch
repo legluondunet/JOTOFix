@@ -1,0 +1,801 @@
+diff --git a/backends/events/default/default-events.cpp b/backends/events/default/default-events.cpp
+index 4339e3a..ce2ebdb 100644
+--- a/backends/events/default/default-events.cpp
++++ b/backends/events/default/default-events.cpp
+@@ -140,16 +140,10 @@ bool DefaultEventManager::notifyEvent(const Common::Event &ev) {
+ 			// A new R2 press during a save/confirmation panel must survive
+ 			// that panel, but only if R2 remains held when it closes.
+ 			_jotoMenuOpenPending = !_keymapper->isEnabled();
+-			_virtualMouse->setJotoMenuActive(!_jotoMenuOpenPending);
+ 			if (!_jotoMenuOpenPending)
+ 				queueJotoMenuEvent(Common::EVENT_CUSTOM_ENGINE_ACTION_START, Joto::kMenuTriggerAction);
+ 		} else {
+ 			debug("JOTOFix R2: released");
+-			// Finish an intentional stick release before closing the menu,
+-			// including when R2 follows it within the debounce interval.
+-			if (trigger && !_jotoMenuOpenPending && _virtualMouse->finishJotoMenuSelection())
+-				queueJotoMenuEvent(Common::EVENT_CUSTOM_ENGINE_ACTION_START, Joto::kMenuStickReleaseAction);
+-			_virtualMouse->setJotoMenuActive(false);
+ 			if (!_jotoMenuOpenPending)
+ 				queueJotoMenuEvent(Common::EVENT_CUSTOM_ENGINE_ACTION_END, Joto::kMenuTriggerAction);
+ 			_jotoMenuOpenPending = false;
+@@ -166,14 +160,9 @@ bool DefaultEventManager::pollEvent(Common::Event &event) {
+ 	// Retry a press begun inside a modal overlay after mapping is restored.
+ 	if (_jotoMenuOpenPending && Joto::menuTrigger().held() && _keymapper->isEnabled()) {
+ 		_jotoMenuOpenPending = false;
+-		_virtualMouse->setJotoMenuActive(true);
+ 		queueJotoMenuEvent(Common::EVENT_CUSTOM_ENGINE_ACTION_START, Joto::kMenuTriggerAction);
+ 	}
+ 
+-	// Consume the virtual mouse's request after the mapped source loop.
+-	if (_virtualMouse->takeJotoMenuSelection() && Joto::menuTrigger().held())
+-		queueJotoMenuEvent(Common::EVENT_CUSTOM_ENGINE_ACTION_START, Joto::kMenuStickReleaseAction);
+-
+ 	if (g_engine)
+ 		// Handle autosaves if enabled
+ 		g_engine->handleAutoSave();
+diff --git a/backends/keymapper/virtual-mouse.cpp b/backends/keymapper/virtual-mouse.cpp
+index fc3b3c6..3d499ef 100644
+--- a/backends/keymapper/virtual-mouse.cpp
++++ b/backends/keymapper/virtual-mouse.cpp
+@@ -62,8 +62,6 @@ bool VirtualMouse::pollEvent(Event &event) {
+ 		_inputAxisPositionX = _inputAxisPositionY = 0;
+ 		_mouseVelocityX = _mouseVelocityY = 0;
+ 		_subPixelRemainderX = _subPixelRemainderY = 0;
+-		_jotoSelection.reset();
+-		_jotoSelectionReady = false;
+ 		return false;
+ 	}
+ 	// Update the virtual mouse once per frame (assuming 60Hz)
+@@ -73,15 +71,6 @@ bool VirtualMouse::pollEvent(Event &event) {
+ 	}
+ 	_lastUpdateMillis = curTime;
+ 
+-	// Let the two mapped axes settle together. A mapped EventSource must
+-	// never output an engine action directly (EventDispatcher asserts).
+-	// Report the selection to DefaultEventManager out of band instead.
+-	if (_jotoMenuActive &&
+-		_jotoSelection.released(_mouseVelocityX == 0.f && _mouseVelocityY == 0.f, curTime)) {
+-		_jotoSelectionReady = true;
+-		return false;
+-	}
+-
+ 	// Adjust the speed of the cursor according to the virtual screen resolution
+ 	Common::Rect screenSize;
+ 	if (g_system->isOverlayVisible()) {
+@@ -109,9 +98,6 @@ bool VirtualMouse::pollEvent(Event &event) {
+ 		return false;
+ 	}
+ 
+-	if (_jotoMenuActive)
+-		_jotoSelection.moved();
+-
+ 	// Send a mouse event
+ 	Common::Point oldPos = g_system->getEventManager()->getMousePos();
+ 
+@@ -131,8 +117,6 @@ bool VirtualMouse::pollEvent(Event &event) {
+ 
+ bool VirtualMouse::notifyEvent(const Event &event) {
+ 	if (event.type == EVENT_FOCUS_LOST || event.type == EVENT_INPUT_CHANGED) {
+-		_jotoSelection.reset();
+-		_jotoSelectionReady = false;
+ 		_inputAxisPositionX = _inputAxisPositionY = 0;
+ 		_mouseVelocityX = _mouseVelocityY = 0.f;
+ 		_subPixelRemainderX = _subPixelRemainderY = 0.f;
+diff --git a/backends/keymapper/virtual-mouse.h b/backends/keymapper/virtual-mouse.h
+index 177c550..30347ae 100644
+--- a/backends/keymapper/virtual-mouse.h
++++ b/backends/keymapper/virtual-mouse.h
+@@ -25,7 +25,6 @@
+ #include "common/scummsys.h"
+ 
+ #include "common/events.h"
+-#include "graphics/joto-stick.h"
+ 
+ namespace Common {
+ 
+@@ -56,27 +55,6 @@ public:
+ 	/** Add the virtual mouse keymapper actions to a keymap */
+ 	void addActionsToKeymap(Keymap *keymap);
+ 
+-	// The default event manager enables release-to-select only while R2 is held.
+-	void setJotoMenuActive(bool active) {
+-		_jotoMenuActive = active;
+-		_jotoSelection.reset();
+-		_jotoSelectionReady = false;
+-	}
+-	// The engine event is queued only after EventDispatcher has finished.
+-	bool takeJotoMenuSelection() {
+-		const bool ready = _jotoMenuActive && _jotoSelectionReady;
+-		_jotoSelectionReady = false;
+-		return ready;
+-	}
+-
+-	bool finishJotoMenuSelection() {
+-		const bool neutral = _mouseVelocityX == 0.f && _mouseVelocityY == 0.f;
+-		const bool ready = _jotoMenuActive && neutral &&
+-			(_jotoSelectionReady || _jotoSelection.finish(neutral));
+-		_jotoSelectionReady = false;
+-		_jotoSelection.reset();
+-		return ready;
+-	}
+ 
+ private:
+ 	static const int32 kUpdateDelay = 12;
+@@ -106,8 +84,6 @@ private:
+ 	float _subPixelRemainderY;
+ 
+ 	uint32 _lastUpdateMillis;
+-	bool _jotoMenuActive = false, _jotoSelectionReady = false;
+-	Joto::StickNeutralSelection _jotoSelection;
+ };
+ 
+ } // End of namespace Common
+diff --git a/engines/director/joto-save-dialog.h b/engines/director/joto-save-dialog.h
+index 14c9ea5..54797b4 100644
+--- a/engines/director/joto-save-dialog.h
++++ b/engines/director/joto-save-dialog.h
+@@ -14,16 +14,15 @@
+ namespace Director {
+ 
+ class JotoSaveDialog : private Joto::Overlay {
+-	enum Mode { List, Name, Confirm };
+-	enum { Visible = 7, Columns = 10, Keys = 41, MaxName = 32 };
+-	const bool _save, _fr;
+-	const Common::String _prefix, _suffix;
++	enum Mode { List, NewSave, Replace, Delete, DeleteFailed };
++	enum { Visible = 7 };
++	const bool _save, _fr, _saveAs;
++	const Common::String _prefix, _suffix, _mask, _level;
+ 	Common::StringArray _files;
+-	Common::String _name, _pending, _result;
+-	Mode _mode = List, _previous = List;
+-	int _selected = 0, _top = 0, _key = Keys - 1, _confirm = 0;
+-	bool _upper = false, _done = false, _mouseDown = false;
+-	bool _directName = false;
++	Common::String _pending, _result;
++	Mode _mode = List;
++	int _selected = 0, _top = 0, _confirm = 0;
++	bool _done = false, _mouseDown = false;
+ 
+ 	const char *tr(const char *en, const char *fr) const { return _fr ? fr : en; }
+ 
+@@ -43,100 +42,148 @@ class JotoSaveDialog : private Joto::Overlay {
+ 		return Common::String();
+ 	}
+ 
+-	bool legal(char ch) const {
+-		return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
+-			(ch >= '0' && ch <= '9') || ch == ' ' || ch == '-' || ch == '_';
+-	}
++	static bool digit(char ch) { return ch >= '0' && ch <= '9'; }
+ 
+-	void append(char ch) {
+-		if (_name.size() < MaxName && legal(ch))
+-			_name += ch;
++	// The movie archive supplies the puzzle identifier, including in
++	// localized editions. Do not guess titles for unidentified puzzles.
++	static Common::String levelName(Common::String movie, bool fr) {
++		uint start = 0;
++		for (uint i = 0; i < movie.size(); ++i)
++			if (movie[i] == '/' || movie[i] == '\\' || movie[i] == ':')
++				start = i + 1;
++		movie = movie.substr(start);
++		const uint dot = movie.rfind('.');
++		if (dot != Common::String::npos) movie = movie.substr(0, dot);
++		movie.toLowercase();
++		if (movie == "navigate" || movie == "navload")
++			return "Navigation";
++		if (movie == "stone_29")
++			return fr ? "Scarabee" : "Beetle";
++		if (movie.hasPrefix("stone_") && movie.size() > 6) {
++			bool numbered = true;
++			for (uint i = 6; i < movie.size(); ++i)
++				if (!digit(movie[i])) numbered = false;
++			if (numbered)
++				return Common::String(fr ? "Enigme_" : "Puzzle_") + movie.substr(6, 6);
++		}
++		// Keep names portable, short and ASCII-only for the legacy FileIO XObject.
++		Common::String name;
++		for (uint i = 0; i < movie.size() && name.size() < 12; ++i) {
++			const char ch = movie[i];
++			if ((ch >= 'a' && ch <= 'z') || digit(ch))
++				name += ch;
++			else if (!name.empty() && name.lastChar() != '_')
++				name += '_';
++		}
++		if (!name.empty() && name.lastChar() == '_') name.deleteLastChar();
++		if (name.empty()) return fr ? "Partie" : "Game";
++		if (name[0] >= 'a' && name[0] <= 'z') name.setChar(name[0] - 'a' + 'A', 0);
++		return name;
+ 	}
+ 
+-	Common::String defaultName() const {
+-		for (uint n = 1; ; ++n) {
+-			Common::String candidate = Common::String::format("%s %03u", tr("Game", "Partie"), n);
+-			if (existing(_prefix + candidate + _suffix).empty())
+-				return candidate;
++	// Extract the fixed-width local timestamp in our generated filenames;
++	// older user-named saves are kept and sorted alphabetically afterwards.
++	static Common::String timestamp(const Common::String &file) {
++		for (uint i = 1; i + 19 <= file.size(); ++i) {
++			if (file[i - 1] != '_') continue;
++			bool valid = true;
++			for (uint j = 0; j < 19; ++j) {
++				const char ch = file[i + j];
++				if (j == 4 || j == 7 || j == 13 || j == 16) valid &= ch == '-';
++				else if (j == 10) valid &= ch == '_';
++				else valid &= digit(ch);
++			}
++			if (valid) return file.substr(i, 19);
+ 		}
++		return Common::String();
++	}
++
++	void refreshFiles() {
++		_files.clear();
++		for (const auto &file : g_system->getSavefileManager()->listSavefiles(_mask))
++			if (file.hasPrefixIgnoreCase(_prefix) && file.hasSuffixIgnoreCase(_suffix) &&
++				file.size() > _prefix.size() + _suffix.size())
++				_files.push_back(file);
++		Common::sort(_files.begin(), _files.end(), [](const Common::String &a, const Common::String &b) {
++			const Common::String ad = timestamp(a), bd = timestamp(b);
++			if (ad != bd) return bd < ad;
++			return a < b;
++		});
++		_selected = CLIP(_selected, 0, MAX(0, count() - 1));
++		_top = CLIP(_top, 0, MAX(0, count() - Visible));
++		if (_selected < _top) _top = _selected;
++		if (_selected >= _top + Visible) _top = _selected - Visible + 1;
++	}
++
++	Common::String uniqueFile(const Common::String &base) const {
++		Common::String candidate = _prefix + base + _suffix;
++		for (uint n = 2; !existing(candidate).empty(); ++n)
++			candidate = _prefix + base + Common::String::format("-%02u", n) + _suffix;
++		return candidate;
++	}
++
++	Common::String newFile() const {
++		TimeDate now;
++		g_system->getTimeAndDate(now);
++		return uniqueFile(_level + Common::String::format("_%04d-%02d-%02d_%02d-%02d-%02d",
++			now.tm_year + 1900, now.tm_mon + 1, now.tm_mday, now.tm_hour, now.tm_min, now.tm_sec));
+ 	}
+ 
+ 	int count() const { return (int)_files.size() + (_save ? 1 : 0); }
+ 	int visibleCount() const { return CLIP(count(), 1, (int)Visible); }
+ 	int listTop() const { return (H - visibleCount() * 29 - 104) / 2 + 47; }
+-	Common::Rect listRect(int row) const { return Common::Rect(80, listTop() + row * 29, 400, listTop() + row * 29 + 27); }
+-	int actionsY() const { return _mode == List ? listTop() + visibleCount() * 29 + 13 : 304; }
+-	Common::Rect cancelRect() const { return Common::Rect(80, actionsY(), 188, actionsY() + 30); }
+-	Common::Rect submitRect() const { return Common::Rect(276, actionsY(), 400, actionsY() + 30); }
+-	Common::Rect keyRect(int k) const {
+-		if (k < 37) {
+-			return Common::Rect(65 + k % Columns * 35, 122 + k / Columns * 30,
+-				98 + k % Columns * 35, 149 + k / Columns * 30);
+-		}
+-		if (k == 37) return Common::Rect(310, 212, 413, 239);
+-		if (k == 38) return Common::Rect(65, 242, 168, 269);
+-		if (k == 39) return Common::Rect(170, 242, 413, 269);
+-		return submitRect();
+-	}
++	Common::Rect listRect(int row) const { return Common::Rect(48, listTop() + row * 29, 432, listTop() + row * 29 + 27); }
++	int actionsY() const { return listTop() + visibleCount() * 29 + 13; }
++	Common::Rect cancelRect() const { return Common::Rect(48, actionsY(), 163, actionsY() + 30); }
++	Common::Rect deleteRect() const { return Common::Rect(182, actionsY(), 298, actionsY() + 30); }
++	Common::Rect submitRect() const { return Common::Rect(317, actionsY(), 432, actionsY() + 30); }
+ 	Common::Rect confirmRect(int i) const {
+ 		return i ? Common::Rect(276, 222, 400, 252) : Common::Rect(80, 222, 204, 252);
+ 	}
+ 
+-	Common::String keyLabel(int k) const {
+-		static const char azerty[] = "azertyuiopqsdfghjklmwxcvbn0123456789-";
+-		static const char qwerty[] = "qwertyuiopasdfghjklzxcvbnm0123456789-";
+-		if (k < 37) {
+-			char ch = (_fr ? azerty : qwerty)[k];
+-			if (_upper && ch >= 'a' && ch <= 'z') ch -= 'a' - 'A';
+-			return Common::String(ch);
+-		}
+-		switch (k) {
+-		case 37: return _upper ? "abc" : tr("Shift", "Maj.");
+-		case 38: return tr("Erase", "Effacer");
+-		case 39: return tr("Space", "Espace");
+-		default: return tr("Save", "Enregistrer");
+-		}
+-	}
+-
++	bool existingSelected() const { return _selected >= (_save ? 1 : 0) && _selected < count(); }
+ 
+ 	void draw() override {
+ 		_surface.fillRect(Common::Rect(W, H), rgba(153));
+ 		if (_mode == List) {
+ 			const char *title = _save ? tr("Save", "Enregistrer") : tr("Open", "Ouvrir");
+ 			text(title, 36, listTop() - 43, W - 72, true, 2);
+-			_surface.fillRect(Common::Rect(80, listTop() - 5, 400, listTop() - 4), rgba(100, 255));
+-			_surface.fillRect(Common::Rect(80, listTop() + visibleCount() * 29 + 2, 400, listTop() + visibleCount() * 29 + 3), rgba(100, 255));
++			_surface.fillRect(Common::Rect(48, listTop() - 5, 432, listTop() - 4), rgba(100, 255));
++			_surface.fillRect(Common::Rect(48, listTop() + visibleCount() * 29 + 2, 432, listTop() + visibleCount() * 29 + 3), rgba(100, 255));
+ 			for (int row = 0; row < Visible && _top + row < count(); ++row) {
+ 				const int i = _top + row;
+ 				Common::String label = _save && i == 0 ? tr("+ New save", "+ Nouvelle sauvegarde") :
+ 					displayName(_files[i - (_save ? 1 : 0)]);
+-				const Common::Rect r = listRect(row);
+-				button(r, (i == _selected ? ">   " : "    ") + label, i == _selected, false, false);
++				button(listRect(row), (i == _selected ? ">   " : "    ") + label, i == _selected, false, false);
++			}
++			if (!count()) text(tr("No saved games yet", "Aucune sauvegarde"), 48, listTop() + 7, 384, true);
++			if (count() > Visible) text(Common::String::format("%d / %d", _selected + 1, count()), 340, listTop() - 25, 92, true);
++			button(cancelRect(), tr("Cancel", "Annuler"), false, true);
++			if (existingSelected()) {
++				button(deleteRect(), tr("Delete", "Supprimer"), false, true);
++				text(tr("Square (PS) / X (Xbox): Delete", "Carre (PS) / X (Xbox) : Supprimer"), 48, actionsY() + 38, 384, true);
+ 			}
+-			if (!count()) text(tr("No saved games yet", "Aucune sauvegarde"), 80, listTop() + 7, 320, true);
+-			if (count() > Visible) text(Common::String::format("%d / %d", _selected + 1, count()), 205, actionsY() + 10, 70, true);
+-			button(cancelRect(), tr("Cancel", "Annuler"), false);
+-			button(submitRect(), title, false, true);
+-		} else if (_mode == Name) {
+-			text(tr("Save as", "Enregistrer sous"), 32, 44, W - 64, true, 2);
+-			text(tr("Save name", "Nom de la sauvegarde"), 65, 77, 350);
+-			_surface.frameRect(Common::Rect(65, 92, 415, 114), rgba(230, 255));
+-			text(_name + "|", 72, 97, 336);
+-			for (int i = 0; i < Keys; ++i)
+-				button(keyRect(i), keyLabel(i), i == _key, true);
+-			button(cancelRect(), tr("Cancel", "Annuler"), false);
++			if (count()) button(submitRect(), title, false, true);
++		} else if (_mode == DeleteFailed) {
++			text(tr("Unable to delete", "Suppression impossible"), 25, 115, 430, true, 2);
++			text(displayName(_pending), 48, 174, 384, true);
++			button(confirmRect(1), "OK", true, true);
+ 		} else {
+-			text(tr("Replace saved game?", "Remplacer la sauvegarde ?"), 25, 115, 430, true, 2);
+-			text(displayName(_pending), 80, 174, 320, true);
+-			button(confirmRect(0), tr("Cancel", "Annuler"), _confirm == 0);
+-			button(confirmRect(1), tr("Replace", "Remplacer"), _confirm == 1, true);
++			const char *title = _mode == NewSave ? tr("Save as", "Enregistrer sous") :
++				_mode == Replace ? tr("Replace saved game?", "Remplacer la sauvegarde ?") :
++				tr("Delete saved game?", "Supprimer la sauvegarde ?");
++			const char *action = _mode == NewSave ? tr("Save", "Enregistrer") :
++				_mode == Replace ? tr("Replace", "Remplacer") : tr("Delete", "Supprimer");
++			text(title, 25, 115, 430, true, 2);
++			text(displayName(_pending), 48, 174, 384, true);
++			button(confirmRect(0), tr("Cancel", "Annuler"), _confirm == 0, true);
++			button(confirmRect(1), action, _confirm == 1, true);
+ 		}
+ 		compose();
+ 	}
+ 
+ 	void back() {
+-		if (_mode == Confirm) _mode = _previous;
+-		else if (_mode == Name && !_directName) _mode = List;
++		if (_mode != List && !_saveAs) _mode = List;
+ 		else _done = true;
+ 		_dirty = true;
+ 	}
+@@ -145,85 +192,69 @@ class JotoSaveDialog : private Joto::Overlay {
+ 		_result = file; _done = true;
+ 	}
+ 
+-	void confirmOverwrite(const Common::String &file) {
+-		_pending = file;
+-		_previous = _mode;
+-		_mode = Confirm;
+-		_confirm = 0;
++	void prepareNew() {
++		refreshFiles();
++		_pending = newFile();
++		_mode = NewSave;
++		_confirm = 1;
++		_dirty = true;
+ 	}
+ 
+-	void saveName() {
+-		uint start = 0, end = _name.size();
+-		while (start < end && _name[start] == ' ') ++start;
+-		while (end > start && _name[end - 1] == ' ') --end;
+-		if (start == end) return;
+-		Common::String file = _prefix + _name.substr(start, end - start) + _suffix;
+-		Common::String found = existing(file);
+-		if (!found.empty()) confirmOverwrite(found);
+-		else selectFile(file);
++	void prepareDelete() {
++		if (_mode != List || !existingSelected()) return;
++		_pending = _files[_selected - (_save ? 1 : 0)];
++		_mode = Delete;
++		_confirm = 0; // Never default to irreversible deletion.
++		_dirty = true;
++	}
++
++	void deleteFile() {
++		// Only a file from our scoped listing may be deleted. Refresh after
++		// success (including when the last save disappears) or failure.
++		const Common::String file = existing(_pending);
++		const bool ok = !file.empty() && g_system->getSavefileManager()->removeSavefile(file);
++		debug("JOTOFix saves: delete %s result=%d", _pending.c_str(), (int)ok);
++		refreshFiles();
++		_mode = ok ? List : DeleteFailed;
++		_confirm = 0;
+ 	}
+ 
+ 	void activate() {
+ 		if (_mode == List) {
+ 			if (!count()) return;
+-			if (_save && _selected == 0) {
+-				_mode = Name;
+-				_key = Keys - 1;
+-			} else {
++			if (_save && _selected == 0) prepareNew();
++			else if (existingSelected()) {
+ 				const Common::String &file = _files[_selected - (_save ? 1 : 0)];
+-				if (_save) confirmOverwrite(file);
+-				else selectFile(file);
++				if (_save) {
++					_pending = file;
++					_mode = Replace;
++					_confirm = 0;
++				} else selectFile(file);
+ 			}
+-		} else if (_mode == Confirm) {
+-			if (_confirm) selectFile(_pending);
+-			else back();
++		} else if (_mode == DeleteFailed) {
++			back();
++		} else if (!_confirm) {
++			back();
++		} else if (_mode == Delete) {
++			deleteFile();
++		} else if (_mode == NewSave) {
++			// A save made since the preview must not be overwritten.
++			refreshFiles();
++			selectFile(existing(_pending).empty() ? _pending : uniqueFile(displayName(_pending)));
+ 		} else {
+-			if (_key == 40) saveName();
+-			else if (_key == 39) append(' ');
+-			else if (_key == 38) erase();
+-			else if (_key == 37) _upper = !_upper;
+-			else append(keyLabel(_key)[0]);
++			selectFile(_pending);
+ 		}
+ 		_dirty = true;
+ 	}
+ 
+-	void erase() {
+-		if (!_name.empty()) _name = _name.substr(0, _name.size() - 1);
+-		_dirty = true;
+-	}
+-
+-	int keyRow(int k) const { return k < 37 ? k / Columns : k == 37 ? 3 : k < 40 ? 4 : 5; }
+-
+-	void moveName(int x, int y) {
+-		static const int start[] = {0, 10, 20, 30, 38, 40};
+-		static const int end[] = {10, 20, 30, 38, 40, 41};
+-		const int row = keyRow(_key);
+-		if (y) {
+-			const int target = (row + y + 6) % 6;
+-			const Common::Rect from = keyRect(_key);
+-			const int cx = from.left + from.width() / 2;
+-			int best = start[target], distance = W;
+-			for (int i = start[target]; i < end[target]; ++i) {
+-				const Common::Rect r = keyRect(i);
+-				const int d = ABS(r.left + r.width() / 2 - cx);
+-				if (d < distance) { best = i; distance = d; }
+-			}
+-			_key = best;
+-		} else if (x) {
+-			const int n = end[row] - start[row];
+-			_key = start[row] + (_key - start[row] + x + n) % n;
+-		}
+-	}
+-
+ 	void move(int x, int y) {
+ 		if (_mode == List && count()) {
+ 			_selected = CLIP(_selected + (y ? y : x), 0, count() - 1);
+ 			if (_selected < _top) _top = _selected;
+ 			if (_selected >= _top + Visible) _top = _selected - Visible + 1;
+-		} else if (_mode == Name) {
+-			moveName(x, y);
+-		} else if (_mode == Confirm) {
+-			if (x || y) _confirm = 1 - _confirm;
++		} else if (_mode != DeleteFailed) {
++			const int direction = x ? x : y;
++			if (direction) _confirm = direction > 0 ? 1 : 0;
+ 		}
+ 		_dirty = true;
+ 	}
+@@ -239,12 +270,8 @@ class JotoSaveDialog : private Joto::Overlay {
+ 		case Common::KEYCODE_RETURN:
+ 		case Common::KEYCODE_KP_ENTER: if (!ev.kbdRepeat) activate(); break;
+ 		case Common::KEYCODE_ESCAPE: if (!ev.kbdRepeat) back(); break;
+-		case Common::KEYCODE_BACKSPACE: if (_mode == Name) erase(); break;
+-		case Common::KEYCODE_DELETE: if (_mode == Name) { _name.clear(); _dirty = true; } break;
+-		default:
+-			if (_mode == Name && ev.kbd.ascii < 128) {
+-				append((char)ev.kbd.ascii); _dirty = true;
+-			}
++		case Common::KEYCODE_DELETE: if (!ev.kbdRepeat) prepareDelete(); break;
++		default: break;
+ 		}
+ 	}
+ 
+@@ -261,22 +288,41 @@ class JotoSaveDialog : private Joto::Overlay {
+ 		case Common::JOYSTICK_BUTTON_DPAD_RIGHT: move(1, 0); break;
+ 		case Common::JOYSTICK_BUTTON_A: if (_pointerMode) click(_pointer); else activate(); break;
+ 		case Common::JOYSTICK_BUTTON_B: back(); break;
+-		case Common::JOYSTICK_BUTTON_X: if (_mode == Name) erase(); break;
+-		case Common::JOYSTICK_BUTTON_Y: if (_mode == Name) { _name.clear(); _dirty = true; } break;
++		case Common::JOYSTICK_BUTTON_X: prepareDelete(); break;
+ 		default: break;
+ 		}
+ 	}
+ 
++	int rowAt(Common::Point p) const {
++		for (int i = 0; i < Visible && _top + i < count(); ++i)
++			if (listRect(i).contains(p)) return _top + i;
++		return -1;
++	}
++
++	void hover() {
++		if (!_pointerMode || _mode != List) return;
++		Common::Point p = _pointer;
++		if (!mapPoint(p)) return;
++		const int row = rowAt(p);
++		if (row >= 0 && row != _selected) {
++			_selected = row;
++			_dirty = true;
++		}
++	}
++
+ 	void click(Common::Point p) {
+ 		if (!mapPoint(p)) return;
+-		if (_mode != Confirm && cancelRect().contains(p)) { back(); return; }
+ 		if (_mode == List) {
+-			for (int i = 0; i < Visible && _top + i < count(); ++i)
+-				if (listRect(i).contains(p)) { _selected = _top + i; _dirty = true; return; }
++			if (cancelRect().contains(p)) { back(); return; }
++			if (deleteRect().contains(p)) { prepareDelete(); return; }
+ 			if (submitRect().contains(p)) { activate(); return; }
+-		} else if (_mode == Name) {
+-			for (int i = 0; i < Keys; ++i)
+-				if (keyRect(i).contains(p)) { _key = i; activate(); return; }
++			const int row = rowAt(p);
++			if (row >= 0) {
++				_selected = row;
++				activate(); // Cross (or a real click) opens a selected save directly.
++			}
++		} else if (_mode == DeleteFailed) {
++			if (confirmRect(1).contains(p)) back();
+ 		} else {
+ 			for (int i = 0; i < 2; ++i)
+ 				if (confirmRect(i).contains(p)) { _confirm = i; activate(); return; }
+@@ -285,15 +331,11 @@ class JotoSaveDialog : private Joto::Overlay {
+ 
+ public:
+ 	JotoSaveDialog(bool save, bool french, const Common::String &prefix, const Common::String &suffix,
+-			const Common::String &mask, const Common::String &suggested, bool saveAs)
+-		: _save(save), _fr(french), _prefix(prefix), _suffix(suffix) {
+-		_files = g_system->getSavefileManager()->listSavefiles(mask);
+-		Common::sort(_files.begin(), _files.end());
+-		// New saves have a unique, immediately usable name.
+-		_name = defaultName();
+-		_directName = save && saveAs;
+-		if (_directName) _mode = Name;
+-		(void)suggested;
++			const Common::String &mask, const Common::String &movie, bool saveAs)
++		: _save(save), _fr(french), _saveAs(save && saveAs), _prefix(prefix), _suffix(suffix),
++		  _mask(mask), _level(levelName(movie, french)) {
++		refreshFiles();
++		if (_saveAs) prepareNew();
+ 	}
+ 
+ 	Common::String run() {
+@@ -307,12 +349,12 @@ public:
+ 				case Common::EVENT_KEYDOWN: keyboard(ev); break;
+ 				case Common::EVENT_JOYBUTTON_DOWN: joystick(ev.joystick.button); break;
+ 				case Common::EVENT_JOYAXIS_MOTION: pointerAxis(ev.joystick.axis, ev.joystick.position); break;
+-				case Common::EVENT_MOUSEMOVE: pointerMove(ev.mouse); break;
++				case Common::EVENT_MOUSEMOVE: pointerMove(ev.mouse); hover(); break;
+ 				case Common::EVENT_LBUTTONDOWN: _mouseDown = true; break;
+ 				case Common::EVENT_LBUTTONUP: if (_mouseDown) click(ev.mouse); _mouseDown = false; break;
+ 				case Common::EVENT_RBUTTONDOWN: back(); break;
+-				case Common::EVENT_WHEELUP: if (_mode == List) move(0, -1); break;
+-				case Common::EVENT_WHEELDOWN: if (_mode == List) move(0, 1); break;
++				case Common::EVENT_WHEELUP: if (_mode == List) { _pointerMode = false; move(0, -1); } break;
++				case Common::EVENT_WHEELDOWN: if (_mode == List) { _pointerMode = false; move(0, 1); } break;
+ 				case Common::EVENT_SCREEN_CHANGED: resetFrame(); _dirty = true; break;
+ 				case Common::EVENT_FOCUS_LOST:
+ 				case Common::EVENT_INPUT_CHANGED: _mouseDown = false; pointerReset(); _pointerMode = false; break;
+@@ -322,6 +364,7 @@ public:
+ 				}
+ 			}
+ 			tickPointer();
++			hover();
+ 			g_system->updateScreen();
+ 			g_system->delayMillis(10);
+ 		}
+diff --git a/engines/director/util.cpp b/engines/director/util.cpp
+index c1cafb8..506a8cb 100644
+--- a/engines/director/util.cpp
++++ b/engines/director/util.cpp
+@@ -36,6 +36,7 @@
+ #include "director/joto-save-dialog.h"
+ 
+ #include "director/director.h"
++#include "director/archive.h"
+ #include "director/movie.h"
+ #include "director/lingo/lingo.h"
+ 
+@@ -1012,7 +1013,7 @@ Common::String getFileNameFromModal(bool save, const Common::String &suggested,
+ 	if (ext && strncmp(ext, "txt", 3) != 0)
+ 		suffix = Common::String(".") + ext + ".txt";
+ 	// Jewels uses distinct Lingo handlers for Save and Save As. Prefer a
+-	// direct name entry for Save As; keep the list on ordinary save requests.
++	// automatic unique save for Save As; keep the list on ordinary save requests.
+ 	Common::String lowerTitle = title;
+ 	lowerTitle.toLowercase();
+ 	bool saveAs = lowerTitle.contains("save as") || lowerTitle.contains("enregistrer sous");
+@@ -1025,8 +1026,13 @@ Common::String getFileNameFromModal(bool save, const Common::String &suggested,
+ 			}
+ 		}
+ 	}
++	Movie *movie = g_director->getCurrentMovie();
++	Common::String location = movie ? movie->getMacName() : Common::String();
++	if (movie && movie->getArchive())
++		location = movie->getArchive()->getFileName();
++	(void)suggested;
+ 	JotoSaveDialog browser(save, g_director->getLanguage() == Common::FR_FRA,
+-		prefix, suffix, mask, suggested, saveAs);
++		prefix, suffix, mask, location, saveAs);
+ 	return browser.run();
+ }
+ 
+diff --git a/graphics/joto-stick.h b/graphics/joto-stick.h
+index 1e85a29..22bb998 100644
+--- a/graphics/joto-stick.h
++++ b/graphics/joto-stick.h
+@@ -61,7 +61,7 @@ inline bool menuTriggerEvent(const Common::Event &ev) {
+ 	return ev.type == Common::EVENT_JOYAXIS_MOTION &&
+ 		ev.joystick.axis == Common::JOYSTICK_AXIS_RIGHT_TRIGGER;
+ }
+-enum { kMenuTriggerAction = 0x4a4f544f, kMenuStickReleaseAction = 0x4a4f5450 };
++enum { kMenuTriggerAction = 0x4a4f544f };
+ 
+ class MenuTrigger {
+ 	bool _held = false, _pending = false;
+@@ -87,38 +87,6 @@ inline MenuTrigger &menuTrigger() {
+ 	return trigger;
+ }
+ 
+-// Arm only after real virtual-mouse movement. Wait for a stable neutral
+-// stick so a transient zero between mapped axes cannot execute a command.
+-class StickNeutralSelection {
+-	bool _moved = false, _settling = false;
+-	uint32 _neutralSince = 0;
+-public:
+-	void reset() { _moved = _settling = false; }
+-	void moved() { _moved = true; _settling = false; }
+-	// If R2 is released immediately after the stick reaches neutral,
+-	// complete the armed selection before closing the menu.
+-	bool finish(bool neutral) {
+-		const bool select = _moved && neutral;
+-		reset();
+-		return select;
+-	}
+-	bool released(bool neutral, uint32 now) {
+-		if (!_moved) return false;
+-		if (!neutral) {
+-			_settling = false;
+-			return false;
+-		}
+-		if (!_settling) {
+-			_settling = true;
+-			_neutralSince = now;
+-			return false;
+-		}
+-		if (now - _neutralSince < 50) return false;
+-		reset();
+-		return true;
+-	}
+-};
+-
+ class ArrowKeys {
+ 	ArrowStick _stick;
+ 	unsigned _dpad = 0, _held = 0;
+diff --git a/graphics/macgui/macmenu.cpp b/graphics/macgui/macmenu.cpp
+index af0cb92..3f3b205 100644
+--- a/graphics/macgui/macmenu.cpp
++++ b/graphics/macgui/macmenu.cpp
+@@ -1366,8 +1366,10 @@ bool MacMenu::processEvent(Common::Event &event) {
+ 			// acknowledged press. A held request is acknowledged here.
+ 			if (!Joto::menuTrigger().pending())
+ 				return true;
+-			if (!_jotoTriggerMenu)
++			if (!_jotoTriggerMenu) {
+ 				_jotoTriggerWasVisible = _isVisible;
++				_jotoClickArmed = false;
++			}
+ 			if (!_active) {
+ 				_wm->activateMenu();
+ 				setActive(true);
+@@ -1382,29 +1384,6 @@ bool MacMenu::processEvent(Common::Event &event) {
+ 		}
+ 		return true;
+ 	}
+-	// Releasing the virtual mouse stick over an enabled leaf command is
+-	// equivalent to clicking it, only in the R2-opened modal menu.
+-	if (event.type == Common::EVENT_CUSTOM_ENGINE_ACTION_START &&
+-		event.customType == Joto::kMenuStickReleaseAction) {
+-		if (_jotoTriggerMenu && _active && _isVisible &&
+-			!(g_system->getEventManager()->getButtonState() & Common::EventManager::LBUTTON)) {
+-			const Common::Point pos = g_system->getEventManager()->getMousePos();
+-			mouseMove(pos.x, pos.y);
+-			if (!_scrollTimerActive && _activeItem >= 0 && (uint)_activeItem < _items.size() &&
+-				_items[_activeItem]->enabled && !_menustack.empty() && _activeSubItem >= 0) {
+-				MacMenuSubMenu *submenu = _menustack.back();
+-				if (submenu->bbox.contains(pos) && (uint)_activeSubItem < submenu->items.size()) {
+-					MacMenuItem *item = submenu->items[_activeSubItem];
+-					if (item->enabled && !item->submenu &&
+-						(!item->text.empty() || !item->unicodeText.empty())) {
+-						debug("JOTOFix menu: stick selected action=%d", item->action);
+-						mouseRelease(pos.x, pos.y);
+-					}
+-				}
+-			}
+-		}
+-		return true;
+-	}
+ 
+ 	if (!_isVisible && event.type != Common::EVENT_KEYDOWN)
+ 		return false;
+@@ -1418,9 +1397,31 @@ bool MacMenu::processEvent(Common::Event &event) {
+ 	case Common::EVENT_KEYDOWN:
+ 		return keyEvent(event);
+ 	case Common::EVENT_LBUTTONDOWN:
++		if (_jotoTriggerMenu) _jotoClickArmed = true;
+ 		return mouseClick(event.mouse.x, event.mouse.y);
+ 	case Common::EVENT_LBUTTONUP:
++		if (_jotoTriggerMenu) {
++			// A held R2 is navigation only. Require a new Cross/left
++			// mouse press and release on a real, enabled menu command.
++			const bool armed = _jotoClickArmed;
++			_jotoClickArmed = false;
++			if (!armed) return true;
++			mouseMove(event.mouse.x, event.mouse.y);
++			if (_scrollTimerActive || _activeItem < 0 || (uint)_activeItem >= _items.size() ||
++				!_items[_activeItem]->enabled || _menustack.empty() || _activeSubItem < 0)
++				return true;
++			MacMenuSubMenu *submenu = _menustack.back();
++			if (!submenu->bbox.contains(event.mouse) || (uint)_activeSubItem >= submenu->items.size())
++				return true;
++			MacMenuItem *item = submenu->items[_activeSubItem];
++			if (!item->enabled || item->submenu || (item->text.empty() && item->unicodeText.empty()))
++				return true;
++		}
+ 		return mouseRelease(event.mouse.x, event.mouse.y);
++	case Common::EVENT_FOCUS_LOST:
++	case Common::EVENT_INPUT_CHANGED:
++		_jotoClickArmed = false;
++		return false;
+ 	case Common::EVENT_MOUSEMOVE:
+ 		return mouseMove(event.mouse.x, event.mouse.y);
+ 	default:
+@@ -1685,6 +1686,7 @@ bool MacMenu::checkCallback(bool unicode) {
+ void MacMenu::closeMenu() {
+ 	const bool triggerWasHidden = _jotoTriggerMenu && !_jotoTriggerWasVisible;
+ 	_jotoTriggerMenu = false;
++	_jotoClickArmed = false;
+ 	setActive(false);
+ 
+ 	if (_scrollTimerActive) {
+diff --git a/graphics/macgui/macmenu.h b/graphics/macgui/macmenu.h
+index 1fb8038..68efbca 100644
+--- a/graphics/macgui/macmenu.h
++++ b/graphics/macgui/macmenu.h
+@@ -196,6 +196,7 @@ protected:
+ 	bool _isVisible;
+ 	bool _jotoTriggerMenu = false;
+ 	bool _jotoTriggerWasVisible = false;
++	bool _jotoClickArmed = false;
+ 	bool _dimensionsDirty;
+ 	bool _overlayDirty;
+ 	int _menuDropdownItemHeight;
