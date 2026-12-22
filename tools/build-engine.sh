@@ -890,6 +890,15 @@ elif ! sed 's/\r$//' "$location_cursor_patch" | git apply --reverse --check; the
     exit 1
 fi
 echo "JOTOFix cursor coordinate continuity and map-based save labels active"
+
+verified_map_patch="$root/engine/patches/0028-jotofix-verified-map-save-labels.patch"
+if sed 's/\r$//' "$verified_map_patch" | git apply --check; then
+    sed 's/\r$//' "$verified_map_patch" | git apply
+elif ! sed 's/\r$//' "$verified_map_patch" | git apply --reverse --check; then
+    echo "JOTOFix verified map save labels patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix verified map labels for all 169 navigation nodes active"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-3}"
