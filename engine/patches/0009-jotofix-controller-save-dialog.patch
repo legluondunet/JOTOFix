@@ -1,0 +1,424 @@
+diff --git a/engines/director/events.cpp b/engines/director/events.cpp
+index f843756..0ab7ad1 100644
+--- a/engines/director/events.cpp
++++ b/engines/director/events.cpp
+@@ -31,6 +31,7 @@
+ #include "graphics/macgui/macwindowmanager.h"
+ 
+ #include "director/director.h"
++#include "director/archive.h"
+ #include "director/movie.h"
+ #include "director/score.h"
+ #include "director/channel.h"
+@@ -336,6 +337,16 @@ bool Movie::processSysEvent(Common::Event &event) {
+ 		return result;
+ 
+ 	case Common::EVENT_KEYDOWN:
++		// In Jewels, Stone 29 (Beetle Moves) expects one direction per
++		// physical press. Leave all other movies and key-up events unchanged.
++		if (event.kbdRepeat && Common::String(_vm->getGameId()) == "jewels1" &&
++			(event.kbd.keycode == Common::KEYCODE_LEFT || event.kbd.keycode == Common::KEYCODE_RIGHT ||
++			 event.kbd.keycode == Common::KEYCODE_UP || event.kbd.keycode == Common::KEYCODE_DOWN)) {
++			const Common::String file = getArchive() ? getArchive()->getFileName() : _macName;
++			if (file.equalsIgnoreCase("stone_29.dxr") || file.equalsIgnoreCase("stone_29.dir") ||
++				file.equalsIgnoreCase("stone_29"))
++				return true;
++		}
+ 		_vm->_keyCode = _vm->_KeyCodes.contains(event.kbd.keycode) ? _vm->_KeyCodes[event.kbd.keycode] : 0;
+ 		_vm->_key = event.kbd.ascii;
+ 		// While most non-letter keys don't affect "the keyPress", there
+diff --git a/engines/director/joto-save-dialog.h b/engines/director/joto-save-dialog.h
+new file mode 100644
+index 0000000..dd85505
+--- /dev/null
++++ b/engines/director/joto-save-dialog.h
+@@ -0,0 +1,354 @@
++/* JOTOFix dedicated save selector. GPL-3.0-or-later.
++ * Uses the existing runtime save manager and overlay, not the generic GUI.
++ */
++#ifndef DIRECTOR_JOTO_SAVE_DIALOG_H
++#define DIRECTOR_JOTO_SAVE_DIALOG_H
++
++#include "backends/keymapper/keymapper.h"
++#include "common/algorithm.h"
++#include "common/events.h"
++#include "common/savefile.h"
++#include "common/system.h"
++#include "graphics/cursorman.h"
++#include "graphics/font.h"
++#include "graphics/fontman.h"
++#include "graphics/surface.h"
++
++namespace Director {
++
++class JotoSaveDialog {
++	enum Mode { List, Name, Confirm };
++	enum { W = 480, H = 360, Visible = 7, Columns = 10, Keys = 40, MaxName = 32 };
++	const bool _save, _fr;
++	const Common::String _prefix, _suffix;
++	Common::StringArray _files;
++	Common::String _name, _pending, _result;
++	Mode _mode = List, _previous = List;
++	int _selected = 0, _top = 0, _key = Keys - 1, _confirm = 0;
++	int _axisX = 0, _axisY = 0;
++	bool _upper = false, _done = false, _dirty = true, _mouseDown = false;
++	Common::Rect _area;
++	Graphics::Surface _surface;
++
++	const char *tr(const char *en, const char *fr) const { return _fr ? fr : en; }
++	uint32 color(byte r, byte g, byte b) const { return _surface.format.ARGBToColor(255, r, g, b); }
++
++	Common::String displayName(const Common::String &file) const {
++		Common::String name = file;
++		if (name.hasPrefixIgnoreCase(_prefix))
++			name = name.substr(_prefix.size());
++		if (name.hasSuffixIgnoreCase(_suffix))
++			name = name.substr(0, name.size() - _suffix.size());
++		return name;
++	}
++
++	Common::String existing(const Common::String &file) const {
++		for (const auto &f : _files)
++			if (f.equalsIgnoreCase(file))
++				return f;
++		return Common::String();
++	}
++
++	bool legal(char ch) const {
++		return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
++			(ch >= '0' && ch <= '9') || ch == ' ' || ch == '-' || ch == '_';
++	}
++
++	void append(char ch) {
++		if (_name.size() < MaxName && legal(ch))
++			_name += ch;
++	}
++
++	Common::String defaultName() const {
++		for (uint n = 1; ; ++n) {
++			Common::String candidate = Common::String::format("%s %03u", tr("Game", "Partie"), n);
++			if (existing(_prefix + candidate + _suffix).empty())
++				return candidate;
++		}
++	}
++
++	int count() const { return (int)_files.size() + (_save ? 1 : 0); }
++	Common::Rect listRect(int row) const { return Common::Rect(25, 82 + row * 30, 455, 109 + row * 30); }
++	Common::Rect keyRect(int k) const {
++		return Common::Rect(25 + (k % Columns) * 43, 149 + (k / Columns) * 34,
++			66 + (k % Columns) * 43, 180 + (k / Columns) * 34);
++	}
++	Common::Rect confirmRect(int i) const { return Common::Rect(78 + i * 168, 183, 234 + i * 168, 224); }
++	Common::Rect cancelRect() const { return Common::Rect(340, 310, 455, 338); }
++
++	Common::String keyLabel(int k) const {
++		static const char chars[] = "abcdefghijklmnopqrstuvwxyz0123456789";
++		if (k < 36) {
++			char ch = chars[k];
++			if (_upper && ch >= 'a' && ch <= 'z') ch -= 'a' - 'A';
++			return Common::String(ch);
++		}
++		switch (k) {
++		case 36: return tr("Space", "Esp.");
++		case 37: return _upper ? "abc" : "ABC";
++		case 38: return "<-";
++		default: return tr("Save", "OK");
++		}
++	}
++
++	void text(const Common::String &s, int x, int y, int w, uint32 ink, bool center = false, bool big = false) {
++		const Graphics::Font *font = FontMan.getFontByUsage(big ? Graphics::FontManager::kBigGUIFont : Graphics::FontManager::kGUIFont);
++		font->drawString(&_surface, Common::U32String(s), x, y, w, ink,
++			center ? Graphics::kTextAlignCenter : Graphics::kTextAlignLeft, 0, true);
++	}
++
++	void button(const Common::Rect &r, const Common::String &s, bool active, bool center = true) {
++		_surface.fillRect(r, active ? color(111, 79, 38) : color(51, 45, 37));
++		_surface.frameRect(r, active ? color(245, 204, 121) : color(111, 96, 75));
++		text(s, r.left + 5, r.top + (r.height() - 12) / 2, r.width() - 10,
++			active ? color(255, 242, 207) : color(219, 208, 185), center);
++	}
++
++	void draw() {
++		_surface.fillRect(Common::Rect(W, H), color(23, 24, 23));
++		_surface.frameRect(Common::Rect(9, 9, W - 9, H - 9), color(150, 117, 66));
++		_surface.frameRect(Common::Rect(12, 12, W - 12, H - 12), color(76, 64, 46));
++		text(_save ? tr("SAVE GAME", "SAUVEGARDER") : tr("RESTORE GAME", "RESTAURER"),
++			22, 23, W - 44, color(247, 214, 149), true, true);
++		_surface.fillRect(Common::Rect(25, 54, 455, 55), color(150, 117, 66));
++
++		if (_mode == List) {
++			text(_save ? tr("Choose a new or existing save", "Nouvelle sauvegarde ou fichier existant") :
++				tr("Choose a saved game", "Choisir une sauvegarde"),
++				25, 63, 430, color(196, 184, 159));
++			for (int row = 0; row < Visible && _top + row < count(); ++row) {
++				int i = _top + row;
++				Common::String label = _save && i == 0 ? tr("+ New save", "+ Nouvelle sauvegarde") :
++					displayName(_files[i - (_save ? 1 : 0)]);
++				button(listRect(row), label, i == _selected, false);
++			}
++			if (!count())
++				text(tr("No saved games yet", "Aucune sauvegarde"), 25, 163, 430, color(219, 208, 185), true);
++			if (count() > Visible)
++				text(Common::String::format("%d / %d", _selected + 1, count()), 25, 294, 200, color(196, 184, 159));
++		} else if (_mode == Name) {
++			text(tr("Name your save", "Nom de la sauvegarde"), 25, 63, 430, color(196, 184, 159));
++			_surface.fillRect(Common::Rect(25, 84, 455, 120), color(51, 45, 37));
++			_surface.frameRect(Common::Rect(25, 84, 455, 120), color(150, 117, 66));
++			text(_name + "|", 34, 96, 412, color(255, 242, 207));
++			text(tr("X / Square: erase    Y / Triangle: clear", "X / Carre : effacer    Y / Triangle : vider"), 25, 130, 430, color(196, 184, 159));
++			for (int i = 0; i < Keys; ++i)
++				button(keyRect(i), keyLabel(i), i == _key);
++			text(tr("Keyboard: type directly", "Clavier : saisie directe"), 25, 291, 430, color(196, 184, 159));
++		} else {
++			text(tr("Overwrite this saved game?", "Ecraser cette sauvegarde ?"), 25, 100, 430, color(247, 214, 149), true, true);
++			text(displayName(_pending), 25, 143, 430, color(219, 208, 185), true);
++			button(confirmRect(0), tr("No", "Non"), _confirm == 0);
++			button(confirmRect(1), tr("Yes", "Oui"), _confirm == 1);
++		}
++		text(tr("A / Cross: confirm   B / Circle: back", "A / Croix : valider   B / Rond : retour"),
++			25, 319, 310, color(196, 184, 159));
++		button(cancelRect(), tr("Back", "Retour"), false);
++
++		Common::Rect safe = g_system->getSafeOverlayArea();
++		int w = safe.width(), h = w * H / W;
++		if (h > safe.height()) {
++			h = safe.height();
++			w = h * W / H;
++		}
++		if (w <= 0 || h <= 0)
++			return;
++		_area = Common::Rect(safe.left + (safe.width() - w) / 2, safe.top + (safe.height() - h) / 2,
++			safe.left + (safe.width() + w) / 2, safe.top + (safe.height() + h) / 2);
++		Graphics::Surface *scaled = _surface.scale(_area.width(), _area.height());
++		g_system->copyRectToOverlay(scaled->getPixels(), scaled->pitch, _area.left, _area.top, scaled->w, scaled->h);
++		scaled->free();
++		delete scaled;
++		_dirty = false;
++	}
++
++	void back() {
++		if (_mode == Confirm) _mode = _previous;
++		else if (_mode == Name) _mode = List;
++		else _done = true;
++		_dirty = true;
++	}
++
++	void selectFile(const Common::String &file) {
++		_result = file; _done = true;
++	}
++
++	void confirmOverwrite(const Common::String &file) {
++		_pending = file;
++		_previous = _mode;
++		_mode = Confirm;
++		_confirm = 0;
++	}
++
++	void saveName() {
++		uint start = 0, end = _name.size();
++		while (start < end && _name[start] == ' ') ++start;
++		while (end > start && _name[end - 1] == ' ') --end;
++		if (start == end) return;
++		Common::String file = _prefix + _name.substr(start, end - start) + _suffix;
++		Common::String found = existing(file);
++		if (!found.empty()) confirmOverwrite(found);
++		else selectFile(file);
++	}
++
++	void activate() {
++		if (_mode == List) {
++			if (!count()) return;
++			if (_save && _selected == 0) {
++				_mode = Name;
++				_key = Keys - 1;
++			} else {
++				const Common::String &file = _files[_selected - (_save ? 1 : 0)];
++				if (_save) confirmOverwrite(file);
++				else selectFile(file);
++			}
++		} else if (_mode == Confirm) {
++			if (_confirm) selectFile(_pending);
++			else back();
++		} else {
++			if (_key == 39) saveName();
++			else if (_key == 38) erase();
++			else if (_key == 37) _upper = !_upper;
++			else if (_key == 36) append(' ');
++			else append(keyLabel(_key)[0]);
++		}
++		_dirty = true;
++	}
++
++	void erase() {
++		if (!_name.empty()) _name = _name.substr(0, _name.size() - 1);
++		_dirty = true;
++	}
++
++	void move(int x, int y) {
++		if (_mode == List && count()) {
++			_selected = CLIP(_selected + (y ? y : x), 0, count() - 1);
++			if (_selected < _top) _top = _selected;
++			if (_selected >= _top + Visible) _top = _selected - Visible + 1;
++		} else if (_mode == Name) {
++			int row = (_key / Columns + y + Keys / Columns) % (Keys / Columns);
++			int col = (_key % Columns + x + Columns) % Columns;
++			_key = row * Columns + col;
++		} else if (_mode == Confirm) {
++			if (x || y) _confirm = 1 - _confirm;
++		}
++		_dirty = true;
++	}
++
++	void keyboard(const Common::Event &ev) {
++		switch (ev.kbd.keycode) {
++		case Common::KEYCODE_UP: move(0, -1); break;
++		case Common::KEYCODE_DOWN: move(0, 1); break;
++		case Common::KEYCODE_LEFT: move(-1, 0); break;
++		case Common::KEYCODE_RIGHT: move(1, 0); break;
++		case Common::KEYCODE_RETURN:
++		case Common::KEYCODE_KP_ENTER: if (!ev.kbdRepeat) activate(); break;
++		case Common::KEYCODE_ESCAPE: if (!ev.kbdRepeat) back(); break;
++		case Common::KEYCODE_BACKSPACE: if (_mode == Name) erase(); break;
++		case Common::KEYCODE_DELETE: if (_mode == Name) { _name.clear(); _dirty = true; } break;
++		default:
++			if (_mode == Name && ev.kbd.ascii < 128) {
++				append((char)ev.kbd.ascii); _dirty = true;
++			}
++		}
++	}
++
++	void joystick(byte b) {
++		switch (b) {
++		case Common::JOYSTICK_BUTTON_DPAD_UP: move(0, -1); break;
++		case Common::JOYSTICK_BUTTON_DPAD_DOWN: move(0, 1); break;
++		case Common::JOYSTICK_BUTTON_DPAD_LEFT: move(-1, 0); break;
++		case Common::JOYSTICK_BUTTON_DPAD_RIGHT: move(1, 0); break;
++		case Common::JOYSTICK_BUTTON_A: activate(); break;
++		case Common::JOYSTICK_BUTTON_B: back(); break;
++		case Common::JOYSTICK_BUTTON_X: if (_mode == Name) erase(); break;
++		case Common::JOYSTICK_BUTTON_Y: if (_mode == Name) { _name.clear(); _dirty = true; } break;
++		default: break;
++		}
++	}
++
++	void axis(byte a, int v) {
++		if (a != Common::JOYSTICK_AXIS_LEFT_STICK_X && a != Common::JOYSTICK_AXIS_LEFT_STICK_Y) return;
++		bool horizontal = a == Common::JOYSTICK_AXIS_LEFT_STICK_X;
++		int &last = horizontal ? _axisX : _axisY;
++		if (v > -7000 && v < 7000) last = 0;
++		else if (!last && (v > 16000 || v < -16000)) {
++			last = v > 0 ? 1 : -1;
++			move(horizontal ? last : 0, horizontal ? 0 : last);
++		}
++	}
++
++	void click(Common::Point p) {
++		if (!_area.contains(p)) return;
++		p.x = (p.x - _area.left) * W / _area.width();
++		p.y = (p.y - _area.top) * H / _area.height();
++		if (cancelRect().contains(p)) { back(); return; }
++		if (_mode == List) {
++			for (int i = 0; i < Visible && _top + i < count(); ++i)
++				if (listRect(i).contains(p)) { _selected = _top + i; activate(); return; }
++		} else if (_mode == Name) {
++			for (int i = 0; i < Keys; ++i)
++				if (keyRect(i).contains(p)) { _key = i; activate(); return; }
++		} else {
++			for (int i = 0; i < 2; ++i)
++				if (confirmRect(i).contains(p)) { _confirm = i; activate(); return; }
++		}
++	}
++
++public:
++	JotoSaveDialog(bool save, bool french, const Common::String &prefix, const Common::String &suffix,
++			const Common::String &mask, const Common::String &suggested)
++		: _save(save), _fr(french), _prefix(prefix), _suffix(suffix) {
++		_files = g_system->getSavefileManager()->listSavefiles(mask);
++		Common::sort(_files.begin(), _files.end());
++		// New saves have a unique, immediately usable name.
++		_name = defaultName();
++		(void)suggested;
++	}
++
++	Common::String run() {
++		Common::EventManager *events = g_system->getEventManager();
++		Common::Keymapper *mapper = events->getKeymapper();
++		const bool mapped = mapper->isEnabled();
++		// Raw gamepad input lets A activate the focused choice rather than clicking
++		// the stale virtual mouse position. Restore the original mapper on exit.
++		mapper->setEnabled(false);
++		g_system->showOverlay(true);
++		g_system->clearOverlay();
++		const bool mouseVisible = CursorMan.isVisible();
++		CursorMan.showMouse(true);
++		_surface.create(W, H, g_system->getOverlayFormat());
++		while (!_done && !events->shouldQuit() && !events->shouldReturnToLauncher()) {
++			if (_dirty) draw();
++			Common::Event ev;
++			while (!_done && events->pollEvent(ev)) {
++				switch (ev.type) {
++				case Common::EVENT_KEYDOWN: keyboard(ev); break;
++				case Common::EVENT_JOYBUTTON_DOWN: joystick(ev.joystick.button); break;
++				case Common::EVENT_JOYAXIS_MOTION: axis(ev.joystick.axis, ev.joystick.position); break;
++				case Common::EVENT_LBUTTONDOWN: _mouseDown = true; break;
++				case Common::EVENT_LBUTTONUP: if (_mouseDown) click(ev.mouse); _mouseDown = false; break;
++				case Common::EVENT_RBUTTONDOWN: back(); break;
++				case Common::EVENT_WHEELUP: if (_mode == List) move(0, -1); break;
++				case Common::EVENT_WHEELDOWN: if (_mode == List) move(0, 1); break;
++				case Common::EVENT_SCREEN_CHANGED: g_system->clearOverlay(); _dirty = true; break;
++				case Common::EVENT_FOCUS_LOST: _mouseDown = false; _axisX = _axisY = 0; break;
++				case Common::EVENT_QUIT:
++				case Common::EVENT_RETURN_TO_LAUNCHER: _done = true; break;
++				default: break;
++				}
++			}
++			g_system->updateScreen();
++			g_system->delayMillis(10);
++		}
++		_surface.free();
++		g_system->hideOverlay();
++		CursorMan.showMouse(mouseVisible);
++		mapper->setEnabled(mapped);
++		g_system->updateScreen();
++		return _result;
++	}
++};
++
++} // namespace Director
++#endif
+diff --git a/engines/director/util.cpp b/engines/director/util.cpp
+index c4fa2d0..db87e04 100644
+--- a/engines/director/util.cpp
++++ b/engines/director/util.cpp
+@@ -33,7 +33,7 @@
+ 
+ #include "director/types.h"
+ #include "graphics/macgui/macwindowmanager.h"
+-#include "gui/filebrowser-dialog.h"
++#include "director/joto-save-dialog.h"
+ 
+ #include "director/director.h"
+ #include "director/movie.h"
+@@ -1008,14 +1008,13 @@ Common::String getFileNameFromModal(bool save, const Common::String &suggested,
+ 			mask += ".txt";
+ 		}
+ 	}
+-	GUI::FileBrowserDialog browser(title.c_str(), "txt", save ? GUI::kFBModeSave : GUI::kFBModeLoad, mask.c_str(), suggested.c_str());
+-	if (browser.runModal() <= 0) {
+-		return Common::String();
+-	}
+-	Common::String result = browser.getResult();
+-	if (!result.empty() && !result.hasPrefixIgnoreCase(prefix))
+-		result = prefix + result;
+-	return result;
++	Common::String suffix = ".txt";
++	if (ext && strncmp(ext, "txt", 3) != 0)
++		suffix = Common::String(".") + ext + ".txt";
++	(void)title;
++	JotoSaveDialog browser(save, g_director->getLanguage() == Common::FR_FRA,
++		prefix, suffix, mask, suggested);
++	return browser.run();
+ }
+ 
+ Common::String savePrefix() {

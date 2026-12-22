@@ -1,0 +1,308 @@
+diff --git a/engines/director/joto-save-dialog.h b/engines/director/joto-save-dialog.h
+index 81c67c9..be97179 100644
+--- a/engines/director/joto-save-dialog.h
++++ b/engines/director/joto-save-dialog.h
+@@ -10,11 +10,12 @@
+ #include "common/savefile.h"
+ #include "common/system.h"
+ #include "graphics/joto-overlay.h"
++#include "director/joto-save-validation.h"
+ 
+ namespace Director {
+ 
+ class JotoSaveDialog : private Joto::Overlay {
+-	enum Mode { List, NewSave, Replace, Delete, DeleteFailed };
++	enum Mode { List, NewSave, Replace, Delete, DeleteFailed, LoadFailed };
+ 	enum ListFocus { Rows, CancelButton, DeleteButton, SubmitButton };
+ 	enum { Visible = 7 };
+ 	const bool _save, _fr, _saveAs;
+@@ -23,6 +24,7 @@ class JotoSaveDialog : private Joto::Overlay {
+ 	Common::String _pending, _result;
+ 	Mode _mode = List;
+ 	ListFocus _listFocus = Rows;
++	JotoSaveValidation::Result _loadError = JotoSaveValidation::Valid;
+ 	int _selected = 0, _top = 0, _confirm = 0;
+ 	bool _done = false, _mouseDown = false;
+ 
+@@ -130,6 +132,16 @@ class JotoSaveDialog : private Joto::Overlay {
+ 			}
+ 			if (_save ? count() > 0 : existingSelected())
+ 				button(submitRect(), title, !_save && !_pointerMode && _listFocus == SubmitButton, true);
++		} else if (_mode == LoadFailed) {
++			text(tr("Unable to open", "Ouverture impossible"), 25, 115, 430, true, 2);
++			text(displayName(_pending), 48, 161, 384, true);
++			const char *why = _loadError == JotoSaveValidation::MissingEnd ?
++				tr("Incomplete saved game", "Sauvegarde incomplete") :
++				_loadError == JotoSaveValidation::InvalidHeader ?
++				tr("Invalid saved game", "Sauvegarde invalide") :
++				tr("Unable to read the file", "Fichier illisible");
++			text(why, 48, 187, 384, true);
++			button(confirmRect(1), "OK", true, true);
+ 		} else if (_mode == DeleteFailed) {
+ 			text(tr("Unable to delete", "Suppression impossible"), 25, 115, 430, true, 2);
+ 			text(displayName(_pending), 48, 174, 384, true);
+@@ -155,9 +167,25 @@ class JotoSaveDialog : private Joto::Overlay {
+ 	}
+ 
+ 	void selectFile(const Common::String &file) {
++		debug("JOTOFix saves: submit mode=%s file=%s", _save ? "save" : "open", file.c_str());
+ 		_result = file; _done = true;
+ 	}
+ 
++	void prepareOpen(const Common::String &file) {
++		Common::InSaveFile *stream = g_system->getSavefileManager()->openForLoading(file);
++		const int64 bytes = stream ? stream->size() : -1;
++		_loadError = stream ? JotoSaveValidation::inspect(*stream) : JotoSaveValidation::ReadError;
++		delete stream;
++		debug("JOTOFix saves: validate file=%s bytes=%lld result=%s", file.c_str(),
++			(long long)bytes, JotoSaveValidation::reason(_loadError));
++		if (_loadError == JotoSaveValidation::Valid) selectFile(file);
++		else {
++			_pending = file;
++			_mode = LoadFailed;
++			_dirty = true;
++		}
++	}
++
+ 	void prepareNew() {
+ 		refreshFiles();
+ 		_pending = newFile();
+@@ -196,9 +224,9 @@ class JotoSaveDialog : private Joto::Overlay {
+ 					_pending = file;
+ 					_mode = Replace;
+ 					_confirm = 0;
+-				} else selectFile(file);
++				} else prepareOpen(file);
+ 			}
+-		} else if (_mode == DeleteFailed) {
++		} else if (_mode == DeleteFailed || _mode == LoadFailed) {
+ 			back();
+ 		} else if (!_confirm) {
+ 			back();
+@@ -245,7 +273,7 @@ class JotoSaveDialog : private Joto::Overlay {
+ 			_selected = CLIP(_selected + (y ? y : x), 0, count() - 1);
+ 			if (_selected < _top) _top = _selected;
+ 			if (_selected >= _top + Visible) _top = _selected - Visible + 1;
+-		} else if (_mode != DeleteFailed) {
++		} else if (_mode != DeleteFailed && _mode != LoadFailed) {
+ 			const int direction = x ? x : y;
+ 			if (direction) _confirm = direction > 0 ? 1 : 0;
+ 		}
+@@ -311,11 +339,12 @@ class JotoSaveDialog : private Joto::Overlay {
+ 			const int row = rowAt(p);
+ 			if (row >= 0) {
+ 				_selected = row;
++				if (!_save) debug("JOTOFix saves: selected file=%s", _files[row].c_str());
+ 				_listFocus = Rows;
+ 				_dirty = true;
+ 				if (_save) activate(); // Open rows only select; the Open button submits.
+ 			}
+-		} else if (_mode == DeleteFailed) {
++		} else if (_mode == DeleteFailed || _mode == LoadFailed) {
+ 			if (confirmRect(1).contains(p)) back();
+ 		} else {
+ 			for (int i = 0; i < 2; ++i)
+@@ -337,6 +366,7 @@ public:
+ 		Common::EventManager *events = g_system->getEventManager();
+ 		if (events->shouldQuit() || events->shouldReturnToLauncher())
+ 			return Common::String();
++		debug("JOTOFix saves: panel mode=%s files=%u", _save ? "save" : "open", (uint)_files.size());
+ 		begin();
+ 		if (!_save) _pointerMode = true; // Cross clicks the existing pointer from the start.
+ 		while (!_done && !events->shouldQuit() && !events->shouldReturnToLauncher()) {
+@@ -380,6 +410,8 @@ public:
+ 			g_system->delayMillis(10);
+ 		}
+ 		end();
++		debug("JOTOFix saves: panel closed mode=%s result=%s", _save ? "save" : "open",
++			_result.empty() ? "<cancelled>" : _result.c_str());
+ 		return _result;
+ 	}
+ };
+diff --git a/engines/director/joto-save-validation.h b/engines/director/joto-save-validation.h
+new file mode 100644
+index 0000000..e619c0a
+--- /dev/null
++++ b/engines/director/joto-save-validation.h
+@@ -0,0 +1,82 @@
++/* JOTOFix save stream validation. GPL-3.0-or-later. */
++#ifndef DIRECTOR_JOTO_SAVE_VALIDATION_H
++#define DIRECTOR_JOTO_SAVE_VALIDATION_H
++
++#include "common/stream.h"
++
++namespace Director {
++namespace JotoSaveValidation {
++
++enum Result { Valid, ReadError, InvalidHeader, MissingEnd };
++
++inline const char *reason(Result result) {
++	switch (result) {
++	case Valid: return "valid";
++	case ReadError: return "read error";
++	case InvalidHeader: return "invalid header";
++	case MissingEnd: return "missing END FILE";
++	}
++	return "unknown";
++}
++
++// The original openGame handler verifies the header, then executes each
++// CR-terminated line until it sees END FILE. An incomplete save would cause
++// that handler to loop forever at EOF. Validate before executing any lines,
++// never repair/truncate the user's file, and rewind a valid stream.
++inline Result inspect(Common::SeekableReadStream &file) {
++	static const char header[] = "JEWELS FILE\r";
++	static const char footer[] = "END FILE";
++	const uint headerSize = sizeof(header) - 1;
++	const uint footerSize = sizeof(footer) - 1;
++	if (!file.seek(0) || file.size() < 0)
++		return ReadError;
++	if (file.size() < headerSize)
++		return InvalidHeader;
++	char first[sizeof(header) - 1];
++	if (file.read(first, headerSize) != headerSize || file.err())
++		return ReadError;
++	for (uint i = 0; i < headerSize; ++i)
++		if (first[i] != header[i])
++			return InvalidHeader;
++
++	// Match a complete marker line (the game writes END FILE followed by CR).
++	// Permit CRLF and a terminal marker at EOF as well.
++	uint matched = 0;
++	bool possible = true;
++	Result result = MissingEnd;
++	while (file.pos() < file.size()) {
++		char chunk[4096];
++		const int64 remaining = file.size() - file.pos();
++		const uint want = remaining > (int64)sizeof(chunk) ? sizeof(chunk) : (uint)remaining;
++		if (file.read(chunk, want) != want || file.err())
++			return ReadError;
++		for (uint i = 0; i < want; ++i) {
++			const char ch = chunk[i];
++			if (ch == '\r') {
++				if (possible && matched == footerSize) {
++					result = Valid;
++					break;
++				}
++				possible = true;
++				matched = 0;
++			} else if (possible && matched == 0 && ch == '\n') {
++				// The LF portion of CRLF is not part of the marker.
++			} else if (possible && matched < footerSize && ch == footer[matched]) {
++				++matched;
++			} else {
++				possible = false;
++			}
++		}
++		if (result == Valid)
++			break;
++	}
++	if (possible && matched == footerSize)
++		result = Valid;
++	if (!file.seek(0))
++		return ReadError;
++	return result;
++}
++
++} // namespace JotoSaveValidation
++} // namespace Director
++#endif
+diff --git a/engines/director/lingo/lingo.cpp b/engines/director/lingo/lingo.cpp
+index 6d0ce44..5339f88 100644
+--- a/engines/director/lingo/lingo.cpp
++++ b/engines/director/lingo/lingo.cpp
+@@ -648,6 +648,7 @@ bool Lingo::execute(int targetFrame) {
+ 	} executionScope(_executionDepth);
+ 	uint localCounter = 0;
+ 	uint lastUpdate = 0;
++	uint32 lastRestoreTrace = 0;
+ 	Common::EventManager *events = g_system->getEventManager();
+ 	const auto exitRequested = [events]() {
+ 		return events->shouldQuit() || events->shouldReturnToLauncher();
+@@ -684,6 +685,20 @@ bool Lingo::execute(int targetFrame) {
+ 			_vm->processSysEvents();
+ 			if (exitRequested())
+ 				break;
++			// A long-running restore must be distinguishable from a file picker
++			// failure. Report the active handler at most once every 3 seconds.
++			if (localCounter % 20000 == 0) {
++				const uint32 now = g_system->getMillis();
++				if (now - lastRestoreTrace >= 3000) {
++					for (const auto *frame : _state->callstack) {
++						if (frame && frame->sp.name && frame->sp.name->equalsIgnoreCase("openGame")) {
++							debug("JOTOFix restore: handler still running\n%s", formatCallStack(_state->pc).c_str());
++							lastRestoreTrace = now;
++							break;
++						}
++					}
++				}
++			}
+ 			// Also process update widgets!
+ 			Movie *movie = g_director->getCurrentMovie();
+ 			Score *score = movie->getScore();
+diff --git a/engines/director/lingo/xlibs/f/fileio.cpp b/engines/director/lingo/xlibs/f/fileio.cpp
+index 76a2ccc..7a16604 100644
+--- a/engines/director/lingo/xlibs/f/fileio.cpp
++++ b/engines/director/lingo/xlibs/f/fileio.cpp
+@@ -132,6 +132,7 @@ delete object me -- deletes the open file
+ #include "director/picture.h"
+ #include "director/types.h"
+ #include "director/util.h"
++#include "director/joto-save-validation.h"
+ #include "director/lingo/lingo.h"
+ #include "director/lingo/lingo-object.h"
+ #include "director/lingo/lingo-utils.h"
+@@ -236,6 +237,16 @@ Datum FileObject::getProp(const Common::String &propName) {
+ 	return Datum();
+ }
+ 
++// Only instrument/validate actual Jewels save restoration. FileIO also
++// reads ordinary game assets, so do not impose the save format on them.
++static bool jotoOpenGameHandler() {
++	if (Common::String(g_director->getGameId()) != "jewels1" ||
++		!g_lingo || !g_lingo->_state || g_lingo->_state->callstack.empty())
++		return false;
++	const CFrame *frame = g_lingo->_state->callstack.back();
++	return frame && frame->sp.name && frame->sp.name->equalsIgnoreCase("openGame");
++}
++
+ FileIOError FileObject::open(const Common::String &origpath, const Common::String &mode) {
+ 	Common::SaveFileManager *saves = g_system->getSavefileManager();
+ 	Common::String path = origpath;
+@@ -243,6 +254,8 @@ FileIOError FileObject::open(const Common::String &origpath, const Common::Strin
+ 	char dirSeparator = g_director->_dirSeparator;
+ 
+ 	Common::String prefix = savePrefix();
++	const bool jotoRestore = Common::String(g_director->getGameId()) == "jewels1" &&
++		(mode.equalsIgnoreCase("?read") || (mode.equalsIgnoreCase("read") && jotoOpenGameHandler()));
+ 
+ 	if (option.hasPrefix("?")) {
+ 		option = option.substr(1);
+@@ -276,6 +289,18 @@ FileIOError FileObject::open(const Common::String &origpath, const Common::Strin
+ 
+ 	if (option.equalsIgnoreCase("read")) {
+ 		_inStream = saves->openForLoading(filename);
++		if (jotoRestore) {
++			const int64 bytes = _inStream ? _inStream->size() : -1;
++			const JotoSaveValidation::Result valid = _inStream ?
++				JotoSaveValidation::inspect(*_inStream) : JotoSaveValidation::ReadError;
++			debug("JOTOFix restore: FileIO opened=%s bytes=%lld result=%s", filename.c_str(),
++				(long long)bytes, JotoSaveValidation::reason(valid));
++			if (valid != JotoSaveValidation::Valid) {
++				delete _inStream;
++				_inStream = nullptr;
++				return kErrorIO;
++			}
++		}
+ 		if (!_inStream) {
+ 			// Maybe we're trying to read one of the game files
+ 			Common::Path location = findPath(origpath);
+@@ -537,6 +562,8 @@ void FileIO::m_readToken(int nargs) {
+ 		me->_inStream->seek(-1, SEEK_CUR);
+ 	}
+ 
++	if ((tok == "JEWELS FILE\r" || tok.contains("END FILE")) && jotoOpenGameHandler())
++		debug("JOTOFix restore: FileIO read %s", tok == "JEWELS FILE\r" ? "header" : "END FILE");
+ 	g_lingo->push(Datum(tok));
+ }
+ 

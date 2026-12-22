@@ -1,0 +1,747 @@
+diff --git a/backends/events/default/default-events.cpp b/backends/events/default/default-events.cpp
+index b2a5580..99ac5d2 100644
+--- a/backends/events/default/default-events.cpp
++++ b/backends/events/default/default-events.cpp
+@@ -35,6 +35,7 @@
+ #include "engines/engine.h"
+ #include "gui/debugger.h"
+ #include "gui/message.h"
++#include "graphics/joto-message.h"
+ 
+ DefaultEventManager::DefaultEventManager(Common::EventSource *boss) :
+ 	_buttonState(0),
+@@ -211,8 +212,15 @@ bool DefaultEventManager::pollEvent(Common::Event &event) {
+ 				PauseToken pt;
+ 				if (g_engine)
+ 					pt = g_engine->pauseEngine();
+-				GUI::MessageDialog alert(_("Do you really want to return to the Launcher?\nAny unsaved progress will be lost."), _("Yes"), _("Cancel"));
+-				forwardEvent = _shouldReturnToLauncher = (alert.runModal() == GUI::kMessageOK);
++				const Common::U32String message = _("Do you really want to return to the Launcher?\nAny unsaved progress will be lost.");
++				if (Joto::Overlay::canRun()) {
++					Joto::MessagePanel alert(message, _("Yes"), _("Cancel"), true, Joto::Alternate);
++					forwardEvent = _shouldReturnToLauncher = (alert.run() == Joto::Accepted);
++				} else {
++					// Preserve the external GUI's existing overlay ownership.
++					GUI::MessageDialog alert(message, _("Yes"), _("Cancel"));
++					forwardEvent = _shouldReturnToLauncher = (alert.runModal() == GUI::kMessageOK);
++				}
+ 			}
+ 			_confirmExitDialogActive = false;
+ 		} else
+@@ -235,8 +243,14 @@ bool DefaultEventManager::pollEvent(Common::Event &event) {
+ 			{
+ 				PauseToken pt;
+ 				pt = g_engine->pauseEngine();
+-				GUI::MessageDialog alert(_("Do you really want to quit?\nAny unsaved progress will be lost."), _("Quit"), _("Cancel"));
+-				forwardEvent = _shouldQuit = (alert.runModal() == GUI::kMessageOK);
++				const Common::U32String message = _("Do you really want to quit?\nAny unsaved progress will be lost.");
++				if (Joto::Overlay::canRun()) {
++					Joto::MessagePanel alert(message, _("Quit"), _("Cancel"), true, Joto::Alternate);
++					forwardEvent = _shouldQuit = (alert.run() == Joto::Accepted);
++				} else {
++					GUI::MessageDialog alert(message, _("Quit"), _("Cancel"));
++					forwardEvent = _shouldQuit = (alert.runModal() == GUI::kMessageOK);
++				}
+ 			}
+ 			_confirmExitDialogActive = false;
+ 		} else {
+diff --git a/engines/director/events.cpp b/engines/director/events.cpp
+index 0ab7ad1..ae246d4 100644
+--- a/engines/director/events.cpp
++++ b/engines/director/events.cpp
+@@ -26,7 +26,7 @@
+ 
+ #include "audio/mixer.h"
+ 
+-#include "gui/message.h"
++#include "graphics/joto-message.h"
+ 
+ #include "graphics/macgui/macwindowmanager.h"
+ 
+@@ -120,13 +120,13 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
+ void DirectorEngine::processEventQUIT() {
+ 	if (g_lingo->_exitLock) {
+ 		Common::U32String message = _("The game prevents quitting at this moment. Are you sure you want to quit anyway?");
+-		GUI::MessageDialog dialog(message, _("Yes"), _("No"));
++		Joto::MessagePanel dialog(message, _("Yes"), _("No"), true, Joto::Alternate);
+ 
+ 		g_system->getEventManager()->resetQuit(); // Clear the quit event
+ 		_mixer->pauseAll(true);
+ 
+-		int result = dialog.runModal();
+-		if (result == GUI::kMessageOK)
++		int result = dialog.run();
++		if (result == Joto::Accepted)
+ 			_stage->getCurrentMovie()->getScore()->_playState = kPlayStopped;
+ 		_mixer->pauseAll(false);
+ 	} else {
+diff --git a/engines/director/joto-save-dialog.h b/engines/director/joto-save-dialog.h
+index cae0c84..1d93918 100644
+--- a/engines/director/joto-save-dialog.h
++++ b/engines/director/joto-save-dialog.h
+@@ -9,16 +9,13 @@
+ #include "common/events.h"
+ #include "common/savefile.h"
+ #include "common/system.h"
+-#include "graphics/cursorman.h"
+-#include "graphics/font.h"
+-#include "graphics/fontman.h"
+-#include "graphics/surface.h"
++#include "graphics/joto-overlay.h"
+ 
+ namespace Director {
+ 
+-class JotoSaveDialog {
++class JotoSaveDialog : private Joto::Overlay {
+ 	enum Mode { List, Name, Confirm };
+-	enum { W = 480, H = 360, Visible = 7, Columns = 10, Keys = 41, MaxName = 32 };
++	enum { Visible = 7, Columns = 10, Keys = 41, MaxName = 32 };
+ 	const bool _save, _fr;
+ 	const Common::String _prefix, _suffix;
+ 	Common::StringArray _files;
+@@ -26,16 +23,10 @@ class JotoSaveDialog {
+ 	Mode _mode = List, _previous = List;
+ 	int _selected = 0, _top = 0, _key = Keys - 1, _confirm = 0;
+ 	int _axisX = 0, _axisY = 0;
+-	bool _upper = false, _done = false, _dirty = true, _mouseDown = false;
+-	bool _alpha = false, _directName = false;
+-	Graphics::Surface _frame, _background;
+-	Common::Rect _area;
+-	Graphics::Surface _surface;
++	bool _upper = false, _done = false, _mouseDown = false;
++	bool _directName = false;
+ 
+ 	const char *tr(const char *en, const char *fr) const { return _fr ? fr : en; }
+-	uint32 rgba(byte a, byte gray = 0) const {
+-		return _surface.format.ARGBToColor(a, gray, gray, gray);
+-	}
+ 
+ 	Common::String displayName(const Common::String &file) const {
+ 		Common::String name = file;
+@@ -108,108 +99,8 @@ class JotoSaveDialog {
+ 		}
+ 	}
+ 
+-	void text(const Common::String &s, int x, int y, int w, bool center = false, int scale = 1) {
+-		const Graphics::Font *font = FontMan.getFontByUsage(Graphics::FontManager::kGUIFont);
+-		const Graphics::TextAlign align = center ? Graphics::kTextAlignCenter : Graphics::kTextAlignLeft;
+-		const Common::U32String label(s);
+-		if (scale == 1) {
+-			font->drawString(&_surface, label, x, y, w, rgba(255, 255), align, 0, true);
+-			return;
+-		}
+-		// Draw the heading at twice the normal font size without painting a box
+-		// over the translucent overlay behind it. The transparent pixels are keyed.
+-		Graphics::Surface glyphs;
+-		glyphs.create(w / scale, font->getFontHeight(), _surface.format);
+-		glyphs.fillRect(Common::Rect(glyphs.w, glyphs.h), 0);
+-		font->drawString(&glyphs, label, 0, 0, glyphs.w, rgba(255, 255), align, 0, true);
+-		Graphics::Surface *large = glyphs.scale(glyphs.w * scale, glyphs.h * scale);
+-		_surface.copyRectToSurfaceWithKey(*large, x, y, Common::Rect(large->w, large->h), 0);
+-		large->free();
+-		delete large;
+-		glyphs.free();
+-	}
+-
+-	void button(const Common::Rect &r, const Common::String &s, bool active, bool border = false, bool center = true) {
+-		// 11% white selection over the 60% black veil, composed in straight alpha.
+-		if (active) _surface.fillRect(r, rgba(165, 45));
+-		if (active || border) _surface.frameRect(r, rgba(active ? 255 : 140, 255));
+-		text(s, r.left + 5, r.top + (r.height() - 12) / 2, r.width() - 10, center);
+-	}
+-
+-	// OpenGL exposes a straight-alpha overlay. SDL's software graphics path
+-	// instead captures the game on clearOverlay(), so compose over that capture.
+-	void resetFrame() {
+-		_frame.free();
+-		_background.free();
+-		g_system->clearOverlay();
+-		const Graphics::PixelFormat fmt = g_system->getOverlayFormat();
+-		const int w = g_system->getOverlayWidth(), h = g_system->getOverlayHeight();
+-		if (w <= 0 || h <= 0) return;
+-		_alpha = g_system->hasFeature(OSystem::kFeatureOverlaySupportsAlpha) && fmt.aBits() > 3;
+-		const Graphics::PixelFormat canvas = _alpha ? fmt : Graphics::PixelFormat::createFormatRGBA32();
+-		if (_surface.format != canvas) {
+-			_surface.free();
+-			_surface.create(W, H, canvas);
+-		}
+-		_frame.create(w, h, fmt);
+-		if (!_alpha) {
+-			_background.create(w, h, fmt);
+-			g_system->grabOverlay(_background);
+-		}
+-	}
+-
+-	void paintPixel(int x, int y, byte a, byte r, byte g, byte b) {
+-		byte br, bg, bb;
+-		_background.format.colorToRGB(_background.getPixel(x, y), br, bg, bb);
+-		_frame.setPixel(x, y, _frame.format.RGBToColor(
+-			(r * a + br * (255 - a) + 127) / 255,
+-			(g * a + bg * (255 - a) + 127) / 255,
+-			(b * a + bb * (255 - a) + 127) / 255));
+-	}
+-
+-	void compose() {
+-		if (!_frame.w || !_frame.h) return;
+-		Common::Rect safe = g_system->getSafeOverlayArea();
+-		int w = safe.width(), h = w * H / W;
+-		if (h > safe.height()) {
+-			h = safe.height();
+-			w = h * W / H;
+-		}
+-		if (w <= 0 || h <= 0) return;
+-		const int left = safe.left + (safe.width() - w) / 2;
+-		const int top = safe.top + (safe.height() - h) / 2;
+-		_area = Common::Rect(left, top, left + w, top + h);
+-		if (_area.left < 0 || _area.top < 0 || _area.right > _frame.w || _area.bottom > _frame.h)
+-			return;
+-		Graphics::Surface *scaled = _surface.scale(w, h);
+-		if (_alpha) {
+-			_frame.fillRect(Common::Rect(_frame.w, _frame.h), _frame.format.ARGBToColor(153, 0, 0, 0));
+-			if (scaled->format == _frame.format) {
+-				_frame.copyRectToSurface(*scaled, left, top, Common::Rect(w, h));
+-			} else {
+-				for (int y = 0; y < h; ++y)
+-					for (int x = 0; x < w; ++x) {
+-						byte a, r, g, b;
+-						scaled->format.colorToARGB(scaled->getPixel(x, y), a, r, g, b);
+-						_frame.setPixel(left + x, top + y, _frame.format.ARGBToColor(a, r, g, b));
+-					}
+-			}
+-		} else {
+-			for (int y = 0; y < _frame.h; ++y)
+-				for (int x = 0; x < _frame.w; ++x) {
+-					byte a = 153, r = 0, g = 0, b = 0;
+-					if (x >= left && x < left + w && y >= top && y < top + h)
+-						scaled->format.colorToARGB(scaled->getPixel(x - left, y - top), a, r, g, b);
+-					paintPixel(x, y, a, r, g, b);
+-				}
+-		}
+-		g_system->copyRectToOverlay(_frame.getPixels(), _frame.pitch, 0, 0, _frame.w, _frame.h);
+-		scaled->free();
+-		delete scaled;
+-		_dirty = false;
+-	}
+ 
+-	void draw() {
++	void draw() override {
+ 		_surface.fillRect(Common::Rect(W, H), rgba(153));
+ 		if (_mode == List) {
+ 			const char *title = _save ? tr("Save", "Enregistrer") : tr("Open", "Ouvrir");
+@@ -382,9 +273,7 @@ class JotoSaveDialog {
+ 	}
+ 
+ 	void click(Common::Point p) {
+-		if (!_area.contains(p)) return;
+-		p.x = (p.x - _area.left) * W / _area.width();
+-		p.y = (p.y - _area.top) * H / _area.height();
++		if (!mapPoint(p)) return;
+ 		if (_mode != Confirm && cancelRect().contains(p)) { back(); return; }
+ 		if (_mode == List) {
+ 			for (int i = 0; i < Visible && _top + i < count(); ++i)
+@@ -414,16 +303,7 @@ public:
+ 
+ 	Common::String run() {
+ 		Common::EventManager *events = g_system->getEventManager();
+-		Common::Keymapper *mapper = events->getKeymapper();
+-		const bool mapped = mapper->isEnabled();
+-		// Raw gamepad input lets A activate the focused choice rather than clicking
+-		// the stale virtual mouse position. Restore the original mapper on exit.
+-		mapper->setEnabled(false);
+-		g_system->showOverlay(true);
+-		const bool mouseVisible = CursorMan.isVisible();
+-		CursorMan.showMouse(true);
+-		_surface.create(W, H, Graphics::PixelFormat::createFormatRGBA32());
+-		resetFrame();
++		begin();
+ 		while (!_done && !events->shouldQuit() && !events->shouldReturnToLauncher()) {
+ 			if (_dirty) draw();
+ 			Common::Event ev;
+@@ -447,13 +327,7 @@ public:
+ 			g_system->updateScreen();
+ 			g_system->delayMillis(10);
+ 		}
+-		_surface.free();
+-		_frame.free();
+-		_background.free();
+-		g_system->hideOverlay();
+-		CursorMan.showMouse(mouseVisible);
+-		mapper->setEnabled(mapped);
+-		g_system->updateScreen();
++		end();
+ 		return _result;
+ 	}
+ };
+diff --git a/engines/director/lingo/lingo-builtins.cpp b/engines/director/lingo/lingo-builtins.cpp
+index df26c17..8601f40 100644
+--- a/engines/director/lingo/lingo-builtins.cpp
++++ b/engines/director/lingo/lingo-builtins.cpp
+@@ -23,7 +23,7 @@
+ #include "common/translation.h"
+ 
+ #include "director/types.h"
+-#include "gui/message.h"
++#include "graphics/joto-message.h"
+ 
+ #include "graphics/macgui/macwindowmanager.h"
+ 
+@@ -1748,8 +1748,8 @@ void LB::b_open(int nargs) {
+ 	if (!debugChannelSet(-1, kDebugFewFramesOnly) &&
+ 		!(g_director->getGameGID() == GID_TEST || g_director->getGameGID() == GID_TESTALL)) {
+ 		Common::U32String message = Common::String::format("Unsupported command open encountered -> The movie tried to execute open %s %s!", ex.asString().c_str(), d.type != VOID ? d.asString().c_str() : "");
+-		GUI::MessageDialog dialog(message);
+-		dialog.runModal();
++		Joto::MessagePanel dialog(message, _("OK"));
++		dialog.run();
+ 	}
+ }
+ 
+@@ -2563,8 +2563,8 @@ void LB::b_alert(int nargs) {
+ 
+ 	if (!debugChannelSet(-1, kDebugFewFramesOnly)) {
+ 		g_director->_wm->clearHandlingWidgets();
+-		GUI::MessageDialog dialog(alert.c_str());
+-		dialog.runModal();
++		Joto::MessagePanel dialog(Common::U32String(alert), _("OK"));
++		dialog.run();
+ 	}
+ 
+ 	// Movie can process events as normal now
+diff --git a/engines/director/lingo/xlibs/m/jewelsmessage.cpp b/engines/director/lingo/xlibs/m/jewelsmessage.cpp
+index 9728637..109f107 100644
+--- a/engines/director/lingo/xlibs/m/jewelsmessage.cpp
++++ b/engines/director/lingo/xlibs/m/jewelsmessage.cpp
+@@ -21,7 +21,7 @@
+ 
+ #include "common/system.h"
+ #include "director/types.h"
+-#include "gui/message.h"
++#include "graphics/joto-message.h"
+ #include "director/director.h"
+ #include "director/lingo/lingo.h"
+ #include "director/lingo/lingo-object.h"
+@@ -68,18 +68,6 @@ void JewelsMessage::m_dispose(int nargs) {
+ 	g_lingo->dropStack(nargs);
+ }
+ 
+-// The French v2.00 resource 128 has two buttons, not a cancel choice.
+-// Escape must not silently become a decision to discard the saved game.
+-class JewelsSaveQuestion : public GUI::MessageDialog {
+-public:
+-	JewelsSaveQuestion() : GUI::MessageDialog(Common::String("Enregistrer la partie?"),
+-		Common::String("OUI"), Common::String("NON")) {}
+-	void handleKeyDown(Common::KeyState state) override {
+-		if (state.keycode != Common::KEYCODE_ESCAPE)
+-			GUI::MessageDialog::handleKeyDown(state);
+-	}
+-};
+-
+ void JewelsMessage::m_yesOrNo(int nargs) {
+ 	if (nargs != 1) {
+ 		g_lingo->dropStack(nargs);
+@@ -96,15 +84,17 @@ void JewelsMessage::m_yesOrNo(int nargs) {
+ 		return;
+ 	}
+ 	g_director->_wm->clearHandlingWidgets();
+-	JewelsSaveQuestion dialog;
+-	int result = dialog.runModal();
+-	if (result != GUI::kMessageOK && result != GUI::kMessageAlt) {
++	// Resource 128 has only Yes and No; Escape/B must not discard progress.
++	Joto::MessagePanel dialog(Common::U32String("Enregistrer la partie ?"),
++		Common::U32String("Oui"), Common::U32String("Non"), false);
++	int result = dialog.run();
++	if (result != Joto::Accepted && result != Joto::Alternate) {
+ 		g_lingo->lingoError("Message.mYesOrNo: dialog interrupted without a choice");
+ 		g_lingo->pushVoid();
+ 		return;
+ 	}
+ 	// The caller branches on truthiness: affirmative saves; negative does not.
+-	const int answer = result == GUI::kMessageOK ? 1 : 0;
++	const int answer = result == Joto::Accepted ? 1 : 0;
+ 	debug("Message.mYesOrNo: dialog=128 answer=%d", answer);
+ 	g_lingo->push(Datum(answer));
+ }
+diff --git a/graphics/joto-message.h b/graphics/joto-message.h
+new file mode 100644
+index 0000000..ea743df
+--- /dev/null
++++ b/graphics/joto-message.h
+@@ -0,0 +1,179 @@
++/* JOTOFix in-game alerts and confirmations. GPL-3.0-or-later. */
++#ifndef GRAPHICS_JOTO_MESSAGE_H
++#define GRAPHICS_JOTO_MESSAGE_H
++
++#include "graphics/joto-overlay.h"
++#include "common/algorithm.h"
++#include "common/array.h"
++
++namespace Joto {
++
++// Preserve the return values used by the original two-button dialogs.
++enum MessageResult { Interrupted = -1, Accepted = 0, Alternate = 1 };
++
++class MessagePanel : private Overlay {
++	const Common::U32String _message, _primary, _secondary;
++	const bool _allowCancel;
++	int _selected, _scale = 2, _first = 0, _maxLines = 6, _lineHeight = 28;
++	int _axisX = 0, _axisY = 0, _result = Interrupted;
++	int _buttonY = 208;
++	bool _closed = false, _mouseDown = false;
++	Common::Array<Common::U32String> _lines;
++
++	bool twoButtons() const { return !_secondary.empty(); }
++
++	void layout() {
++		const Graphics::Font *font = FontMan.getFontByUsage(Graphics::FontManager::kGUIFont);
++		font->wordWrapText(_message, 400 / _scale, _lines);
++		if (_lines.size() > 5) {
++			_scale = 1;
++			_lines.clear();
++			font->wordWrapText(_message, 400, _lines);
++		}
++		_lineHeight = font->getFontHeight() * _scale + 6;
++		_maxLines = (H - 128) / _lineHeight;
++		_maxLines = MAX(_maxLines, 1);
++	}
++
++	Common::Rect choice(int i) const {
++		if (!twoButtons()) return Common::Rect(175, _buttonY, 305, _buttonY + 33);
++		// Primary action on the right, alternate on the left, matching save panels.
++		return i == Accepted ? Common::Rect(276, _buttonY, 400, _buttonY + 33) :
++			Common::Rect(80, _buttonY, 204, _buttonY + 33);
++	}
++
++	int maxFirst() const { return MAX(0, (int)_lines.size() - _maxLines); }
++
++	void draw() override {
++		_surface.fillRect(Common::Rect(W, H), rgba(153));
++		const int shown = MIN(_maxLines, (int)_lines.size() - _first);
++		const int blockH = MAX(1, shown) * _lineHeight;
++		const int top = (H - blockH - 68) / 2;
++		for (int i = 0; i < shown; ++i)
++			text(_lines[_first + i], 40, top + i * _lineHeight, 400, true, _scale);
++		_buttonY = top + blockH + 33;
++		if (maxFirst() > 0) {
++			text(Common::String::format("%d - %d / %d", _first + 1, _first + shown, (int)_lines.size()),
++				190, _buttonY - 19, 100, true);
++		}
++		if (twoButtons())
++			button(choice(Alternate), _secondary, _selected == Alternate);
++		button(choice(Accepted), _primary, _selected == Accepted, true);
++		compose();
++	}
++
++	void select(int i) {
++		_result = i;
++		_closed = true;
++	}
++
++	void cancel() {
++		if (_allowCancel) select(twoButtons() ? Alternate : Accepted);
++	}
++
++	void scroll(int y) {
++		_first = CLIP(_first + y, 0, maxFirst());
++		_dirty = true;
++	}
++
++	void move(int x, int y) {
++		if (y && maxFirst() > 0)
++			scroll(y);
++		else if (twoButtons() && (x || y))
++			_selected = (x ? x : y) < 0 ? Alternate : Accepted;
++		_dirty = true;
++	}
++
++	void key(const Common::Event &ev) {
++		switch (ev.kbd.keycode) {
++		case Common::KEYCODE_LEFT: move(-1, 0); break;
++		case Common::KEYCODE_RIGHT: move(1, 0); break;
++		case Common::KEYCODE_UP: move(0, -1); break;
++		case Common::KEYCODE_DOWN: move(0, 1); break;
++		case Common::KEYCODE_PAGEUP: scroll(-_maxLines); break;
++		case Common::KEYCODE_PAGEDOWN: scroll(_maxLines); break;
++		case Common::KEYCODE_TAB:
++			if (twoButtons() && !ev.kbdRepeat) { _selected = 1 - _selected; _dirty = true; }
++			break;
++		case Common::KEYCODE_RETURN:
++		case Common::KEYCODE_KP_ENTER:
++		case Common::KEYCODE_SPACE:
++			if (!ev.kbdRepeat) select(_selected);
++			break;
++		case Common::KEYCODE_ESCAPE:
++			if (!ev.kbdRepeat) cancel();
++			break;
++		default: break;
++		}
++	}
++
++	void joystick(byte b) {
++		switch (b) {
++		case Common::JOYSTICK_BUTTON_DPAD_LEFT: move(-1, 0); break;
++		case Common::JOYSTICK_BUTTON_DPAD_RIGHT: move(1, 0); break;
++		case Common::JOYSTICK_BUTTON_DPAD_UP: move(0, -1); break;
++		case Common::JOYSTICK_BUTTON_DPAD_DOWN: move(0, 1); break;
++		case Common::JOYSTICK_BUTTON_A: select(_selected); break;
++		case Common::JOYSTICK_BUTTON_B: cancel(); break;
++		default: break;
++		}
++	}
++
++	void axis(byte a, int v) {
++		if (a != Common::JOYSTICK_AXIS_LEFT_STICK_X && a != Common::JOYSTICK_AXIS_LEFT_STICK_Y) return;
++		const bool horizontal = a == Common::JOYSTICK_AXIS_LEFT_STICK_X;
++		int &last = horizontal ? _axisX : _axisY;
++		if (v > -7000 && v < 7000) last = 0;
++		else if (!last && (v > 16000 || v < -16000)) {
++			last = v > 0 ? 1 : -1;
++			move(horizontal ? last : 0, horizontal ? 0 : last);
++		}
++	}
++
++	void click(Common::Point p) {
++		if (!mapPoint(p)) return;
++		if (choice(Accepted).contains(p)) select(Accepted);
++		else if (twoButtons() && choice(Alternate).contains(p)) select(Alternate);
++	}
++
++public:
++	MessagePanel(const Common::U32String &message, const Common::U32String &primary,
++			const Common::U32String &secondary = Common::U32String(), bool allowCancel = true,
++			int defaultChoice = Accepted)
++		: _message(message), _primary(primary), _secondary(secondary), _allowCancel(allowCancel),
++		  _selected(secondary.empty() ? Accepted : defaultChoice) {}
++
++	int run() {
++		Common::EventManager *events = g_system->getEventManager();
++		layout();
++		begin();
++		while (!_closed && !events->shouldQuit() && !events->shouldReturnToLauncher()) {
++			if (_dirty) draw();
++			Common::Event ev;
++			while (!_closed && events->pollEvent(ev)) {
++				switch (ev.type) {
++				case Common::EVENT_KEYDOWN: key(ev); break;
++				case Common::EVENT_JOYBUTTON_DOWN: joystick(ev.joystick.button); break;
++				case Common::EVENT_JOYAXIS_MOTION: axis(ev.joystick.axis, ev.joystick.position); break;
++				case Common::EVENT_LBUTTONDOWN: _mouseDown = true; break;
++				case Common::EVENT_LBUTTONUP: if (_mouseDown) click(ev.mouse); _mouseDown = false; break;
++				case Common::EVENT_RBUTTONDOWN: cancel(); break;
++				case Common::EVENT_WHEELUP: scroll(-1); break;
++				case Common::EVENT_WHEELDOWN: scroll(1); break;
++				case Common::EVENT_SCREEN_CHANGED: resetFrame(); _dirty = true; break;
++				case Common::EVENT_FOCUS_LOST: _mouseDown = false; _axisX = _axisY = 0; break;
++				case Common::EVENT_QUIT:
++				case Common::EVENT_RETURN_TO_LAUNCHER: _closed = true; break;
++				default: break;
++				}
++			}
++			g_system->updateScreen();
++			g_system->delayMillis(10);
++		}
++		end();
++		return _result;
++	}
++};
++
++} // namespace Joto
++#endif
+diff --git a/graphics/joto-overlay.h b/graphics/joto-overlay.h
+new file mode 100644
+index 0000000..92f6220
+--- /dev/null
++++ b/graphics/joto-overlay.h
+@@ -0,0 +1,193 @@
++/* JOTOFix common monochrome overlay renderer. GPL-3.0-or-later. */
++#ifndef GRAPHICS_JOTO_OVERLAY_H
++#define GRAPHICS_JOTO_OVERLAY_H
++
++#include "backends/keymapper/keymapper.h"
++#include "common/events.h"
++#include "common/system.h"
++#include "graphics/cursorman.h"
++#include "graphics/font.h"
++#include "graphics/fontman.h"
++#include "graphics/surface.h"
++
++namespace Joto {
++
++class Overlay {
++	Overlay *_previous = nullptr;
++	bool _mapped = false, _mouseVisible = false;
++	static Overlay *&active() {
++		static Overlay *current = nullptr;
++		return current;
++	}
++
++protected:
++	virtual ~Overlay() = default;
++	virtual void draw() = 0;
++	enum { W = 480, H = 360 };
++	bool _dirty = true, _alpha = false;
++	Graphics::Surface _surface, _frame, _background;
++	Common::Rect _area;
++
++	uint32 rgba(byte a, byte gray = 0) const {
++		return _surface.format.ARGBToColor(a, gray, gray, gray);
++	}
++
++	void text(const Common::U32String &label, int x, int y, int w, bool center = false, int scale = 1) {
++		const Graphics::Font *font = FontMan.getFontByUsage(Graphics::FontManager::kGUIFont);
++		const Graphics::TextAlign align = center ? Graphics::kTextAlignCenter : Graphics::kTextAlignLeft;
++		if (scale == 1) {
++			font->drawString(&_surface, label, x, y, w, rgba(255, 255), align, 0, true);
++			return;
++		}
++		// Draw the heading at twice the normal font size without painting a box
++		// over the translucent overlay behind it. The transparent pixels are keyed.
++		Graphics::Surface glyphs;
++		glyphs.create(w / scale, font->getFontHeight(), _surface.format);
++		glyphs.fillRect(Common::Rect(glyphs.w, glyphs.h), 0);
++		font->drawString(&glyphs, label, 0, 0, glyphs.w, rgba(255, 255), align, 0, true);
++		Graphics::Surface *large = glyphs.scale(glyphs.w * scale, glyphs.h * scale);
++		_surface.copyRectToSurfaceWithKey(*large, x, y, Common::Rect(large->w, large->h), 0);
++		large->free();
++		delete large;
++		glyphs.free();
++	}
++
++	void text(const Common::String &s, int x, int y, int w, bool center = false, int scale = 1) {
++		text(Common::U32String(s), x, y, w, center, scale);
++	}
++
++	void button(const Common::Rect &r, const Common::U32String &s, bool active, bool border = false, bool center = true) {
++		// 11% white selection over the 60% black veil, composed in straight alpha.
++		if (active) _surface.fillRect(r, rgba(165, 45));
++		if (active || border) _surface.frameRect(r, rgba(active ? 255 : 140, 255));
++		text(s, r.left + 5, r.top + (r.height() - 12) / 2, r.width() - 10, center);
++	}
++
++	void button(const Common::Rect &r, const Common::String &s, bool active, bool border = false, bool center = true) {
++		button(r, Common::U32String(s), active, border, center);
++	}
++
++	// OpenGL exposes a straight-alpha overlay. SDL's software graphics path
++	// instead captures the game on clearOverlay(), so compose over that capture.
++	void resetFrame() {
++		_frame.free();
++		_background.free();
++		g_system->clearOverlay();
++		const Graphics::PixelFormat fmt = g_system->getOverlayFormat();
++		const int w = g_system->getOverlayWidth(), h = g_system->getOverlayHeight();
++		if (w <= 0 || h <= 0) return;
++		_alpha = g_system->hasFeature(OSystem::kFeatureOverlaySupportsAlpha) && fmt.aBits() > 3;
++		const Graphics::PixelFormat canvas = _alpha ? fmt : Graphics::PixelFormat::createFormatRGBA32();
++		if (_surface.format != canvas) {
++			_surface.free();
++			_surface.create(W, H, canvas);
++		}
++		_frame.create(w, h, fmt);
++		if (!_alpha) {
++			_background.create(w, h, fmt);
++			g_system->grabOverlay(_background);
++		}
++	}
++
++	void paintPixel(int x, int y, byte a, byte r, byte g, byte b) {
++		byte br, bg, bb;
++		_background.format.colorToRGB(_background.getPixel(x, y), br, bg, bb);
++		_frame.setPixel(x, y, _frame.format.RGBToColor(
++			(r * a + br * (255 - a) + 127) / 255,
++			(g * a + bg * (255 - a) + 127) / 255,
++			(b * a + bb * (255 - a) + 127) / 255));
++	}
++
++	void compose() {
++		if (!_frame.w || !_frame.h) return;
++		Common::Rect safe = g_system->getSafeOverlayArea();
++		int w = safe.width(), h = w * H / W;
++		if (h > safe.height()) {
++			h = safe.height();
++			w = h * W / H;
++		}
++		if (w <= 0 || h <= 0) return;
++		const int left = safe.left + (safe.width() - w) / 2;
++		const int top = safe.top + (safe.height() - h) / 2;
++		_area = Common::Rect(left, top, left + w, top + h);
++		if (_area.left < 0 || _area.top < 0 || _area.right > _frame.w || _area.bottom > _frame.h)
++			return;
++		Graphics::Surface *scaled = _surface.scale(w, h);
++		if (_alpha) {
++			_frame.fillRect(Common::Rect(_frame.w, _frame.h), _frame.format.ARGBToColor(153, 0, 0, 0));
++			if (scaled->format == _frame.format) {
++				_frame.copyRectToSurface(*scaled, left, top, Common::Rect(w, h));
++			} else {
++				for (int y = 0; y < h; ++y)
++					for (int x = 0; x < w; ++x) {
++						byte a, r, g, b;
++						scaled->format.colorToARGB(scaled->getPixel(x, y), a, r, g, b);
++						_frame.setPixel(left + x, top + y, _frame.format.ARGBToColor(a, r, g, b));
++					}
++			}
++		} else {
++			for (int y = 0; y < _frame.h; ++y)
++				for (int x = 0; x < _frame.w; ++x) {
++					byte a = 153, r = 0, g = 0, b = 0;
++					if (x >= left && x < left + w && y >= top && y < top + h)
++						scaled->format.colorToARGB(scaled->getPixel(x - left, y - top), a, r, g, b);
++					paintPixel(x, y, a, r, g, b);
++				}
++		}
++		g_system->copyRectToOverlay(_frame.getPixels(), _frame.pitch, 0, 0, _frame.w, _frame.h);
++		scaled->free();
++		delete scaled;
++		_dirty = false;
++	}
++
++
++	bool mapPoint(Common::Point &p) const {
++		if (_area.width() <= 0 || _area.height() <= 0 || !_area.contains(p)) return false;
++		p.x = (p.x - _area.left) * W / _area.width();
++		p.y = (p.y - _area.top) * H / _area.height();
++		return true;
++	}
++
++	void begin() {
++		_previous = active();
++		active() = this;
++		Common::Keymapper *mapper = g_system->getEventManager()->getKeymapper();
++		_mapped = mapper->isEnabled();
++		_mouseVisible = CursorMan.isVisible();
++		mapper->setEnabled(false);
++		g_system->showOverlay(true);
++		CursorMan.showMouse(true);
++		_surface.create(W, H, Graphics::PixelFormat::createFormatRGBA32());
++		resetFrame();
++		_dirty = true;
++	}
++
++	void end() {
++		_surface.free();
++		_frame.free();
++		_background.free();
++		active() = _previous;
++		if (_previous) {
++			// A second JOTOFix modal can open from an OS quit event.
++			// Rebuild the parent from the game frame, not the child overlay.
++			_previous->resetFrame();
++			_previous->_dirty = true;
++			_previous->draw();
++		} else {
++			g_system->hideOverlay();
++		}
++		CursorMan.showMouse(_mouseVisible);
++		g_system->getEventManager()->getKeymapper()->setEnabled(_mapped);
++		g_system->updateScreen();
++	}
++
++public:
++	static bool canRun() {
++		// If another kind of GUI owns the overlay, leave its lifecycle alone.
++		return !g_system->isOverlayVisible() || active() != nullptr;
++	}
++
++};
++
++} // namespace Joto
++#endif

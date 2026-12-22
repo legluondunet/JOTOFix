@@ -118,6 +118,9 @@ pub fn launch() -> io::Result<u8> {
     let saves = root.join("saves");
     prepare_directory(&saves)?;
     prepare_directory(&root.join("state"))?;
+    if let Err(error) = crate::oracle_icon::prepare(&game, &root.join("state")) {
+        eprintln!("JOTOFix: {error}; continuing without the Oracle icon");
+    }
     let config = root.join("state").join("director.ini");
     if !config.exists() {
         // Migrate old engine settings, without changing the existing JOTOFix.ini.

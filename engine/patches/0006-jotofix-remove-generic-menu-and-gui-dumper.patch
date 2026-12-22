@@ -1,0 +1,202 @@
+diff --git a/backends/events/default/default-events.cpp b/backends/events/default/default-events.cpp
+--- a/backends/events/default/default-events.cpp
++++ b/backends/events/default/default-events.cpp
+@@ -166,13 +166,8 @@
+ 		break;
+ 
+ 	case Common::EVENT_MAINMENU:
+-		if (g_engine && !g_engine->isPaused())
+-			g_engine->openMainMenuDialog();
+-
+-		if (_shouldQuit)
+-			event.type = Common::EVENT_QUIT;
+-		else if (_shouldReturnToLauncher)
+-			event.type = Common::EVENT_RETURN_TO_LAUNCHER;
++		// Dedicated JOTOFix player: never enter the generic ScummVM menu.
++		forwardEvent = false;
+ 		break;
+ 
+ 	case Common::EVENT_VIRTUAL_KEYBOARD:
+@@ -353,12 +348,7 @@
+ 	Keymap *globalKeymap = new Keymap(Keymap::kKeymapTypeGlobal, kGlobalKeymapName, _("Global"));
+ 
+ 	Action *act;
+-	act = new Action("MENU", _("Global Main Menu"));
+-	act->addDefaultInputMapping("C+F5");
+-	act->addDefaultInputMapping("JOY_START");
+-	act->setEvent(EVENT_MAINMENU);
+-	globalKeymap->addAction(act);
+-
++	// Keep the game's own menus and do not claim Ctrl+F5 or controller Start.
+ #ifndef ENABLE_VKEYBD
+ 	if (g_system->hasFeature(OSystem::kFeatureVirtualKeyboard))
+ #endif
+diff --git a/base/commandLine.cpp b/base/commandLine.cpp
+--- a/base/commandLine.cpp
++++ b/base/commandLine.cpp
+@@ -1003,10 +1003,6 @@
+ 			END_OPTION
+ 
+ 			DO_LONG_OPTION_PATH("themepath")
+-			END_OPTION
+-
+-			// This is for internal use only, intentianally not documented
+-			DO_LONG_OPTION_BOOL("dump-all-dialogs")
+ 			END_OPTION
+ 
+ 			DO_LONG_OPTION("shader")
+@@ -2332,7 +2328,6 @@
+ 		"render-mode",
+ 		"random-seed",
+ 		"renderer",
+-		"dump-all-dialogs",
+ 		nullptr
+ 	};
+ 
+diff --git a/base/main.cpp b/base/main.cpp
+--- a/base/main.cpp
++++ b/base/main.cpp
+@@ -80,12 +80,6 @@
+ #include "backends/networking/sdl_net/localwebserver.h"
+ #endif
+ 
+-#if defined(__DC__)
+-#include "backends/platform/dc/DCLauncherDialog.h"
+-#else
+-#include "gui/launcher.h"
+-#endif
+-
+ #ifdef USE_UPDATES
+ #include "gui/updates-dialog.h"
+ #endif
+@@ -97,8 +91,6 @@
+ #ifdef PLAYSTATION3
+ #include "backends/platform/sdl/ps3/ps3.h"
+ #endif
+-
+-#include "gui/dump-all-dialogs.h"
+ 
+ static Common::Error identifyGame(const Common::String &debugLevels, const Plugin **detectionPlugin, DetectedGame &game, const void **descriptor) {
+ 	assert(detectionPlugin);
+@@ -705,10 +697,6 @@
+ 	CloudMan.syncSaves();
+ #endif
+ 
+-	if (ConfMan.hasKey("dump_all_dialogs")) {
+-		GUI::dumpAllDialogs();
+-	}
+-
+ // Print out CPU extension info
+ // Separate block to keep the stack clean
+ 	{
+@@ -745,10 +733,8 @@
+ 	if (nullptr == ConfMan.getActiveDomain())
+ 		jotoExitCode = Common::kUnknownError;
+ 
+-	// FIXME: We're now looping the launcher. This, of course, doesn't
+-	// work as well as it should. In theory everything should be destroyed
+-	// cleanly, so this is now enabled to encourage people to fix bits :)
+-	while (nullptr != ConfMan.getActiveDomain() && !ConfMan.hasKey("dump_all_dialogs")) {
++	// The dedicated player exits after its selected Director game.
++	while (nullptr != ConfMan.getActiveDomain()) {
+ 		saveLastLaunchedTarget(ConfMan.getActiveDomainName());
+ 
+ 		EngineMan.upgradeTargetIfNecessary(ConfMan.getActiveDomainName());
+diff --git a/engines/engine.cpp b/engines/engine.cpp
+--- a/engines/engine.cpp
++++ b/engines/engine.cpp
+@@ -153,7 +153,6 @@
+ 		_saveSlotToLoad(-1),
+ 		_autoSaving(false),
+ 		_engineStartTime(_system->getMillis()),
+-		_mainMenuDialog(NULL),
+ 		_debugger(NULL),
+ 		_autosaveInterval(ConfMan.getInt("autosave_period")),
+ 		_lastAutosaveTime(_system->getMillis()),
+@@ -222,7 +221,6 @@
+ 	_mixer->stopAll();
+ 
+ 	delete _debugger;
+-	delete _mainMenuDialog;
+ 	g_engine = NULL;
+ 
+ 	// Remove our cursors again to prevent memory leaks
+@@ -856,52 +854,7 @@
+ }
+ 
+ void Engine::openMainMenuDialog() {
+-	if (!_mainMenuDialog)
+-		_mainMenuDialog = new MainMenuDialog(this);
+-	Common::TextToSpeechManager *ttsMan = g_system->getTextToSpeechManager();
+-	if (ttsMan != nullptr) {
+-		ttsMan->pushState();
+-		g_gui.initTextToSpeech();
+-	}
+-
+-	setGameToLoadSlot(-1);
+-
+-	bool hasVKeyb = g_system->getFeatureState(OSystem::kFeatureVirtualKeyboard);
+-	if (hasVKeyb)
+-		g_system->setFeatureState(OSystem::kFeatureVirtualKeyboard, false);
+-
+-#ifdef ENABLE_EVENTRECORDER
+-	g_eventRec.setRecordModalDialog(true);
+-#endif
+-	runDialog(*_mainMenuDialog);
+-#ifdef ENABLE_EVENTRECORDER
+-	g_eventRec.setRecordModalDialog(false);
+-#endif
+-
+-	if (hasVKeyb)
+-		g_system->setFeatureState(OSystem::kFeatureVirtualKeyboard, true);
+-
+-	// Load savegame after main menu execution
+-	// (not from inside the menu loop to avoid
+-	// mouse cursor glitches and similar bugs,
+-	// e.g. #4420).
+-	if (_saveSlotToLoad >= 0) {
+-		Common::Error status = loadGameState(_saveSlotToLoad);
+-		if (status.getCode() != Common::kNoError) {
+-			Common::U32String failMessage = Common::U32String::format(_("Failed to load saved game (%s)! "
+-				  "Please consult the README for basic information, and for "
+-				  "instructions on how to obtain further assistance."), status.getDesc().c_str());
+-			GUI::MessageDialog dialog(failMessage);
+-			dialog.runModal();
+-		}
+-	}
+-
+-	if (ttsMan != nullptr)
+-		ttsMan->popState();
+-
+-	g_system->applyBackendSettings();
+-	applyGameSettings();
+-	syncSoundSettings();
++	// No generic global menu in the dedicated JOTOFix player.
+ }
+ 
+ bool Engine::warnUserAboutUnsupportedGame(Common::String msg) {
+diff --git a/engines/engine.h b/engines/engine.h
+--- a/engines/engine.h
++++ b/engines/engine.h
+@@ -178,10 +178,6 @@
+ 	Common::SaveFileManager *_saveFileMan;
+ 
+ 	/**
+-	 * The Dialog instance used by the engine.
+-	 */
+-	GUI::Dialog *_mainMenuDialog;
+-	/**
+ 	 * Run a GUI dialog.
+ 	 */
+ 	virtual int runDialog(GUI::Dialog &dialog);
+diff --git a/gui/module.mk b/gui/module.mk
+--- a/gui/module.mk
++++ b/gui/module.mk
+@@ -7,7 +7,6 @@
+ 	console.o \
+ 	debugger.o \
+ 	dialog.o \
+-	dump-all-dialogs.o \
+ 	editgamedialog.o \
+ 	error.o \
+ 	EventRecorder.o \

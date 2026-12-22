@@ -1,0 +1,389 @@
+diff --git a/backends/events/default/default-events.cpp b/backends/events/default/default-events.cpp
+index 99ac5d2..226cb8e 100644
+--- a/backends/events/default/default-events.cpp
++++ b/backends/events/default/default-events.cpp
+@@ -36,6 +36,7 @@
+ #include "gui/debugger.h"
+ #include "gui/message.h"
+ #include "graphics/joto-message.h"
++#include "graphics/joto-language.h"
+ 
+ DefaultEventManager::DefaultEventManager(Common::EventSource *boss) :
+ 	_buttonState(0),
+@@ -212,13 +213,13 @@ bool DefaultEventManager::pollEvent(Common::Event &event) {
+ 				PauseToken pt;
+ 				if (g_engine)
+ 					pt = g_engine->pauseEngine();
+-				const Common::U32String message = _("Do you really want to return to the Launcher?\nAny unsaved progress will be lost.");
++				const Common::U32String message = Joto::label("Do you really want to return to the Launcher?\nAny unsaved progress will be lost.", "Voulez-vous vraiment revenir au menu principal ?\nToute progression non enregistrée sera perdue.");
+ 				if (Joto::Overlay::canRun()) {
+-					Joto::MessagePanel alert(message, _("Yes"), _("Cancel"), true, Joto::Alternate);
++					Joto::MessagePanel alert(message, Joto::label("Yes", "Oui"), Joto::label("Cancel", "Annuler"), true, Joto::Alternate);
+ 					forwardEvent = _shouldReturnToLauncher = (alert.run() == Joto::Accepted);
+ 				} else {
+ 					// Preserve the external GUI's existing overlay ownership.
+-					GUI::MessageDialog alert(message, _("Yes"), _("Cancel"));
++					GUI::MessageDialog alert(message, Joto::label("Yes", "Oui"), Joto::label("Cancel", "Annuler"));
+ 					forwardEvent = _shouldReturnToLauncher = (alert.runModal() == GUI::kMessageOK);
+ 				}
+ 			}
+@@ -243,12 +244,12 @@ bool DefaultEventManager::pollEvent(Common::Event &event) {
+ 			{
+ 				PauseToken pt;
+ 				pt = g_engine->pauseEngine();
+-				const Common::U32String message = _("Do you really want to quit?\nAny unsaved progress will be lost.");
++				const Common::U32String message = Joto::label("Do you really want to quit?\nAny unsaved progress will be lost.", "Voulez-vous vraiment quitter ?\nToute progression non enregistrée sera perdue.");
+ 				if (Joto::Overlay::canRun()) {
+-					Joto::MessagePanel alert(message, _("Quit"), _("Cancel"), true, Joto::Alternate);
++					Joto::MessagePanel alert(message, Joto::label("Quit", "Quitter"), Joto::label("Cancel", "Annuler"), true, Joto::Alternate);
+ 					forwardEvent = _shouldQuit = (alert.run() == Joto::Accepted);
+ 				} else {
+-					GUI::MessageDialog alert(message, _("Quit"), _("Cancel"));
++					GUI::MessageDialog alert(message, Joto::label("Quit", "Quitter"), Joto::label("Cancel", "Annuler"));
+ 					forwardEvent = _shouldQuit = (alert.runModal() == GUI::kMessageOK);
+ 				}
+ 			}
+diff --git a/backends/platform/sdl/posix/posix.cpp b/backends/platform/sdl/posix/posix.cpp
+index f2330f7..1698d30 100644
+--- a/backends/platform/sdl/posix/posix.cpp
++++ b/backends/platform/sdl/posix/posix.cpp
+@@ -28,6 +28,10 @@
+ #define FORBIDDEN_SYMBOL_EXCEPTION_random
+ #define FORBIDDEN_SYMBOL_EXCEPTION_srandom
+ 
++#ifdef JOTOFIX_USE_FONTCONFIG
++#include <fontconfig/fontconfig.h>
++#endif
++
+ #include "common/scummsys.h"
+ 
+ #ifdef POSIX
+@@ -44,6 +48,7 @@
+ #endif
+ 
+ #include "common/textconsole.h"
++#include "graphics/joto-ui-font.h"
+ 
+ #include <stdlib.h>
+ #include <errno.h>
+@@ -60,6 +65,39 @@
+ #endif
+ extern char **environ;
+ 
++namespace Joto {
++Common::Path systemFontPath() {
++#ifdef JOTOFIX_USE_FONTCONFIG
++	// Ask Fontconfig for the desktop's configured sans-serif face.
++	FcPattern *request = FcNameParse(reinterpret_cast<const FcChar8 *>("sans-serif:scalable=true"));
++	if (!request) return Common::Path();
++	FcConfigSubstitute(nullptr, request, FcMatchPattern);
++	FcDefaultSubstitute(request);
++	FcResult result;
++	FcFontSet *matches = FcFontSort(nullptr, request, FcFalse, nullptr, &result);
++	FcPatternDestroy(request);
++	Common::Path path;
++	if (matches) {
++		for (int i = 0; i < matches->nfont; ++i) {
++			FcChar8 *file = nullptr;
++			int index = 0;
++			// The existing stream loader opens face zero.
++			if (FcPatternGetInteger(matches->fonts[i], FC_INDEX, 0, &index) == FcResultMatch && index != 0)
++				continue;
++			if (FcPatternGetString(matches->fonts[i], FC_FILE, 0, &file) == FcResultMatch && file) {
++				path = Common::Path(reinterpret_cast<const char *>(file), Common::Path::kNativeSeparator);
++				break;
++			}
++		}
++		FcFontSetDestroy(matches);
++	}
++	return path;
++#else
++	return Common::Path();
++#endif
++}
++}
++
+ void OSystem_POSIX::init() {
+ 	// Initialze File System Factory
+ 	_fsFactory = new POSIXFilesystemFactory();
+diff --git a/backends/platform/sdl/win32/win32.cpp b/backends/platform/sdl/win32/win32.cpp
+index 8e713a7..3391d65 100644
+--- a/backends/platform/sdl/win32/win32.cpp
++++ b/backends/platform/sdl/win32/win32.cpp
+@@ -55,6 +55,8 @@
+ 
+ #include "common/memstream.h"
+ #include "common/ustr.h"
++#include "common/fs.h"
++#include "graphics/joto-ui-font.h"
+ 
+ #if defined(USE_TTS)
+ #include "backends/text-to-speech/windows/windows-text-to-speech.h"
+@@ -62,6 +64,23 @@
+ 
+ #define DEFAULT_CONFIG_FILE "scummvm.ini"
+ 
++namespace Joto {
++Common::Path systemFontPath() {
++	TCHAR folder[MAX_PATH];
++	if (SHGetFolderPathFunc(nullptr, CSIDL_FONTS, nullptr, SHGFP_TYPE_CURRENT, folder) != S_OK)
++		return Common::Path();
++	const Common::Path fonts(Win32::tcharToString(folder), Common::Path::kNativeSeparator);
++	// Segoe UI is the standard Windows interface font. Older Windows installs
++	// can use either of the other installed sans-serif faces.
++	static const char *const candidates[] = {"segoeui.ttf", "tahoma.ttf", "arial.ttf"};
++	for (const char *name : candidates) {
++		Common::Path path = fonts.appendComponent(name);
++		if (Common::FSNode(path).exists()) return path;
++	}
++	return Common::Path();
++}
++}
++
+ OSystem_Win32::OSystem_Win32() :
+ 	_isPortable(false) {
+ }
+diff --git a/engines/director/director.cpp b/engines/director/director.cpp
+index 7857289..034fee0 100644
+--- a/engines/director/director.cpp
++++ b/engines/director/director.cpp
+@@ -28,6 +28,7 @@
+ 
+ #include "graphics/macgui/macwindowmanager.h"
+ #include "graphics/wincursor.h"
++#include "graphics/joto-language.h"
+ 
+ #include "director/director.h"
+ #include "director/debugger.h"
+@@ -264,6 +265,7 @@ void renderPendingWindow() { }
+ #endif
+ 
+ Common::Error DirectorEngine::run() {
++	Joto::gameLanguage() = getLanguage();
+ 	debug("Starting v%d Director game", getVersion());
+ 
+ 	// We want to avoid GUI errors for buildbot, because they hang it
+diff --git a/engines/director/events.cpp b/engines/director/events.cpp
+index ae246d4..a99f961 100644
+--- a/engines/director/events.cpp
++++ b/engines/director/events.cpp
+@@ -22,7 +22,7 @@
+ #include "common/events.h"
+ #include "common/keyboard.h"
+ #include "common/system.h"
+-#include "common/translation.h"
++#include "graphics/joto-language.h"
+ 
+ #include "audio/mixer.h"
+ 
+@@ -119,8 +119,8 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
+ 
+ void DirectorEngine::processEventQUIT() {
+ 	if (g_lingo->_exitLock) {
+-		Common::U32String message = _("The game prevents quitting at this moment. Are you sure you want to quit anyway?");
+-		Joto::MessagePanel dialog(message, _("Yes"), _("No"), true, Joto::Alternate);
++		Common::U32String message = Joto::label("The game prevents quitting at this moment. Are you sure you want to quit anyway?", "Le jeu empêche de quitter pour le moment. Voulez-vous vraiment quitter ?");
++		Joto::MessagePanel dialog(message, Joto::label("Yes", "Oui"), Joto::label("No", "Non"), true, Joto::Alternate);
+ 
+ 		g_system->getEventManager()->resetQuit(); // Clear the quit event
+ 		_mixer->pauseAll(true);
+diff --git a/engines/director/lingo/lingo-builtins.cpp b/engines/director/lingo/lingo-builtins.cpp
+index 8601f40..5bfd726 100644
+--- a/engines/director/lingo/lingo-builtins.cpp
++++ b/engines/director/lingo/lingo-builtins.cpp
+@@ -1748,7 +1748,7 @@ void LB::b_open(int nargs) {
+ 	if (!debugChannelSet(-1, kDebugFewFramesOnly) &&
+ 		!(g_director->getGameGID() == GID_TEST || g_director->getGameGID() == GID_TESTALL)) {
+ 		Common::U32String message = Common::String::format("Unsupported command open encountered -> The movie tried to execute open %s %s!", ex.asString().c_str(), d.type != VOID ? d.asString().c_str() : "");
+-		Joto::MessagePanel dialog(message, _("OK"));
++		Joto::MessagePanel dialog(message, Common::U32String("OK"));
+ 		dialog.run();
+ 	}
+ }
+@@ -2563,7 +2563,7 @@ void LB::b_alert(int nargs) {
+ 
+ 	if (!debugChannelSet(-1, kDebugFewFramesOnly)) {
+ 		g_director->_wm->clearHandlingWidgets();
+-		Joto::MessagePanel dialog(Common::U32String(alert), _("OK"));
++		Joto::MessagePanel dialog(Common::U32String(alert), Common::U32String("OK"));
+ 		dialog.run();
+ 	}
+ 
+diff --git a/graphics/joto-language.h b/graphics/joto-language.h
+new file mode 100644
+index 0000000..423b65d
+--- /dev/null
++++ b/graphics/joto-language.h
+@@ -0,0 +1,19 @@
++/* JOTOFix interface language follows the detected game edition. GPL-3.0-or-later. */
++#ifndef GRAPHICS_JOTO_LANGUAGE_H
++#define GRAPHICS_JOTO_LANGUAGE_H
++
++#include "common/language.h"
++#include "common/ustr.h"
++
++namespace Joto {
++inline Common::Language &gameLanguage() {
++	// French is the current supported edition; Director updates this at startup.
++	static Common::Language language = Common::FR_FRA;
++	return language;
++}
++
++inline Common::U32String label(const char *en, const char *fr) {
++	return Common::U32String(gameLanguage() == Common::FR_FRA ? fr : en);
++}
++}
++#endif
+diff --git a/graphics/joto-message.h b/graphics/joto-message.h
+index ea743df..f77785c 100644
+--- a/graphics/joto-message.h
++++ b/graphics/joto-message.h
+@@ -23,14 +23,15 @@ class MessagePanel : private Overlay {
+ 	bool twoButtons() const { return !_secondary.empty(); }
+ 
+ 	void layout() {
+-		const Graphics::Font *font = FontMan.getFontByUsage(Graphics::FontManager::kGUIFont);
+-		font->wordWrapText(_message, 400 / _scale, _lines);
++		const Graphics::Font *font = uiFont(_scale);
++		font->wordWrapText(_message, 400 / rasterScale(_scale), _lines);
+ 		if (_lines.size() > 5) {
+ 			_scale = 1;
++			font = uiFont(_scale);
+ 			_lines.clear();
+ 			font->wordWrapText(_message, 400, _lines);
+ 		}
+-		_lineHeight = font->getFontHeight() * _scale + 6;
++		_lineHeight = textHeight(_scale) + 6;
+ 		_maxLines = (H - 128) / _lineHeight;
+ 		_maxLines = MAX(_maxLines, 1);
+ 	}
+@@ -145,8 +146,8 @@ public:
+ 
+ 	int run() {
+ 		Common::EventManager *events = g_system->getEventManager();
+-		layout();
+ 		begin();
++		layout();
+ 		while (!_closed && !events->shouldQuit() && !events->shouldReturnToLauncher()) {
+ 			if (_dirty) draw();
+ 			Common::Event ev;
+diff --git a/graphics/joto-overlay.h b/graphics/joto-overlay.h
+index 92f6220..9368259 100644
+--- a/graphics/joto-overlay.h
++++ b/graphics/joto-overlay.h
+@@ -8,12 +8,15 @@
+ #include "graphics/cursorman.h"
+ #include "graphics/font.h"
+ #include "graphics/fontman.h"
++#include "graphics/joto-ui-font.h"
++#include "common/debug.h"
+ #include "graphics/surface.h"
+ 
+ namespace Joto {
+ 
+ class Overlay {
+ 	Overlay *_previous = nullptr;
++	Graphics::Font *_bodyFont = nullptr, *_headingFont = nullptr;
+ 	bool _mapped = false, _mouseVisible = false;
+ 	static Overlay *&active() {
+ 		static Overlay *current = nullptr;
+@@ -21,7 +24,16 @@ class Overlay {
+ 	}
+ 
+ protected:
+-	virtual ~Overlay() = default;
++	virtual ~Overlay() {
++		delete _headingFont;
++		delete _bodyFont;
++	}
++	const Graphics::Font *uiFont(int scale = 1) const {
++		if (_bodyFont) return scale == 2 ? _headingFont : _bodyFont;
++		return FontMan.getFontByUsage(Graphics::FontManager::kGUIFont);
++	}
++	int rasterScale(int scale) const { return _bodyFont ? 1 : scale; }
++	int textHeight(int scale = 1) const { return uiFont(scale)->getFontHeight() * rasterScale(scale); }
+ 	virtual void draw() = 0;
+ 	enum { W = 480, H = 360 };
+ 	bool _dirty = true, _alpha = false;
+@@ -33,7 +45,8 @@ protected:
+ 	}
+ 
+ 	void text(const Common::U32String &label, int x, int y, int w, bool center = false, int scale = 1) {
+-		const Graphics::Font *font = FontMan.getFontByUsage(Graphics::FontManager::kGUIFont);
++		const Graphics::Font *font = uiFont(scale);
++		scale = rasterScale(scale);
+ 		const Graphics::TextAlign align = center ? Graphics::kTextAlignCenter : Graphics::kTextAlignLeft;
+ 		if (scale == 1) {
+ 			font->drawString(&_surface, label, x, y, w, rgba(255, 255), align, 0, true);
+@@ -60,7 +73,7 @@ protected:
+ 		// 11% white selection over the 60% black veil, composed in straight alpha.
+ 		if (active) _surface.fillRect(r, rgba(165, 45));
+ 		if (active || border) _surface.frameRect(r, rgba(active ? 255 : 140, 255));
+-		text(s, r.left + 5, r.top + (r.height() - 12) / 2, r.width() - 10, center);
++		text(s, r.left + 5, r.top + (r.height() - textHeight()) / 2, r.width() - 10, center);
+ 	}
+ 
+ 	void button(const Common::Rect &r, const Common::String &s, bool active, bool border = false, bool center = true) {
+@@ -149,6 +162,18 @@ protected:
+ 	}
+ 
+ 	void begin() {
++#ifdef USE_FREETYPE2
++		if (!_bodyFont) {
++			const Common::Path path = systemFontPath();
++			_bodyFont = loadSystemFont(path, 14);
++			_headingFont = loadSystemFont(path, 26);
++			if (!_bodyFont || !_headingFont) {
++				delete _bodyFont; delete _headingFont;
++				_bodyFont = _headingFont = nullptr;
++			}
++			debug("JOTOFix UI font: %s", _bodyFont ? path.toString(Common::Path::kNativeSeparator).c_str() : "builtin fallback");
++		}
++#endif
+ 		_previous = active();
+ 		active() = this;
+ 		Common::Keymapper *mapper = g_system->getEventManager()->getKeymapper();
+diff --git a/graphics/joto-ui-font.h b/graphics/joto-ui-font.h
+new file mode 100644
+index 0000000..bf8781d
+--- /dev/null
++++ b/graphics/joto-ui-font.h
+@@ -0,0 +1,38 @@
++/* JOTOFix system UI font; no font files are copied into runtime data. GPL-3.0-or-later. */
++#ifndef GRAPHICS_JOTO_UI_FONT_H
++#define GRAPHICS_JOTO_UI_FONT_H
++
++#include "common/path.h"
++#include "graphics/font.h"
++#ifdef USE_FREETYPE2
++#include "common/fs.h"
++#include "graphics/fonts/ttf.h"
++#endif
++
++namespace Joto {
++// Implemented by the native SDL backend (Windows or Linux).
++Common::Path systemFontPath();
++
++// Reuse Director's existing FreeType rasterizer, while opening only an OS file.
++#ifdef USE_FREETYPE2
++inline Graphics::Font *loadSystemFont(const Common::Path &path, int size) {
++	if (path.empty()) return nullptr;
++	Common::SeekableReadStream *stream = Common::FSNode(path).createReadStream();
++	if (!stream) return nullptr;
++	Graphics::Font *font = Graphics::loadTTFFont(stream, DisposeAfterUse::YES,
++		size, Graphics::kTTFSizeModeCell);
++	// The loader takes ownership only on success.
++	if (!font) {
++		delete stream;
++		return nullptr;
++	}
++	if (!font->getCharWidth('A') || !font->getCharWidth(0x00e9) ||
++			!font->getCharWidth(0x00e0) || !font->getCharWidth(0x00e7)) {
++		delete font;
++		return nullptr;
++	}
++	return font;
++}
++#endif
++}
++#endif

@@ -11,6 +11,7 @@ mod launcher;
 #[cfg(all(feature = "integrated", any(target_os = "linux", target_os = "windows")))]
 mod runtime_data;
 mod ne;
+mod oracle_icon;
 
 use std::env;
 use std::fs::{self, File};
@@ -120,8 +121,28 @@ fn run(mut args: Vec<std::ffi::OsString>) -> io::Result<u8> {
         }
         [arg] if arg == "--verify" => { install::verify_installed()?; Ok(0) }
         [arg] if arg == "--launch-only" => launcher::launch(),
+        [arg] if arg == "--extract-icon" => {
+            let exe = env::current_exe()?;
+            let root = exe.parent().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Executable directory missing"))?;
+            oracle_icon::prepare(&root.join("game"), &root.join("state"))?;
+            Ok(0)
+        }
+        [arg] if arg == "--personalize-icon" => {
+            #[cfg(windows)]
+            {
+                let exe = env::current_exe()?;
+                let root = exe.parent().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Executable directory missing"))?;
+                oracle_icon::personalize(root)?;
+                Ok(0)
+            }
+            #[cfg(not(windows))]
+            {
+                Err(io::Error::new(io::ErrorKind::Unsupported,
+                    "Executable icon personalization is Windows-only; use --extract-icon for a desktop PNG."))
+            }
+        }
         [arg] if arg == "--help" => {
-            println!("Usage: JOTOFix [--log] [--inspect-iso PATH | --inspect-imports PATH | --plan-install PATH | --install-only PATH | --verify | --launch-only | --version | --help]");
+            println!("Usage: JOTOFix [--log] [--inspect-iso PATH | --inspect-imports PATH | --plan-install PATH | --install-only PATH | --verify | --launch-only | --extract-icon | --personalize-icon | --version | --help]");
             Ok(0)
         }
         [arg, path] if arg == "--inspect-iso" => inspect_iso(Path::new(path)),

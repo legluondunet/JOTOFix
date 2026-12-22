@@ -12,6 +12,9 @@ if [[ ! -d "$source_dir/.git" ]]; then
     git init "$source_dir"
 fi
 cd "$source_dir"
+# Keep source and unified patch contexts in LF form on Windows as well.
+git config --local core.autocrlf false
+git config --local core.eol lf
 git fetch --depth=1 "$repo" "$revision"
 git checkout --detach FETCH_HEAD
 test "$(git rev-parse HEAD)" = "$revision"
@@ -604,26 +607,518 @@ if "JOTO audio driver=" not in s:
 	}''')
     p.write_text(s)
 PYAUDIO
+# Record the movie and script stack directly before the count type check.
+# TYPECHECK3 warns and returns, without invoking Lingo::lingoError.
+# Diagnostic only: preserve the original error and script behavior.
+python3 - <<'PYLINGO'
+from pathlib import Path
+p = Path("engines/director/lingo/lingo-builtins.cpp")
+s = p.read_text()
+start = s.index("void LB::b_count(int nargs) {")
+end = s.index("\nvoid LB::b_deleteAt(", start)
+body = s[start:end]
+old = "\tdefault:\n\t\tTYPECHECK3(list, ARRAY, PARRAY, OBJECT);"
+new = """	default:
+		if (list.type == INT)
+			warning("JOTO count invalid integer=%d", list.u.i);
+		{
+			Movie *movie = g_director->getCurrentMovie();
+			warning("JOTO count movie=%s", movie && movie->getArchive()
+				? movie->getArchive()->getPathName().toString(Common::Path::kNativeSeparator).c_str()
+				: "<none>");
+			warning("JOTO count trace: %s", g_lingo->formatCallStack(g_lingo->_state->pc).c_str());
+		}
+		TYPECHECK3(list, ARRAY, PARRAY, OBJECT);"""
+if "JOTO count trace" not in body:
+    assert body.count(old) == 1
+    s = s[:start] + body.replace(old, new) + s[end:]
+    p.write_text(s)
+PYLINGO
+# Trace the transition between NAVLOAD and NAVIGATE without changing Lingo
+# semantics or allowing a missing handler to run in the wrong movie.
+python3 - <<'PYNAV'
+from pathlib import Path
+p = Path("engines/director/lingo/lingo.cpp")
+s = p.read_text()
+a = s.index("Symbol Lingo::getHandler(")
+b = s.index("\nvoid LingoArchive::patchCode(", a)
+body = s[a:b]
+old = "\tsym.type = VOIDSYM;"
+new = """	if (name.equalsIgnoreCase("initNavigation")) {
+		Movie *movie = g_director->getCurrentMovie();
+		if (movie) {
+			Window *window = movie->getWindow();
+			Score *score = movie->getScore();
+			warning("JOTO nav missing initNavigation: %s", movie->formatMovieInfo().c_str());
+			if (window && score)
+				warning("JOTO nav missing frame=%u next_frame=%d frozen=%u recursion=%u pending_movie=%d play_state=%d",
+					(unsigned)score->getCurrentFrameNum(), score->getNextFrame(),
+					(unsigned)window->frozenLingoStateCount(), (unsigned)window->frozenLingoRecursionCount(),
+					!window->_nextMovie.movie.empty(), (int)score->_playState);
+		}
+	}
+	sym.type = VOIDSYM;"""
+if "JOTO nav missing" not in body:
+    assert body.count(old) == 1
+    s = s[:a] + body.replace(old, new) + s[b:]
+    p.write_text(s)
+p = Path("engines/director/score.cpp")
+s = p.read_text()
+old = """	// Stage has been set up, run the StartMovie script
+	if (_haveInteractivity && _version >= kFileVer300)
+		_movie->processEvent(kEventStartMovie);"""
+new = """	// Stage has been set up, run the StartMovie script
+	if (_haveInteractivity && _version >= kFileVer300) {
+		const Common::String moviePath = _movie->getArchive()->getPathName().toString(Common::Path::kNativeSeparator);
+		const bool traceNavigation = moviePath.hasSuffixIgnoreCase("navload.dxr") || moviePath.hasSuffixIgnoreCase("navigate.dxr");
+		if (traceNavigation)
+			warning("JOTO nav startMovie begin movie=%s frame=%u frozen=%u pending_movie=%d", moviePath.c_str(),
+				(unsigned)_curFrameNumber, (unsigned)_window->frozenLingoStateCount(), !_window->_nextMovie.movie.empty());
+		_movie->processEvent(kEventStartMovie);
+		if (traceNavigation)
+			warning("JOTO nav startMovie dispatch returned movie=%s", moviePath.c_str());
+	}"""
+if "JOTO nav startMovie begin" not in s:
+    assert s.count(old) == 1
+    s = s.replace(old, new)
+    p.write_text(s)
+PYNAV
+# Director event handling fixes, validated in Linux builds 39 and 40.
+# Apply to every platform without game-specific checks or diagnostic traces.
+for patch in "$root/engine/patches/0001-director-defer-reentrant-input.patch" \
+             "$root/engine/patches/0002-director-sync-event-window-state.patch"; do
+    # A Windows checkout may have converted an external patch to CRLF.
+    if sed 's/\r$//' "$patch" | git apply --check; then
+        sed 's/\r$//' "$patch" | git apply
+    elif ! sed 's/\r$//' "$patch" | git apply --reverse --check; then
+        echo "JOTOFix Director patch does not match pinned source: $patch" >&2
+        exit 1
+    fi
+    echo "JOTOFix Director patch active: $(basename "$patch")"
+done
+# Remove generic ScummVM menu and GUI dumping, but retain Director's
+# MacGUI, error dialogs and the native Message XObject for now.
+gui_patch="$root/engine/patches/0006-jotofix-remove-generic-menu-and-gui-dumper.patch"
+if sed 's/\r$//' "$gui_patch" | git apply --check; then
+    sed 's/\r$//' "$gui_patch" | git apply
+elif ! sed 's/\r$//' "$gui_patch" | git apply --reverse --check; then
+    echo "JOTOFix dedicated GUI patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix dedicated GUI patch active: generic main menu and GUI dumper removed"
+# Start directly in the game, with no generic ScummVM splash.
+splash_patch="$root/engine/patches/0007-jotofix-remove-startup-splash.patch"
+if sed 's/\r$//' "$splash_patch" | git apply --check; then
+    sed 's/\r$//' "$splash_patch" | git apply
+elif ! sed 's/\r$//' "$splash_patch" | git apply --reverse --check; then
+    echo "JOTOFix splash removal patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix startup splash removed"
+# Replace the generic browser with the controller-first JOTOFix overlay.
+controller_patch="$root/engine/patches/0009-jotofix-controller-save-dialog.patch"
+if sed 's/\r$//' "$controller_patch" | git apply --check; then
+    sed 's/\r$//' "$controller_patch" | git apply
+elif ! sed 's/\r$//' "$controller_patch" | git apply --reverse --check; then
+    echo "JOTOFix controller interface patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix controller save overlay patch active"
+# Use a translucent, monochrome panel above the current game frame.
+overlay_patch="$root/engine/patches/0010-jotofix-translucent-save-panels.patch"
+if sed 's/\r$//' "$overlay_patch" | git apply --check; then
+    sed 's/\r$//' "$overlay_patch" | git apply
+elif ! sed 's/\r$//' "$overlay_patch" | git apply --reverse --check; then
+    echo "JOTOFix translucent save panel patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix translucent save panels active"
+# Reuse the save panel renderer for in-game alerts and confirmations.
+message_ui_patch="$root/engine/patches/0011-jotofix-translucent-message-panels.patch"
+if sed 's/\r$//' "$message_ui_patch" | git apply --check; then
+    sed 's/\r$//' "$message_ui_patch" | git apply
+elif ! sed 's/\r$//' "$message_ui_patch" | git apply --reverse --check; then
+    echo "JOTOFix message panel patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix shared translucent save and message interface active"
+# Keep only the compiled diagnostic theme; omit external launcher themes and icons.
+theme_trim_patch="$root/engine/patches/0012-jotofix-remove-external-gui-themes.patch"
+if sed 's/\r$//' "$theme_trim_patch" | git apply --check; then
+    sed 's/\r$//' "$theme_trim_patch" | git apply
+elif ! sed 's/\r$//' "$theme_trim_patch" | git apply --reverse --check; then
+    echo "JOTOFix GUI resource trim patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix external ScummVM GUI themes and launcher icons removed"
+ui_font_patch="$root/engine/patches/0013-jotofix-game-language-system-font.patch"
+if sed 's/\r$//' "$ui_font_patch" | git apply --check; then
+    sed 's/\r$//' "$ui_font_patch" | git apply
+elif ! sed 's/\r$//' "$ui_font_patch" | git apply --reverse --check; then
+    echo "JOTOFix edition language and system font patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix native UI language and font support active"
+# Fixed right-stick arrows, controller/mouse cursor in modals, and native About.
+controller_about_patch="$root/engine/patches/0014-jotofix-controller-cursor-about.patch"
+if sed 's/\r$//' "$controller_about_patch" | git apply --check; then
+    sed 's/\r$//' "$controller_about_patch" | git apply
+elif ! sed 's/\r$//' "$controller_about_patch" | git apply --reverse --check; then
+    echo "JOTOFix controller and About patch does not match pinned source" >&2
+    exit 1
+fi
+# Use the launcher project's revision, not the pinned Director source revision.
+export JOTOFIX_BUILD_REVISION="${JOTOFIX_BUILD_REVISION:-$(git -C "$root" rev-parse HEAD 2>/dev/null || echo local)}"
+python3 - "$root/Cargo.toml" <<'PYABOUT'
+from pathlib import Path
+import os
+import re
+import sys
+version = re.search(r'^version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"', Path(sys.argv[1]).read_text(), re.M).group(1)
+revision = os.environ["JOTOFIX_BUILD_REVISION"]
+if revision != "local" and not re.fullmatch(r"[a-fA-F0-9]{7,40}", revision):
+    raise SystemExit("Invalid JOTOFix build revision")
+text = f"JOTOFix {version}-{revision[:7]} by Legluondunet"
+Path("graphics/joto-build-info.h").write_text(f'#define JOTOFIX_ABOUT_TEXT "{text}"\n')
+print(f"About: {text}")
+PYABOUT
+echo "JOTOFix right-stick arrows, modal cursor and About menu active"
+game_cursor_patch="$root/engine/patches/0015-jotofix-game-cursor-and-cast-diagnostics.patch"
+if sed 's/\r$//' "$game_cursor_patch" | git apply --check; then
+    sed 's/\r$//' "$game_cursor_patch" | git apply
+elif ! sed 's/\r$//' "$game_cursor_patch" | git apply --reverse --check; then
+    echo "JOTOFix game cursor and cast diagnostics patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix game cursor reuse and cast diagnostics active"
+stick_repeat_patch="$root/engine/patches/0016-jotofix-right-stick-key-repeat.patch"
+if sed 's/\r$//' "$stick_repeat_patch" | git apply --check; then
+    sed 's/\r$//' "$stick_repeat_patch" | git apply
+elif ! sed 's/\r$//' "$stick_repeat_patch" | git apply --reverse --check; then
+    echo "JOTOFix stick repeat patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix right-stick keyboard repeat active"
+controller_menu_patch="$root/engine/patches/0017-jotofix-controller-menu-and-single-click.patch"
+if sed 's/\r$//' "$controller_menu_patch" | git apply --check; then
+    sed 's/\r$//' "$controller_menu_patch" | git apply
+elif ! sed 's/\r$//' "$controller_menu_patch" | git apply --reverse --check; then
+    echo "JOTOFix controller menu and one-click patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix unified directional controller controls and hold-to-show menu active"
+step_mode_patch="$root/engine/patches/0018-jotofix-uniform-step-by-step.patch"
+if sed 's/\r$//' "$step_mode_patch" | git apply --check; then
+    sed 's/\r$//' "$step_mode_patch" | git apply
+elif ! sed 's/\r$//' "$step_mode_patch" | git apply --reverse --check; then
+    echo "JOTOFix uniform step-by-step patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix puzzle-specific repeat exception removed"
+remove_step_mode_patch="$root/engine/patches/0019-jotofix-remove-step-mode.patch"
+if sed 's/\r$//' "$remove_step_mode_patch" | git apply --check; then
+    sed 's/\r$//' "$remove_step_mode_patch" | git apply
+elif ! sed 's/\r$//' "$remove_step_mode_patch" | git apply --reverse --check; then
+    echo "JOTOFix obsolete step mode removal patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix continuous controller arrows active in all puzzles"
+wine_font_patch="$root/engine/patches/0020-jotofix-wine-system-font.patch"
+if sed 's/\r$//' "$wine_font_patch" | git apply --check; then
+    sed 's/\r$//' "$wine_font_patch" | git apply
+elif ! sed 's/\r$//' "$wine_font_patch" | git apply --reverse --check; then
+    echo "JOTOFix Wine system font patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix Windows GDI system font fallback active"
+menu_stick_patch="$root/engine/patches/0021-jotofix-menu-stick-release-selection.patch"
+if sed 's/\r$//' "$menu_stick_patch" | git apply --check; then
+    sed 's/\r$//' "$menu_stick_patch" | git apply
+elif ! sed 's/\r$//' "$menu_stick_patch" | git apply --reverse --check; then
+    echo "JOTOFix menu stick release patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix R2 menu left-stick release selection active"
+menu_dispatch_patch="$root/engine/patches/0022-jotofix-menu-selection-dispatch-fix.patch"
+if sed 's/\r$//' "$menu_dispatch_patch" | git apply --check; then
+    sed 's/\r$//' "$menu_dispatch_patch" | git apply
+elif ! sed 's/\r$//' "$menu_dispatch_patch" | git apply --reverse --check; then
+    echo "JOTOFix menu selection dispatch fix does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix menu selection queued after event dispatch"
+menu_reliability_patch="$root/engine/patches/0023-jotofix-menu-modal-quit-and-trigger-reliability.patch"
+if sed 's/\r$//' "$menu_reliability_patch" | git apply --check; then
+    sed 's/\r$//' "$menu_reliability_patch" | git apply
+elif ! sed 's/\r$//' "$menu_reliability_patch" | git apply --reverse --check; then
+    echo "JOTOFix modal quit and trigger reliability patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix modal quit and R2 menu reliability fixes active"
+menu_request_patch="$root/engine/patches/0024-jotofix-r2-held-menu-request.patch"
+if sed 's/\r$//' "$menu_request_patch" | git apply --check; then
+    sed 's/\r$//' "$menu_request_patch" | git apply
+elif ! sed 's/\r$//' "$menu_request_patch" | git apply --reverse --check; then
+    echo "JOTOFix held R2 menu request patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix held R2 menu request and trigger diagnostics active"
+
+hidden_menu_patch="$root/engine/patches/0025-jotofix-retain-hidden-game-menubar.patch"
+if sed 's/\r$//' "$hidden_menu_patch" | git apply --check; then
+    sed 's/\r$//' "$hidden_menu_patch" | git apply
+elif ! sed 's/\r$//' "$hidden_menu_patch" | git apply --reverse --check; then
+    echo "JOTOFix hidden game menu retention patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix hidden game menubar retained for R2 within its owning movie"
+
+save_manager_patch="$root/engine/patches/0026-jotofix-explicit-menu-click-and-automatic-saves.patch"
+if sed 's/\r$//' "$save_manager_patch" | git apply --check; then
+    sed 's/\r$//' "$save_manager_patch" | git apply
+elif ! sed 's/\r$//' "$save_manager_patch" | git apply --reverse --check; then
+    echo "JOTOFix explicit menu click and automatic saves patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix explicit menu clicks, automatic save names and confirmed deletion active"
+
+location_cursor_patch="$root/engine/patches/0027-jotofix-cursor-coordinate-sync-and-location-names.patch"
+if sed 's/\r$//' "$location_cursor_patch" | git apply --check; then
+    sed 's/\r$//' "$location_cursor_patch" | git apply
+elif ! sed 's/\r$//' "$location_cursor_patch" | git apply --reverse --check; then
+    echo "JOTOFix cursor coordinate and save location patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix cursor coordinate continuity and map-based save labels active"
+
+verified_map_patch="$root/engine/patches/0028-jotofix-verified-map-save-labels.patch"
+if sed 's/\r$//' "$verified_map_patch" | git apply --check; then
+    sed 's/\r$//' "$verified_map_patch" | git apply
+elif ! sed 's/\r$//' "$verified_map_patch" | git apply --reverse --check; then
+    echo "JOTOFix verified map save labels patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix verified map labels for all 169 navigation nodes active"
+# Explicit file selection in Open, and interrupt Lingo execution on native quit.
+open_selection_patch="$root/engine/patches/0029-jotofix-explicit-open-selection-and-quit-unwind.patch"
+if sed 's/\r$//' "$open_selection_patch" | git apply --check; then
+    sed 's/\r$//' "$open_selection_patch" | git apply
+elif ! sed 's/\r$//' "$open_selection_patch" | git apply --reverse --check; then
+    echo "JOTOFix explicit open selection and quit unwind patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix explicit Open selection and Lingo quit unwind active"
+# Validate the original Jewels save envelope before restoring Lingo commands.
+restore_validation_patch="$root/engine/patches/0030-jotofix-validate-save-streams-and-trace-restore.patch"
+if sed 's/\r$//' "$restore_validation_patch" | git apply --check; then
+    sed 's/\r$//' "$restore_validation_patch" | git apply
+elif ! sed 's/\r$//' "$restore_validation_patch" | git apply --reverse --check; then
+    echo "JOTOFix save validation patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix save stream validation and restore diagnostics active"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
-sdl_major="${JOTOFIX_SDL_MAJOR:-2}"
+sdl_major="${JOTOFIX_SDL_MAJOR:-3}"
 sdl_options=()
 case "$sdl_major" in
-    2) ;;
     3)
-        pkg-config --exists sdl3
+        pkg-config --atleast-version=3.2.0 sdl3 || {
+            echo "JOTOFix requires SDL 3.2.0 or newer" >&2; exit 1;
+        }
         echo "Building with SDL3 $(pkg-config --modversion sdl3)"
         sdl_options+=(--prefer-sdl3)
         ;;
-    *) echo "Unsupported SDL major version: $sdl_major" >&2; exit 1 ;;
+    *) echo "JOTOFix requires SDL3 (requested SDL$sdl_major)" >&2; exit 1 ;;
 esac
-DWP=false ./configure "${sdl_options[@]}" --disable-all-engines --enable-engine-static=director \
+# Opt-in Windows experiment: select static archives during configure probes
+# as well as final linking. pkgconf's private dependency flags are needed by
+# libraries such as FreeType. Do not change the validated Linux build.
+if [[ "${JOTOFIX_WINDOWS_STATIC:-0}" == 1 ]]; then
+    case "$(uname -s)" in MINGW*|MSYS*|UCRT*) ;; *) exit 1 ;; esac
+    export LDFLAGS="${LDFLAGS:-} -static"
+    pkgconf_wrapper="$root/build/static-pkgconf"
+    mkdir -p "$pkgconf_wrapper"
+    cat > "$pkgconf_wrapper/pkg-config" <<'PKGCONF'
+#!/usr/bin/env bash
+exec /mingw64/bin/pkgconf.exe --static "$@"
+PKGCONF
+    chmod +x "$pkgconf_wrapper/pkg-config"
+    export PATH="$pkgconf_wrapper:$PATH"
+    echo "Static dependency flags:"
+    pkg-config --libs freetype2 libpng sdl3
+fi
+# Optional player build: omit the Dear ImGui graphical debugger and its fonts.
+# Retain the normal debug/logging configuration and all Director game resources.
+imgui_options=()
+case "${JOTOFIX_DISABLE_IMGUI:-0}" in
+    0) ;;
+    1) imgui_options+=(--disable-imgui) ;;
+    *) echo "Invalid JOTOFIX_DISABLE_IMGUI value" >&2; exit 1 ;;
+esac
+DWP=false ./configure "${sdl_options[@]}" "${imgui_options[@]}" --disable-all-engines --enable-engine-static=director \
     --disable-detection-full --enable-gif --disable-mikmod \
     --disable-cloud --disable-libcurl --disable-eventrecorder --disable-tts \
     --disable-mt32emu --disable-lua --disable-nuked-opl --disable-discord \
-    --disable-sdlnet --enable-debug --enable-optimizations
+    --disable-sdlnet --disable-translation --enable-debug --enable-optimizations
+if grep -Eq '^#define[[:space:]]+USE_TRANSLATION([[:space:]]|$)' config.h; then
+    echo "JOTOFix must not compile generic translation support" >&2; exit 1
+fi
+if ! grep -Eq '^#define[[:space:]]+USE_FREETYPE2([[:space:]]|$)' config.h; then
+    echo "JOTOFix requires FreeType for system UI fonts" >&2; exit 1
+fi
+# Fontconfig is a normal shared OS library on Linux; never bundle its fonts.
+if [[ "$(uname -s)" == Linux ]]; then
+    pkg-config --exists fontconfig || { echo "Install the Fontconfig development package" >&2; exit 1; }
+    printf '\nCXXFLAGS += -DJOTOFIX_USE_FONTCONFIG %s\nLIBS += %s\n' \
+        "$(pkg-config --cflags fontconfig)" "$(pkg-config --libs fontconfig)" >> config.mk
+fi
+if grep -Eq '^#define[[:space:]]+DISABLE_GUI_BUILTIN_THEME([[:space:]]|$)' config.h; then
+    echo "JOTOFix requires the compiled diagnostic theme after removing external themes" >&2; exit 1
+fi
+if [[ "${JOTOFIX_DISABLE_IMGUI:-0}" == 1 ]]; then
+    if grep -Eq '^#define[[:space:]]+USE_IMGUI([[:space:]]|$)' config.h; then
+        echo "ImGui unexpectedly enabled" >&2; exit 1
+    fi
+    echo "JOTOFix graphical ImGui debugger disabled; regular debug logging retained"
+fi
+# Opt-in dead-section elimination for ELF and MinGW PE builds. Append after configure
+# so that its feature probes and normal optimization level are unchanged.
+case "${JOTOFIX_GC_SECTIONS:-0}" in
+    0) ;;
+    1)
+        if [[ "${JOTOFIX_INTEGRATED:-0}" != 1 ]]; then
+            echo "GC sections requires an integrated build" >&2
+            exit 1
+        fi
+        case "$(uname -s)" in
+            Linux) ;;
+            MINGW*|MSYS*|UCRT*)
+                if [[ "${JOTOFIX_WINDOWS_STATIC:-0}" != 1 ]]; then
+                    echo "GC sections on Windows requires the static build" >&2
+                    exit 1
+                fi
+                ;;
+            *) echo "GC sections: unsupported platform" >&2; exit 1 ;;
+        esac
+        cat >> config.mk <<'JOTO_GC_FLAGS'
+
+# JOTOFix section-level size optimization
+CXXFLAGS += -ffunction-sections -fdata-sections
+LDFLAGS += -Wl,--gc-sections
+JOTO_GC_FLAGS
+        echo "JOTOFix GC sections enabled: -ffunction-sections -fdata-sections -Wl,--gc-sections"
+        ;;
+    *) echo "Invalid JOTOFIX_GC_SECTIONS value" >&2; exit 1 ;;
+esac
+# Opt-in size optimization: append after configure so -Os supersedes its
+# default -O level without changing feature detection or other flags.
+case "${JOTOFIX_OPTIMIZE_SIZE:-0}" in
+    0) ;;
+    1)
+        if [[ "${JOTOFIX_INTEGRATED:-0}" != 1 ]]; then
+            echo "Size optimization requires an integrated build" >&2
+            exit 1
+        fi
+        case "$(uname -s)" in
+            Linux) ;;
+            MINGW*|MSYS*|UCRT*)
+                if [[ "${JOTOFIX_WINDOWS_STATIC:-0}" != 1 ]]; then
+                    echo "Size optimization on Windows requires the static build" >&2
+                    exit 1
+                fi
+                ;;
+            *) echo "Size optimization: unsupported platform" >&2; exit 1 ;;
+        esac
+        cat >> config.mk <<'JOTO_SIZE_FLAGS'
+
+# JOTOFix experimental C++ optimization level
+CXXFLAGS += -Os
+JOTO_SIZE_FLAGS
+        echo "JOTOFix C++ size optimization enabled: -Os"
+        ;;
+    *) echo "Invalid JOTOFIX_OPTIMIZE_SIZE value" >&2; exit 1 ;;
+esac
+# Opt-in C++ link-time optimization. Keep Rust and SDL build settings
+# unchanged; use the compiler driver for the final native link.
+case "${JOTOFIX_CPP_LTO:-0}" in
+    0) ;;
+    1)
+        if [[ "${JOTOFIX_INTEGRATED:-0}" != 1 || "${JOTOFIX_OPTIMIZE_SIZE:-0}" != 1 ]]; then
+            echo "C++ LTO experiment requires integrated runtime and -Os" >&2
+            exit 1
+        fi
+        case "$(uname -s)" in
+            Linux) ;;
+            MINGW*|MSYS*|UCRT*)
+                if [[ "${JOTOFIX_WINDOWS_STATIC:-0}" != 1 ]]; then
+                    echo "C++ LTO experiment requires static Windows dependencies" >&2
+                    exit 1
+                fi
+                ;;
+            *) echo "C++ LTO experiment: unsupported platform" >&2; exit 1 ;;
+        esac
+        cat >> config.mk <<'JOTO_LTO_FLAGS'
+
+# JOTOFix experimental C++ LTO, with bounded parallelism
+CXXFLAGS += -flto=2
+LDFLAGS += -Os -flto=2
+JOTO_LTO_FLAGS
+        echo "JOTOFix C++ LTO enabled: -flto=2 (link -Os)"
+        ;;
+    *) echo "Invalid JOTOFIX_CPP_LTO value" >&2; exit 1 ;;
+esac
+# Opt-in removal of duplicate Win32 resources. Keep the three Rust assets
+# and their cache restoration unchanged, along with PE metadata and icons.
+case "${JOTOFIX_TRIM_WIN_RESOURCES:-0}" in
+    0) ;;
+    1)
+        case "$(uname -s)" in
+            MINGW*|MSYS*|UCRT*) ;;
+            *) echo "Resource trim requires Windows" >&2; exit 1 ;;
+        esac
+        if [[ "${JOTOFIX_INTEGRATED:-0}" != 1 || "${JOTOFIX_WINDOWS_STATIC:-0}" != 1 ]]; then
+            echo "Resource trim requires integrated static Windows build" >&2
+            exit 1
+        fi
+        python3 - <<'PYRESOURCES'
+from pathlib import Path
+import re
+
+# Three assets are restored by the launcher; CJK fonts are omitted as on Linux.
+data = Path("dists/engine-data")
+for file, names in [
+    (data / "engine_data_core.mk", ["classicmacfonts.dat", "macgui.dat"]),
+    (data / "engine_data.mk", ["fonts.dat"]),
+    (data / "engine_data_big.mk", ["fonts-cjk.dat"]),
+]:
+    source = file.read_text()
+    for name in names:
+        pattern = r"(?m)^DIST_FILES_LIST[ \t]*\+=[ \t]*(dists/engine-data/" + re.escape(name) + r")[ \t]*$"
+        matches = list(re.finditer(pattern, source))
+        if len(matches) != 1:
+            raise SystemExit(f"Unexpected resource declaration: {file}: {name}")
+        asset = Path(matches[0].group(1))
+        print(f"JOTOFix omitted PE resource {name}: {asset.stat().st_size} bytes")
+        source = re.sub(pattern, "", source)
+    file.write_text(source)
+PYRESOURCES
+        ;;
+    *) echo "Invalid JOTOFIX_TRIM_WIN_RESOURCES value" >&2; exit 1 ;;
+esac
 # Do not silently fall back to another SDL version.
 grep -Eq "^USE_SDL${sdl_major}[[:space:]]*=[[:space:]]*1[[:space:]]*$" config.mk
+if [[ "${JOTOFIX_WINDOWS_STATIC:-0}" == 1 ]]; then
+    # Keep every codec/font feature present in the validated Windows build.
+    # A probe failure must not silently downgrade the runtime.
+    for feature in USE_FREETYPE2 USE_JPEG USE_PNG USE_ZLIB; do
+        if ! grep -Eq "^#define[[:space:]]+$feature([[:space:]]|$)" config.h; then
+            echo "Required feature missing from static configuration: $feature" >&2
+            exit 1
+        fi
+    done
+    grep '^LIBS[[:space:]]*[:+?]*=' config.mk || true
+fi
 case "$(uname -s)" in
     MINGW*|MSYS*|UCRT*) exe=JOTOFixEngine.exe ;;
     *) exe=JOTOFixEngine ;;
@@ -727,24 +1222,32 @@ elif replacement not in s:
     assert s.count(needle) == 1
     p.write_text(s.replace(needle, replacement))
 PY
-    # Use the icon from the user's own original game executable at runtime.
+    # Use the user's original icon locally. Never fall back to ScummVM branding.
     cp "$root/engine/jotofix-icon.inc" backends/platform/sdl/jotofix-icon.inc
-    python3 - "$platform" <<'PYICON'
+    python3 - "$platform" "$root/Cargo.toml" <<'PYICON'
 from pathlib import Path
+import re
 import sys
 p = Path("backends/platform/sdl/sdl-window.cpp")
 s = p.read_text()
-include = '#include "icons/scummvm.xpm"'
-if '#include "backends/platform/sdl/jotofix-icon.inc"' not in s:
-    assert s.count(include) == 1
-    s = s.replace(include, include + '\n#include "backends/platform/sdl/jotofix-icon.inc"')
+old_include = '#include "icons/scummvm.xpm"'
+new_include = '#include "backends/platform/sdl/jotofix-icon.inc"'
+marker = "// No generic ScummVM fallback icon in the dedicated player."
+if marker not in s:
+    assert s.count(old_include) == 1
+    s = s.replace(old_include, "" if new_include in s else new_include)
+    s = s.replace('_windowCaption("ScummVM")', '_windowCaption("JOTOFix")')
     entry = "void SdlWindow::setupIcon() {"
     assert s.count(entry) == 1
-    s = s.replace(entry, entry + """
+    start = s.index(entry)
+    end = s.index("\n}\n", start) + 2
+    assert "scummvm_icon" in s[start:end]
+    s = s[:start] + """void SdlWindow::setupIcon() {
+    // No generic ScummVM fallback icon in the dedicated player.
 #if SDL_VERSION_ATLEAST(3, 0, 0)
-    if (setupJotoOriginalIcon(_window))
-        return;
-#endif""")
+    setupJotoOriginalIcon(_window);
+#endif
+}""" + s[end:]
     p.write_text(s)
 if sys.argv[1] == "windows":
     p = Path("backends/platform/sdl/win32/win32-window.cpp")
@@ -759,9 +1262,36 @@ if sys.argv[1] == "windows":
     if dispatch not in s:
         assert s.count(entry) == 1
         p.write_text(s.replace(entry, entry + dispatch))
+    # No copyrighted game art is included in CI. The user can personalize
+    # a local copy with the exact icon read from their own installed game.
+    p = Path("dists/scummvm.rc")
+    s = p.read_text()
+    for line in ('IDI_ICON               ICON    "icons/scummvm.ico"\n',
+                 'IDI_COUNT              ICON    "icons/count.ico"\n',
+                 'ID_GDF_XML             DATA    "dists/win32/scummvm.gdf.xml"\n'):
+        s = s.replace(line, "")
+    version = re.search(r'^version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"',
+                        Path(sys.argv[2]).read_text(), re.M).group(1)
+    numeric = version.replace(".", ",") + ",0"
+    s = s.replace("SCUMMVM_VER_MAJOR,SCUMMVM_VER_MINOR,SCUMMVM_VER_PATCH,0", numeric)
+    s = s.replace('SCUMMVM_VERSION "\\0"', f'"{version}\\0"')
+    for key, value in {
+        "Comments": "JOTOFix; derived from the ScummVM Director engine",
+        "CompanyName": "JOTOFix project",
+        "FileDescription": "JOTOFix - Jewels of the Oracle runtime",
+        "InternalName": "JOTOFix",
+        "OriginalFilename": "JOTOFix.exe",
+        "ProductName": "JOTOFix",
+    }.items():
+        pattern = rf'(^\s*VALUE "{key}", )"[^"]*"'
+        s, count = re.subn(pattern, lambda m: m.group(1) + f'"{value}\\0"', s, flags=re.M)
+        assert count == 1, key
+    p.write_text(s)
 PYICON
     # Cargo reports the platform-specific native dependencies of the staticlib.
     # Use a distinct target directory to avoid mixing standalone and integrated builds.
+    # Reuse the engine's existing zlib dependency; do not silently disable it.
+    grep -Eq '^#define[[:space:]]+USE_ZLIB([[:space:]]|$)' config.h
     export JOTOFIX_ENGINE_SOURCE="$source_dir"
     export CARGO_TARGET_DIR="$rust_target_dir"
     if [[ "$platform" == windows ]]; then
@@ -783,16 +1313,15 @@ PYICON
 else
     make -j"${JOBS:-$(getconf _NPROCESSORS_ONLN)}" EXECUTABLE="$exe"
 fi
-mkdir -p "$root/build/engine"
+mkdir -p "$root/build/engine/docs"
 cp "$exe" "$root/build/engine/"
-cp COPYING COPYRIGHT "$root/build/engine/"
+cp COPYING COPYRIGHT "$root/build/engine/docs/"
 # The integrated build embeds these exact assets in Rust. Only the fallback
 # two-executable layout needs an external resource package.
 if [[ "$integrated" != 1 ]]; then
     mkdir -p "$root/build/engine/runtime-data"
     cp dists/engine-data/classicmacfonts.dat dists/engine-data/macgui.dat \
        dists/engine-data/fonts.dat \
-       gui/themes/translations.dat gui/themes/gui-icons.dat gui/themes/scummremastered.zip \
        "$root/build/engine/runtime-data/"
 fi
 # Verify that the development executable still starts after packaging.
@@ -805,3 +1334,7 @@ else
     "$root/build/engine/$exe" --version
     "$root/build/engine/$exe" --list-engines
 fi
+
+
+
+

@@ -9,16 +9,17 @@ A dedicated native Jewels of the Oracle runtime derived from the GPL-3.0-or-late
 - Original JEWELS.EXE and original DLLs are read as game data, not executed.
 - Desktop fullscreen with the original 4:3 aspect ratio, with optional windowed mode.
 - Native save/load, save confirmation and clean shutdown validated in tested sessions. Native video and sound playback validated in tested sequences.
-- Windows 11: all ten functional checks passed, including original icon, WASAPI audio, video, fullscreen, Alt+Tab, save/load and clean exit.
-- Exhaustive puzzle testing, support for other editions and Linux gameplay regression testing of the latest icon/audio changes are pending.
+- Windows 11: all requested functional checks passed on the current optimized build 46 according to the tester, including icon, audio/video, fullscreen, Alt+Tab, save/load and clean exit. Build 46 is also tested under Wine.
+- Linux build 47 is tested natively. Both player builds omit the optional graphical ImGui debugger while retaining normal diagnostic logs. Affirmative save and restoration of progression are now tester-confirmed on Linux build 47 as well.
+- Exhaustive puzzle and edition compatibility testing remains pending.
 
-The Director source revision is pinned in [engine/source.lock](engine/source.lock). The build fetches it into an ignored directory and builds only Director, retaining necessary shared ScummVM infrastructure. The integrated executable uses a separate process of itself for gameplay, preserving main-thread SDL initialization and logging. Six free engine resource files are embedded and restored automatically to a cache when missing or different. Linux still relies on compatible system libraries other than SDL. Windows development packages may include native dependency DLLs. See linked-libraries.txt in the development artifact.
+The Director source revision is pinned in [engine/source.lock](engine/source.lock). The build fetches it into an ignored directory and builds only Director, retaining necessary shared ScummVM infrastructure. The integrated executable uses a separate process of itself for gameplay, preserving main-thread SDL initialization and logging. Three free engine resource files (Director/MacGUI and game-rendering fonts) are embedded and restored automatically to a cache when missing or different. External ScummVM launcher themes and its icon catalog are no longer shipped or loaded; the compiled classic theme remains available for exceptional diagnostics. Generic ScummVM translation support is disabled; the JOTOFix panels follow the detected game edition. The panels load an installed system sans-serif font (Segoe UI or the realized Windows system UI font through GDI, including Wine substitutions; Fontconfig on Linux) through the existing FreeType rasterizer, with a built-in diagnostic fallback if no suitable font is available. The retained font archives are for legacy Director/MacGUI rendering, not the new panels. Old cache files are left untouched. Linux still relies on compatible system libraries other than SDL. The current Windows x64 static development package has no third-party runtime DLLs; CI checks that only Windows system libraries are imported. See docs/linked-libraries.txt in the development artifact.
 
 ## Installation and launch
 
-Download **JOTOFix-linux-x86_64-single-dev** or **JOTOFix-windows-x64-single-dev** from the full **Build JOTOFix** workflow. Artifacts expire after one day. Builds run only on manual dispatch; select Windows, Linux or both. Windows debug executables are opt-in. A successful build removes older archives of the same kind on its branch. Download any reference version you need to keep locally. These are development builds, not final releases.
+Download **JOTOFix-linux-x86_64-single-dev** or **JOTOFix-windows-x64-static-dev** from the full **Build JOTOFix** workflow. Artifacts expire after one day. Select Windows, Linux or both on manual dispatch; audit measures resource sizes without compiling. Builds run only on manual dispatch to conserve CI minutes and storage. Both Linux and Windows runtime executables are stripped before upload. Full debug executables are opt-in via the debug_symbols input. A successful build removes older archives of the same kind on its branch. Download any reference version you need to keep locally. These are development builds, not final releases.
 
-Extract the full artifact and place the original French Windows v2.00 CD ISO beside JOTOFix. Keep any supplied Windows DLLs beside JOTOFix.exe. No MSYS2 installation is needed.
+Extract the full artifact and place the original French Windows v2.00 CD ISO beside JOTOFix. No MSYS2 installation is needed. Older development builds may include required runtime DLLs; keep any supplied DLLs beside their executable.
 
 Linux:
 
@@ -61,7 +62,7 @@ Log=0
 Fullscreen=1
 ```
 
-Fullscreen defaults to 1 if omitted. Set Fullscreen=0 to use windowed mode. Log=1 enables JOTOFix.log, or use `./JOTOFix --log` for one diagnostic session. When enabled the log is truncated at startup and records installer output, engine stdout/stderr and the exit status while retaining terminal output. With logging disabled no new log is written. Engine configuration is stored in state/director.ini; legacy settings are migrated on first launch without overwriting existing state.
+Fullscreen defaults to 1 if omitted. Set Fullscreen=0 to use windowed mode. Log=1 enables JOTOFix.log, or use `./JOTOFix --log` for one diagnostic session. When enabled the log is truncated at startup and records installer output, engine stdout/stderr and the exit status while retaining full diagnostics in the file. The terminal omits only known routine diagnostic lines; warnings about unimplemented operations and unexpected errors remain visible, even with Log=0. With logging disabled no new log is written. Engine configuration is stored in state/director.ini; legacy settings are migrated on first launch without overwriting existing state.
 
 ## Portable layout
 
@@ -69,14 +70,34 @@ Fullscreen defaults to 1 if omitted. Set Fullscreen=0 to use windowed mode. Log=
 JOTOFix
 JEWELS.iso
 JOTOFix.ini
+docs/
+  README.md
+  COPYING
+  COPYRIGHT
+  SDL3-LICENSE.txt
+  third-party-licenses/  (Windows)
 game/
 saves/
 state/
   director.ini
+  JOTOFix.png
+  JOTOFix.ico
+  oracle-icon.rgba
   runtime-data/
 ```
 
-The executable and original ISO are needed to start a fresh installation (and any supplied native dependency DLLs on Windows). The configuration, game files, saves and state directories are generated. Keep saves/ when updating. The root runtime-data/ directory and separate JOTOFixEngine executable are no longer required in either integrated build.
+The executable and original ISO are needed to start a fresh installation. The current Windows package is standalone apart from Windows system DLLs. All distributed documentation, license notices and build reports are grouped under docs/. The configuration, game files, saves and state directories are generated. Keep saves/ when updating. The root runtime-data/ directory and separate JOTOFixEngine executable are no longer required in either integrated build.
+
+Save and load retain the integrated file chooser and existing portable save format. The desktop file-dialog experiment was abandoned to preserve the goal of complete controller-only gameplay. The dedicated translucent panels support keyboard, mouse and controller navigation, automatic save names, and confirmation before overwrite or deletion. New names use the active puzzle title or navigation map location and local date/time (e.g. `Beetle Moves_2026-12-22_15-30-14`), with a numeric suffix on collisions. The 24 puzzle IDs are mapped to meaningful titles rather than technical stage names. The original map verifies all 169 navigation nodes, including puzzle entrances and exits, the well and altar, the epilogue and the credits. A navigation node takes precedence over a merely preloaded puzzle movie. Existing user-named saves remain compatible. The Open panel verifies the original Jewels save header and end-of-file marker before restoring; incomplete or unreadable files are reported without deleting or modifying the save. In the Open panel, hovering never selects a save. Click a row (mouse or Cross/A) to select it, then use an explicit Open, Delete or Cancel button. With directional navigation, up/down selects a row and left/right focuses the action buttons. Square/X has no assigned action in the save/load panels; deletion requires confirmation and leaves the list open. A native quit request interrupts an active Lingo handler instead of repeatedly reopening an interrupted modal dialog. The D-pad and right stick both emit arrow keys immediately and repeat while held (300 ms delay, then every 80 ms) in every puzzle, including Beetle Moves (Stone 29). The left stick moves the pointer. Hold R2/RT to reveal the game menu; release R2/RT to dismiss it. A menu uninstalled by the game's script can still be opened with R2 while its owning movie remains active; it is not exposed as an installed menu to scripts. While held, move the pointer with the left stick and explicitly press Cross/A over an enabled menu command; releasing the stick or R2 never selects a command. Cross/A is the left mouse button in the game and activates the selected item or clicks at the controller pointer in the dedicated panels; B/Circle cancels. The in-game JOTOFix menu opens a version-and-commit About panel. Physical keyboard input is unchanged. All of these panels reuse the last non-transparent cursor actually rendered by the game score, including its palette, transparency, hotspot and scaling. Switching between game and overlay synchronizes the cached cursor coordinates with its physical drawable position, including after display-area changes.
+
+
+## Oracle icon
+
+No original game bitmap is shipped inside the public executable or in the repository. During installation and subsequent launch, JOTOFix extracts the 73 × 42 pixel gold Oracle face from `game/cipher/shared.dxr` (Director cast member 1000, "About BOX", palette 999) and centers it on a transparent 80 × 80 canvas. SDL3 uses this local artwork as the window icon. The portable state directory contains `JOTOFix.png` (for desktop launchers), `JOTOFix.ico` (16, 24, 32, 48, 64, 128 and 256 pixel sizes), and the native RGBA cache. It never stretches the source image or ships original artwork in CI.
+
+Use `JOTOFix --extract-icon` (Windows: `.\\JOTOFix.exe --extract-icon`) to regenerate the icon files without starting the game.
+
+**Windows Explorer:** once the original game has been installed, run `.\\JOTOFix.exe --personalize-icon` from PowerShell in the portable folder. It creates a sibling `JOTOFix-Oracle.exe` with the original Oracle icon embedded in its local PE resources, using only Windows system APIs. It does not need Python, never overwrites an existing destination, and leaves the running public executable unchanged. Test the new executable, then you can replace the original by renaming it after closing both processes. For a future update, copy the new public executable over your old player and repeat personalization. On Linux an ELF executable has no equivalent Windows icon resource; set the desktop launcher icon to `state/JOTOFix.png`.
 
 ## Development roadmap
 
@@ -85,12 +106,15 @@ The executable and original ISO are needed to start a fresh installation (and an
 - [x] SDL3 migration.
 - [x] Rust/C++ integration and embedded resource cache.
 - [x] Native Windows x64 integrated build and ten-point Windows 11 validation.
-- [ ] Linux gameplay regression check for the latest SDL3 audio/icon changes.
-- [ ] Reduce or eliminate bundled Windows dependency DLLs where practical.
+- [x] Linux native SDL3 regression check in tested sessions.
+- [x] Eliminate bundled third-party Windows runtime DLLs in the current static build.
+- [x] Reduce player executable size, including disabling the optional graphical ImGui debugger in CI builds.
+- [x] Native Windows 11 retest of optimized build 46, including user-confirmed save/restore.
+- [x] Affirmative save/restore on Linux build 47 (tester-confirmed).
 - [ ] Dedicated game interface and further removal of generic engine infrastructure.
 - [ ] Complete puzzle and edition compatibility testing.
 
-See [development validation](docs/development/media-validation.md), [save confirmation](docs/development/message-xlib.md) and [single-executable integration](docs/development/single-executable.md) and [Windows validation](docs/development/windows-native.md) for the scope of tests and known limitations.
+See [development validation](docs/development/media-validation.md), [save confirmation](docs/development/message-xlib.md) and [single-executable integration](docs/development/single-executable.md) and [Windows validation](docs/development/windows-native.md) for the scope of tests and known limitations. See [executable size measurements](docs/development/executable-size.md) for current player builds.
 
 ## Director runtime diagnostics
 
@@ -105,3 +129,7 @@ gdb -q -batch -ex 'set pagination off' -ex run -ex 'thread apply all bt' --args 
 ## Licensing
 
 The reused code is GPL-3.0-or-later, with component-specific notices. Preserve upstream copyright and license files. Corresponding source is identified by the immutable revision in engine/source.lock, the pinned SDL revision and the build scripts in this repository. Before a public release, provide complete corresponding source including modifications, build scripts and required license notices for bundled dependencies. The final linked project must comply with applicable GPL terms. Original game data remain the property of their respective rights holders.
+
+
+
+

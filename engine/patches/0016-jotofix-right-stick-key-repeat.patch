@@ -1,0 +1,95 @@
+diff --git a/backends/events/default/default-events.cpp b/backends/events/default/default-events.cpp
+index be3eb98..b506f73 100644
+--- a/backends/events/default/default-events.cpp
++++ b/backends/events/default/default-events.cpp
+@@ -84,13 +84,14 @@ void DefaultEventManager::init() {
+ bool DefaultEventManager::notifyEvent(const Common::Event &ev) {
+ 	// Convert the right stick after the normal mapper, whose default bindings
+ 	// use the left stick for the virtual mouse. This also covers raw modal input
+-	// when the mapper is disabled, without producing repeat KEYDOWN events.
++	// when the mapper is disabled. A changed direction is a new press.
+ 	const auto before = _jotoArrowStick.held();
+ 	const bool arrowAxis = ev.type == Common::EVENT_JOYAXIS_MOTION &&
+ 		(ev.joystick.axis == Common::JOYSTICK_AXIS_RIGHT_STICK_X ||
+ 		 ev.joystick.axis == Common::JOYSTICK_AXIS_RIGHT_STICK_Y);
+ 	if (arrowAxis)
+-		_jotoArrowStick.update(ev.joystick.axis == Common::JOYSTICK_AXIS_RIGHT_STICK_X, ev.joystick.position);
++		_jotoArrowStick.update(ev.joystick.axis == Common::JOYSTICK_AXIS_RIGHT_STICK_X,
++			ev.joystick.position, g_system->getMillis(true));
+ 	else if (ev.type == Common::EVENT_FOCUS_LOST || ev.type == Common::EVENT_INPUT_CHANGED)
+ 		_jotoArrowStick.reset();
+ 	const auto after = _jotoArrowStick.held();
+@@ -120,6 +121,18 @@ bool DefaultEventManager::pollEvent(Common::Event &event) {
+ 		// Handle autosaves if enabled
+ 		g_engine->handleAutoSave();
+ 
++	// Process real input (including release and focus loss) before repeats.
++	// Generate only one repeat per elapsed interval, without accumulating a
++	// burst after a stall. Director's existing Stone 29 guard ignores
++	// repeated directional KEYDOWN events from both keyboard and controller.
++	if (_eventQueue.empty() && _jotoArrowStick.repeatDue(g_system->getMillis(true))) {
++		Common::Event arrow;
++		arrow.type = Common::EVENT_KEYDOWN;
++		arrow.kbd = Common::KeyState(_jotoArrowStick.held());
++		arrow.kbdRepeat = true;
++		_eventQueue.push(arrow);
++	}
++
+ 	if (_eventQueue.empty()) {
+ 		return false;
+ 	}
+diff --git a/graphics/joto-stick.h b/graphics/joto-stick.h
+index 7d151aa..9578979 100644
+--- a/graphics/joto-stick.h
++++ b/graphics/joto-stick.h
+@@ -5,16 +5,34 @@
+ #include "common/keyboard.h"
+ 
+ namespace Joto {
+-// A single held cardinal direction, with hysteresis and no auto-repeat.
++// A single held cardinal direction, with hysteresis and keyboard-like repeats.
+ // Once engaged, keep that direction until its axis is released; a diagonal
+ // cannot trigger a second arrow just because the other axis jitters.
+ class ArrowStick {
+ 	int _x = 0, _y = 0;
+ 	Common::KeyCode _held = Common::KEYCODE_INVALID;
++	enum { kInitialDelay = 300, kRepeatInterval = 80 };
++	uint32 _lastRepeat = 0;
++	uint32 _repeatDelay = kInitialDelay;
+ public:
+ 	Common::KeyCode held() const { return _held; }
+-	void reset() { _x = _y = 0; _held = Common::KEYCODE_INVALID; }
+-	void update(bool horizontal, int value) {
++	void reset() {
++		_x = _y = 0;
++		_held = Common::KEYCODE_INVALID;
++		_lastRepeat = 0;
++		_repeatDelay = kInitialDelay;
++	}
++	// The first press is emitted immediately by notifyEvent. Every subsequent
++	// KEYDOWN is tagged as a repeat, so Director can suppress it in Stone 29.
++	bool repeatDue(uint32 now) {
++		if (_held == Common::KEYCODE_INVALID || now - _lastRepeat < _repeatDelay)
++			return false;
++		_lastRepeat = now;
++		_repeatDelay = kRepeatInterval;
++		return true;
++	}
++	void update(bool horizontal, int value, uint32 now) {
++		const Common::KeyCode before = _held;
+ 		(horizontal ? _x : _y) = value;
+ 		const int release = 7000, press = 16000;
+ 		switch (_held) {
+@@ -30,6 +48,12 @@ public:
+ 			_held = _x < 0 ? Common::KEYCODE_LEFT : Common::KEYCODE_RIGHT;
+ 		else if (ay >= press)
+ 			_held = _y < 0 ? Common::KEYCODE_UP : Common::KEYCODE_DOWN;
++		// Ignore neutral noise and continuing axis updates: only a newly held
++		// direction restarts the initial delay.
++		if (_held != before) {
++			_lastRepeat = now;
++			_repeatDelay = kInitialDelay;
++		}
+ 	}
+ };
+ }

@@ -1,0 +1,258 @@
+diff --git a/backends/events/default/default-events.cpp b/backends/events/default/default-events.cpp
+index 3dba6f9..b792457 100644
+--- a/backends/events/default/default-events.cpp
++++ b/backends/events/default/default-events.cpp
+@@ -81,6 +81,13 @@ void DefaultEventManager::init() {
+ #endif
+ }
+ 
++void DefaultEventManager::queueJotoMenuEvent(Common::EventType type, uint32 action) {
++	Common::Event event;
++	event.type = type;
++	event.customType = action;
++	_eventQueue.push(event);
++}
++
+ bool DefaultEventManager::notifyEvent(const Common::Event &ev) {
+ 	// D-pad and right stick share a keyboard state, including in the modal UI.
+ 	const unsigned before = _jotoArrowKeys.held();
+@@ -111,12 +118,23 @@ bool DefaultEventManager::notifyEvent(const Common::Event &ev) {
+ 		}
+ 	}
+ 	if (menuBefore != _jotoMenuTrigger.held()) {
+-		_virtualMouse->setJotoMenuActive(_jotoMenuTrigger.held());
+-		Common::Event menu;
+-		menu.type = _jotoMenuTrigger.held() ? Common::EVENT_CUSTOM_ENGINE_ACTION_START :
+-			Common::EVENT_CUSTOM_ENGINE_ACTION_END;
+-		menu.customType = Joto::kMenuTriggerAction;
+-		_eventQueue.push(menu);
++		if (_jotoMenuTrigger.held()) {
++			// A new R2 press during a save/confirmation panel must survive
++			// that panel, but only if R2 remains held when it closes.
++			_jotoMenuOpenPending = !_keymapper->isEnabled();
++			_virtualMouse->setJotoMenuActive(!_jotoMenuOpenPending);
++			if (!_jotoMenuOpenPending)
++				queueJotoMenuEvent(Common::EVENT_CUSTOM_ENGINE_ACTION_START, Joto::kMenuTriggerAction);
++		} else {
++			// Finish an intentional stick release before closing the menu,
++			// including when R2 follows it within the debounce interval.
++			if (trigger && !_jotoMenuOpenPending && _virtualMouse->finishJotoMenuSelection())
++				queueJotoMenuEvent(Common::EVENT_CUSTOM_ENGINE_ACTION_START, Joto::kMenuStickReleaseAction);
++			_virtualMouse->setJotoMenuActive(false);
++			if (!_jotoMenuOpenPending)
++				queueJotoMenuEvent(Common::EVENT_CUSTOM_ENGINE_ACTION_END, Joto::kMenuTriggerAction);
++			_jotoMenuOpenPending = false;
++		}
+ 	}
+ 	if (!arrowAxis && dpad < 0 && !trigger)
+ 		_eventQueue.push(ev);
+@@ -126,15 +144,17 @@ bool DefaultEventManager::notifyEvent(const Common::Event &ev) {
+ bool DefaultEventManager::pollEvent(Common::Event &event) {
+ 	_dispatcher.dispatch();
+ 
+-	// Consume the virtual mouse's request after the mapped source loop.
+-	// Engine actions belong in this queue, not in VirtualMouse::pollEvent.
+-	if (_virtualMouse->takeJotoMenuSelection() && _jotoMenuTrigger.held()) {
+-		Common::Event selection;
+-		selection.type = Common::EVENT_CUSTOM_ENGINE_ACTION_START;
+-		selection.customType = Joto::kMenuStickReleaseAction;
+-		_eventQueue.push(selection);
++	// Retry a press begun inside a modal overlay after mapping is restored.
++	if (_jotoMenuOpenPending && _jotoMenuTrigger.held() && _keymapper->isEnabled()) {
++		_jotoMenuOpenPending = false;
++		_virtualMouse->setJotoMenuActive(true);
++		queueJotoMenuEvent(Common::EVENT_CUSTOM_ENGINE_ACTION_START, Joto::kMenuTriggerAction);
+ 	}
+ 
++	// Consume the virtual mouse's request after the mapped source loop.
++	if (_virtualMouse->takeJotoMenuSelection() && _jotoMenuTrigger.held())
++		queueJotoMenuEvent(Common::EVENT_CUSTOM_ENGINE_ACTION_START, Joto::kMenuStickReleaseAction);
++
+ 	if (g_engine)
+ 		// Handle autosaves if enabled
+ 		g_engine->handleAutoSave();
+diff --git a/backends/events/default/default-events.h b/backends/events/default/default-events.h
+index a63d8ac..d29469d 100644
+--- a/backends/events/default/default-events.h
++++ b/backends/events/default/default-events.h
+@@ -49,6 +49,8 @@ class DefaultEventManager : public Common::EventManager, Common::EventObserver {
+ 	Common::Queue<Common::Event> _eventQueue;
+ 	Joto::ArrowKeys _jotoArrowKeys;
+ 	Joto::MenuTrigger _jotoMenuTrigger;
++	bool _jotoMenuOpenPending = false;
++	void queueJotoMenuEvent(Common::EventType type, uint32 action);
+ 	bool notifyEvent(const Common::Event &ev) override;
+ 
+ 	Common::Point _mousePos;
+diff --git a/backends/keymapper/virtual-mouse.h b/backends/keymapper/virtual-mouse.h
+index a5c0247..177c550 100644
+--- a/backends/keymapper/virtual-mouse.h
++++ b/backends/keymapper/virtual-mouse.h
+@@ -69,6 +69,15 @@ public:
+ 		return ready;
+ 	}
+ 
++	bool finishJotoMenuSelection() {
++		const bool neutral = _mouseVelocityX == 0.f && _mouseVelocityY == 0.f;
++		const bool ready = _jotoMenuActive && neutral &&
++			(_jotoSelectionReady || _jotoSelection.finish(neutral));
++		_jotoSelectionReady = false;
++		_jotoSelection.reset();
++		return ready;
++	}
++
+ private:
+ 	static const int32 kUpdateDelay = 12;
+ 	static const int32 kDefaultScreenWidth = 640;
+diff --git a/engines/director/director.cpp b/engines/director/director.cpp
+index 5d42901..5968f33 100644
+--- a/engines/director/director.cpp
++++ b/engines/director/director.cpp
+@@ -379,9 +379,19 @@ Common::Error DirectorEngine::run() {
+ 		if (_stage->getCurrentMovie())
+ 			processSysEvents();
+ 
++		// Native quit requests may also be consumed by modal panels.
++		// Do not continue gameplay with a latched exit flag: subsequent
++		// save/confirmation panels would immediately return Interrupted.
++		if (g_system->getEventManager()->shouldQuit() ||
++			g_system->getEventManager()->shouldReturnToLauncher())
++			break;
++
+ 		setCurrentWindow(_stage);
+ 		g_lingo->switchStateFromWindow();
+ 		loop = _currentWindow->step();
++		if (g_system->getEventManager()->shouldQuit() ||
++			g_system->getEventManager()->shouldReturnToLauncher())
++			break;
+ 
+ 		if (loop) {
+ 			for (auto &it : _windowList) {
+diff --git a/graphics/joto-message.h b/graphics/joto-message.h
+index 8ef5b18..16c3523 100644
+--- a/graphics/joto-message.h
++++ b/graphics/joto-message.h
+@@ -170,6 +170,8 @@ public:
+ 			g_system->updateScreen();
+ 			g_system->delayMillis(10);
+ 		}
++		if (_result == Interrupted)
++			debug("JOTOFix UI dialog interrupted: quit=%d launcher=%d", events->shouldQuit(), events->shouldReturnToLauncher());
+ 		end();
+ 		return _result;
+ 	}
+diff --git a/graphics/joto-stick.h b/graphics/joto-stick.h
+index 2e998b9..c87fe98 100644
+--- a/graphics/joto-stick.h
++++ b/graphics/joto-stick.h
+@@ -79,6 +79,13 @@ class StickNeutralSelection {
+ public:
+ 	void reset() { _moved = _settling = false; }
+ 	void moved() { _moved = true; _settling = false; }
++	// If R2 is released immediately after the stick reaches neutral,
++	// complete the armed selection before closing the menu.
++	bool finish(bool neutral) {
++		const bool select = _moved && neutral;
++		reset();
++		return select;
++	}
+ 	bool released(bool neutral, uint32 now) {
+ 		if (!_moved) return false;
+ 		if (!neutral) {
+diff --git a/graphics/macgui/macmenu.cpp b/graphics/macgui/macmenu.cpp
+index 344df1f..dc67709 100644
+--- a/graphics/macgui/macmenu.cpp
++++ b/graphics/macgui/macmenu.cpp
+@@ -1369,7 +1369,9 @@ bool MacMenu::processEvent(Common::Event &event) {
+ 			}
+ 			_jotoTriggerMenu = true;
+ 			_contentIsDirty = true;
++			debug("JOTOFix menu: opened by R2");
+ 		} else if (_jotoTriggerMenu) {
++			debug("JOTOFix menu: R2 released");
+ 			closeMenu();
+ 		}
+ 		return true;
+@@ -1388,8 +1390,10 @@ bool MacMenu::processEvent(Common::Event &event) {
+ 				if (submenu->bbox.contains(pos) && (uint)_activeSubItem < submenu->items.size()) {
+ 					MacMenuItem *item = submenu->items[_activeSubItem];
+ 					if (item->enabled && !item->submenu &&
+-						(!item->text.empty() || !item->unicodeText.empty()))
++						(!item->text.empty() || !item->unicodeText.empty())) {
++						debug("JOTOFix menu: stick selected action=%d", item->action);
+ 						mouseRelease(pos.x, pos.y);
++					}
+ 				}
+ 			}
+ 		}
+@@ -1401,7 +1405,9 @@ bool MacMenu::processEvent(Common::Event &event) {
+ 
+ 	switch (event.type) {
+ 	case Common::EVENT_QUIT:
+-		closeMenu();
++	case Common::EVENT_RETURN_TO_LAUNCHER:
++		if (_active)
++			closeMenu();
+ 		return false;
+ 	case Common::EVENT_KEYDOWN:
+ 		return keyEvent(event);
+@@ -1846,16 +1852,25 @@ void MacMenu::disableAllMenus() {
+ 	_contentIsDirty = true;
+ }
+ 
+-void MacMenu::eventLoop() {
++void MacMenu::eventLoop(Common::Event *exitEvent) {
+ 	_contentIsDirty = true;
+ 
+ 	while (_active) {
+ 		Common::Event event;
+ 
+ 		while (_active && g_system->getEventManager()->pollEvent(event)) {
++			if (event.type == Common::EVENT_QUIT || event.type == Common::EVENT_RETURN_TO_LAUNCHER) {
++				closeMenu();
++				if (exitEvent)
++					*exitEvent = event;
++				return;
++			}
+ 			processEvent(event);
+ 
+-			draw(_wm->_screen);
++			// Closing the modal restores the captured game screen. Do not
++			// redraw an inactive menubar over it.
++			if (_active)
++				draw(_wm->_screen);
+ 		}
+ 
+ 		if (_active) {
+diff --git a/graphics/macgui/macmenu.h b/graphics/macgui/macmenu.h
+index 063181f..1fb8038 100644
+--- a/graphics/macgui/macmenu.h
++++ b/graphics/macgui/macmenu.h
+@@ -138,7 +138,8 @@ public:
+ 	MacMenuSubMenu *getSubmenu(MacMenuSubMenu *submenu, int index);
+ 
+ 	bool draw(ManagedSurface *g, bool forceRedraw = false) override;
+-	void eventLoop();
++	void eventLoop(Common::Event *exitEvent = nullptr);
++	bool isMenuActive() const { return _active; }
+ 	bool mouseClick(int x, int y);
+ 	bool draw(bool forceRedraw = false) override { return false; }
+ 	void blit(ManagedSurface *g, Common::Rect &dest) override {}
+diff --git a/graphics/macgui/macwindowmanager.cpp b/graphics/macgui/macwindowmanager.cpp
+index 69c82ab..8fc08db 100644
+--- a/graphics/macgui/macwindowmanager.cpp
++++ b/graphics/macgui/macwindowmanager.cpp
+@@ -1154,9 +1154,11 @@ bool MacWindowManager::processEvent(Common::Event &event) {
+ 
+ 	// Menu gets events first for shortcuts and menu bar
+ 	if (_menu && _menu->processEvent(event)) {
+-		if (_mode & kWMModalMenuMode) {
++		if ((_mode & kWMModalMenuMode) && _menu->isMenuActive()) {
+ 			_menu->draw(_screen);
+-			_menu->eventLoop();
++			// A quit received inside the menu must reach the engine, which
++			// owns the quit request and any game-specific confirmation.
++			_menu->eventLoop(&event);
+ 
+ 			// Do not do full refresh as we took care of restoring
+ 			// the screen. WM is not even aware we were drawing.

@@ -1,7 +1,7 @@
 //! Optional single-session diagnostic log, shared by installer and child engine.
 use std::env;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::Mutex;
@@ -88,26 +88,65 @@ pub fn line(stderr: bool, message: &str) {
     append(&bytes);
 }
 
-fn pump(mut reader: impl Read, stderr: bool) -> io::Result<()> {
-    let mut buffer = [0u8; 8192];
+// Keep the full diagnostic stream in JOTOFix.log. Only known informational
+// traces and validated harmless conditions are omitted from the player console.
+// Unknown warnings, unsupported operations, and errors always remain visible.
+fn quiet_console_line(bytes: &[u8]) -> bool {
+    let line = match std::str::from_utf8(bytes) {
+        Ok(line) => line.trim_end_matches(&['\r', '\n'][..]),
+        Err(_) => return false,
+    };
+    if matches!(line,
+        "WARNING: STUB: loadConfig(): Movie bit depth is 8, but set to 32!" |
+        "WARNING: JOTO audio stream started!" |
+        "JOTOFix UI cursor: original game image") {
+        return true;
+    }
+    if let Some(number) = line.strip_prefix("WARNING: Script ")
+        .and_then(|s| s.strip_suffix(" is unused!")) {
+        return number.parse::<u32>().is_ok();
+    }
+    if line.starts_with("JOTOFix UI font: ") {
+        // A missing/unusable system font is still worth reporting.
+        return !line.ends_with("builtin fallback");
+    }
+    [
+        "JOTOFix cast probe: ",
+        "JOTOFix About: ",
+        "WARNING: JOTO audio driver=",
+        "WARNING: JOTO nav startMovie begin movie=",
+        "WARNING: JOTO nav startMovie dispatch returned movie=",
+        "WARNING: Builtin 'duplicate' dropping return value: ",
+        "WARNING: Builtin 'play' dropping return value: ",
+        "WARNING: Builtin 'quit' dropping return value: ",
+    ].iter().any(|prefix| line.starts_with(*prefix))
+}
+
+fn pump(reader: impl Read, stderr: bool) -> io::Result<usize> {
+    let mut reader = BufReader::new(reader);
+    let mut bytes = Vec::new();
+    let mut quiet = 0;
     loop {
-        let n = reader.read(&mut buffer)?;
-        if n == 0 { return Ok(()); }
-        let bytes = &buffer[..n];
-        append(bytes);
-        // Keep the terminal output as well, even when logging is enabled.
+        bytes.clear();
+        if reader.read_until(b'\n', &mut bytes)? == 0 { return Ok(quiet); }
+        append(&bytes);
+        if quiet_console_line(&bytes) {
+            quiet += 1;
+            continue;
+        }
         if stderr {
             let mut out = io::stderr().lock();
-            let _ = out.write_all(bytes).and_then(|_| out.flush());
+            let _ = out.write_all(&bytes).and_then(|_| out.flush());
         } else {
             let mut out = io::stdout().lock();
-            let _ = out.write_all(bytes).and_then(|_| out.flush());
+            let _ = out.write_all(&bytes).and_then(|_| out.flush());
         }
     }
 }
 
 pub fn run_engine(command: &mut Command) -> io::Result<ExitStatus> {
-    if !enabled() { return command.status(); }
+    // Filter the player console even with Log=0. When Log=1, every byte
+    // remains in the file, including lines omitted from the terminal.
     let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
     let stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();
@@ -117,14 +156,46 @@ pub fn run_engine(command: &mut Command) -> io::Result<ExitStatus> {
     let status = child.wait();
     let first = a.join().map_err(|_| io::Error::new(io::ErrorKind::Other, "stdout log thread failed"))?;
     let second = b.join().map_err(|_| io::Error::new(io::ErrorKind::Other, "stderr log thread failed"))?;
-    first?;
-    second?;
+    let quiet = first? + second?;
+    if quiet > 0 {
+        let detail = if enabled() { "full details in JOTOFix.log" } else { "use --log for full details" };
+        line(false, &format!("JOTOFix: {quiet} routine diagnostic lines omitted from console ({detail})"));
+    }
     status
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn terminal_only_filters_known_diagnostics() {
+        for benign in [
+            "WARNING: Script 35 is unused!\r\n",
+            "WARNING: STUB: loadConfig(): Movie bit depth is 8, but set to 32!\n",
+            "JOTOFix cast probe: member 97.type is empty\r\n",
+            "WARNING: JOTO nav startMovie dispatch returned movie=cipher\\navigate.dxr!\n",
+            "WARNING: Builtin 'quit' dropping return value: <Void>!\n",
+            "JOTOFix UI cursor: original game image\n",
+        ] {
+            assert!(quiet_console_line(benign.as_bytes()), "{benign}");
+        }
+        for significant in [
+            "WARNING: Lingo::getObjectProp(): member 97 not found, but within cast ID range (property media)!\n",
+            "WARNING: MapNavigatorXObj::m_getHidden: Invalid hotspot index 2 for node 140!\n",
+            "WARNING: CastMember::setField(): CastMember info for 2341 not found!\n",
+            "WARNING: registerEvent: Unhandled event (null)!\n",
+            "WARNING: JOTO nav missing initNavigation: navigate.dxr!\n",
+            "WARNING: JOTO audio stream open failed: WASAPI!\n",
+            "JOTOFix UI font: builtin fallback\n",
+            "JOTOFix UI cursor: fallback (no game image yet)\n",
+            "WARNING: STUB: loadConfig(): Movie bit depth is 16, but set to 32!\n",
+            "Builtin 'getAt' did not return value!\n",
+        ] {
+            assert!(!quiet_console_line(significant.as_bytes()), "{significant}");
+        }
+        assert!(!quiet_console_line(&[0xff, 0x0a]));
+    }
+
     #[test]
     fn log_defaults_and_settings() {
         assert_eq!(log_setting("[scummvm]\nLog=1\n").unwrap(), None);
@@ -133,3 +204,4 @@ mod tests {
         assert!(log_setting("[JOTOFix]\nLog=invalid\n").is_err());
     }
 }
+

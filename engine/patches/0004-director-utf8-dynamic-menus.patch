@@ -1,0 +1,169 @@
+diff --git a/engines/director/lingo/lingo-builtins.cpp b/engines/director/lingo/lingo-builtins.cpp
+--- a/engines/director/lingo/lingo-builtins.cpp
++++ b/engines/director/lingo/lingo-builtins.cpp
+@@ -2868,10 +2868,19 @@
+ 	TextCastMember *field = static_cast<TextCastMember *>(member);
+ 
+ 	Common::String menuStxt = field->getRawText();
++	// Menu text assigned by Lingo can already be UTF-8 (rather than raw STXT bytes).
++	// Recognize the UTF-8 form of the Director 4 code separator without
++	// interpreting its continuation bytes as legacy menu control characters.
++	const char *utf8CodeSeparator = "\xe2\x89\x88"; // U+2248
++	const bool utf8Menu = menuStxt.contains(utf8CodeSeparator);
++	// A dynamically constructed menu may end with the Director end-of-text marker.
++	if (utf8Menu && menuStxt.lastChar() == '\x03')
++		menuStxt.deleteLastChar();
+ 	// clang reports linenum variable is unused
+ 	// int linenum = -1; // We increment it before processing
+ 
+ 	Graphics::MacMenu *menu = g_director->_wm->addMenu();
++	menu->setUTF8Text(utf8Menu);
+ 	int submenu = -1;
+ 	Common::String submenuText;
+ 	Common::String command;
+@@ -2913,7 +2922,7 @@
+ 					break;
+ 				}
+ 				line += '-';
+-			} else if (*it == CONTINUATION_CHAR) { // fast forward to the next line
++			} else if (!utf8Menu && *it == CONTINUATION_CHAR) { // fast forward to the next line
+ 				it++;
+ 				if (*it == LINE_BREAK_CHAR) {
+ 					line += ' ';
+@@ -2951,18 +2960,28 @@
+ 			continue;
+ 		}
+ 
+-		// Split the line at the code separator
+-		size_t sepOffset = line.find(CODE_SEPARATOR_CHAR);
+-		if (sepOffset == Common::String::npos)
+-			sepOffset = line.find(CODE_SEPARATOR_CHAR_2);
+-		if (sepOffset == Common::String::npos)
+-			sepOffset = line.find(CODE_SEPARATOR_CHAR_3);
++		// Split the line at the code separator.
++		size_t sepOffset = Common::String::npos;
++		size_t sepLength = 1;
++		if (utf8Menu) {
++			sepOffset = line.find(utf8CodeSeparator);
++			if (sepOffset != Common::String::npos)
++				sepLength = 3;
++			else if (g_director->getVersion() >= 500)
++				sepOffset = line.find('|');
++		} else {
++			sepOffset = line.find(CODE_SEPARATOR_CHAR);
++			if (sepOffset == Common::String::npos)
++				sepOffset = line.find(CODE_SEPARATOR_CHAR_2);
++			if (sepOffset == Common::String::npos)
++				sepOffset = line.find(CODE_SEPARATOR_CHAR_3);
++		}
+ 
+ 		Common::String text;
+ 
+ 		if (sepOffset != Common::String::npos) {
+ 			text = Common::String(line.c_str(), line.c_str() + sepOffset);
+-			command = Common::String(line.c_str() + sepOffset + 1);
++			command = Common::String(line.c_str() + sepOffset + sepLength);
+ 		} else {
+ 			text = line;
+ 			command = "";
+@@ -2978,7 +2997,7 @@
+ 				while (mainArchive->getScriptContext(kEventScript, commandId)) {
+ 					commandId++;
+ 				}
+-				mainArchive->replaceCode(command.decode(Common::kMacRoman), kEventScript, commandId);
++				mainArchive->replaceCode(command.decode(utf8Menu ? Common::kUtf8 : Common::kMacRoman), kEventScript, commandId);
+ 				debugC(3, kDebugLoading, "LB::b_installMenu(): %s -> %s (EventScript %d)", text.c_str(), command.c_str(), commandId);
+ 				submenuText += Common::String::format("[%d];", commandId);
+ 			} else {
+diff --git a/graphics/macgui/macmenu.cpp b/graphics/macgui/macmenu.cpp
+--- a/graphics/macgui/macmenu.cpp
++++ b/graphics/macgui/macmenu.cpp
+@@ -565,7 +565,7 @@
+ 	int x = 18;
+ 
+ 	for (uint i = 0; i < _items.size(); i++) {
+-		int w = _items[i]->unicode ? _font->getStringWidth(_items[i]->unicodeText) : _font->getStringWidth(_items[i]->text);
++		int w = _items[i]->unicode ? _font->getStringWidth(_items[i]->unicodeText) : _font->getStringWidth(getDisplayText(_items[i]->text));
+ 
+ 		if (_items[i]->bbox.bottom == 0) {
+ 			_items[i]->bbox.left = x - kMenuLeftMargin;
+@@ -831,6 +831,15 @@
+ 	return _wm->_fontMan->getFontEncoding(kMacFontSystem);
+ }
+ 
++Common::String MacMenu::getDisplayText(const Common::String &text) const {
++	// Keep the stored text (and callback/lookup strings) unchanged. Convert
++	// only for the legacy font renderer, which expects its own code page.
++	// The single-byte Apple menu marker is a special legacy symbol.
++	if (_utf8Text && text != "\xf0" && getMenuEncoding() != Common::kUtf8)
++		return text.decode(Common::kUtf8).encode(getMenuEncoding());
++	return text;
++}
++
+ const Common::String MacMenu::getAcceleratorString(MacMenuItem *item, const char *prefix) {
+ 	if (item->shortcut == 0)
+ 		return Common::String();
+@@ -937,7 +946,7 @@
+ 	for (uint i = 0; i < submenu->items.size(); i++) {
+ 		MacMenuItem *item = submenu->items[i];
+ 		if (!item->text.empty()) {
+-			Common::String text(item->text);
++			Common::String text(getDisplayText(item->text));
+ 			Common::String acceleratorText(getAcceleratorString(item, "  "));
+ 
+ 			const Font *font = getMenuFont(item->style);
+@@ -1127,7 +1136,7 @@
+ 				underlineAccelerator(s, _font, utxt, tx + accOff, ty, it->shortcutPos, color);
+ 			} else {
+ 				const Font *font = nullptr;
+-				Common::String text = it->text;
++				Common::String text = getDisplayText(it->text);
+ 
+ 				if (text == "\xf0") {
+ 					font = _wm->_fontMan->getFont(Graphics::MacFont(kMacFontSymbol, 12, 0));
+@@ -1212,7 +1221,7 @@
+ 			continue;
+ 		}
+ 
+-		Common::String text(menu->items[i]->text);
++		Common::String text(getDisplayText(menu->items[i]->text));
+ 		Common::String acceleratorText(getAcceleratorString(menu->items[i], ""));
+ 
+ 		Common::U32String unicodeText(menu->items[i]->unicodeText);
+@@ -1240,7 +1249,7 @@
+ 				if (menu->items[i]->unicode) {
+ 					_wm->sayText(menu->items[i]->unicodeText);
+ 				} else {
+-					_wm->sayText(Common::U32String(menu->items[i]->text, getMenuEncoding()));
++					_wm->sayText(Common::U32String(menu->items[i]->text, _utf8Text ? Common::kUtf8 : getMenuEncoding()));
+ 				}
+ 			}
+ 		}
+diff --git a/graphics/macgui/macmenu.h b/graphics/macgui/macmenu.h
+--- a/graphics/macgui/macmenu.h
++++ b/graphics/macgui/macmenu.h
+@@ -105,6 +105,8 @@
+ 	static MacMenu *createMenuFromPEexe(Common::PEResources *exe, MacWindowManager *wm);
+ 
+ 	void setAlignment(Graphics::TextAlign align);
++	// Dynamically generated Director menus can store their labels in UTF-8.
++	void setUTF8Text(bool enabled) { _utf8Text = enabled; _dimensionsDirty = true; _contentIsDirty = true; }
+ 
+ 	void setCommandsCallback(void (*callback)(int, Common::String &, void *), void *data) { _ccallback = callback; _cdata = data; }
+ 	void setCommandsCallback(void (*callback)(int, Common::U32String &, void *), void *data) { _unicodeccallback = callback; _cdata = data; }
+@@ -212,6 +214,7 @@
+ 	bool checkCallback(bool unicode = false);
+ 	const Font *getMenuFont(int slant = kMacFontRegular);
+ 	Common::CodePage getMenuEncoding() const;
++	Common::String getDisplayText(const Common::String &text) const;
+ 	const Common::String getAcceleratorString(MacMenuItem *item, const char *prefix);
+ 	void processTabs();
+ 	void processSubmenuTabs(MacMenuSubMenu *submenu);
+@@ -237,6 +240,7 @@
+ 	uint16 _fontSize;
+ 	const Font *_font;
+ 	Font *_loadedFont;
++	bool _utf8Text = false;
+ 
+ 	int _lastActiveItem;
+ 	int _lastActiveSubItem;

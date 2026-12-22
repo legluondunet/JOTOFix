@@ -1,0 +1,469 @@
+diff --git a/backends/events/default/default-events.cpp b/backends/events/default/default-events.cpp
+index ce2ebdb..71d2546 100644
+--- a/backends/events/default/default-events.cpp
++++ b/backends/events/default/default-events.cpp
+@@ -389,7 +389,18 @@ void DefaultEventManager::pushEvent(const Common::Event &event) {
+ 
+ void DefaultEventManager::purgeMouseEvents() {
+ 	_dispatcher.dispatch();
++	purgeQueuedMouseEvents();
++}
++
++void DefaultEventManager::syncMousePosition(const Common::Point &pos) {
++	// Events queued before the graphics transition contain old virtual
++	// coordinates. Preserve button state but don't redispatch sources from
++	// inside a graphics callback, where dispatch might already be active.
++	purgeQueuedMouseEvents();
++	_mousePos = pos;
++}
+ 
++void DefaultEventManager::purgeQueuedMouseEvents() {
+ 	Common::Queue<Common::Event> filteredQueue;
+ 	while (!_eventQueue.empty()) {
+ 		Common::Event event = _eventQueue.pop();
+diff --git a/backends/events/default/default-events.h b/backends/events/default/default-events.h
+index 0ec353a..f8592ec 100644
+--- a/backends/events/default/default-events.h
++++ b/backends/events/default/default-events.h
+@@ -52,6 +52,7 @@ class DefaultEventManager : public Common::EventManager, Common::EventObserver {
+ 	bool _jotoMenuOpenPending = false;
+ 	void queueJotoMenuEvent(Common::EventType type, uint32 action);
+ 	bool notifyEvent(const Common::Event &ev) override;
++	void purgeQueuedMouseEvents();
+ 
+ 	Common::Point _mousePos;
+ 	int _buttonState;
+@@ -71,6 +72,7 @@ public:
+ 	void purgeKeyboardEvents() override;
+ 
+ 	Common::Point getMousePos() const override { return _mousePos; }
++	void syncMousePosition(const Common::Point &pos) override;
+ 	int getButtonState() const override { return _buttonState; }
+ 	int getModifierState() const override { return _modifierState; }
+ 	int shouldQuit() const override { return _shouldQuit; }
+diff --git a/backends/graphics/windowed.h b/backends/graphics/windowed.h
+index 7a7cddd..75d436c 100644
+--- a/backends/graphics/windowed.h
++++ b/backends/graphics/windowed.h
+@@ -24,6 +24,8 @@
+ 
+ #include "backends/graphics/graphics.h"
+ #include "common/frac.h"
++#include "common/events.h"
++#include "common/debug.h"
+ #include "common/rect.h"
+ #include "common/config-manager.h"
+ #include "common/textconsole.h"
+@@ -69,6 +71,7 @@ public:
+ 		_cursorLastInActiveArea(true) {}
+ 
+ 	void showOverlay(bool inGUI) override {
++		const bool changed = _overlayInGUI != inGUI;
+ 		_overlayInGUI = inGUI;
+ 
+ 		if (inGUI) {
+@@ -81,12 +84,19 @@ public:
+ 			_activeArea.height = getHeight();
+ 		}
+ 
+-		if (_overlayVisible)
++		if (_overlayVisible) {
++			if (changed) {
++				notifyActiveAreaChanged();
++				syncVirtualCursor();
++			}
+ 			return;
++		}
+ 
+ 		_overlayVisible = true;
+ 		_forceRedraw = true;
+ 		notifyActiveAreaChanged();
++		if (changed)
++			syncVirtualCursor();
+ 	}
+ 
+ 	void hideOverlay() override {
+@@ -101,6 +111,7 @@ public:
+ 		_overlayVisible = false;
+ 		_forceRedraw = true;
+ 		notifyActiveAreaChanged();
++		syncVirtualCursor();
+ 	}
+ 
+ 	bool isOverlayVisible() const override { return _overlayVisible; }
+@@ -365,6 +376,9 @@ protected:
+ 			return;
+ 		}
+ 
++		const Common::Rect oldDrawRect = _activeArea.drawRect;
++		const int oldWidth = _activeArea.width, oldHeight = _activeArea.height;
++
+ 		// Compute a safe area rectangle out of the insets
+ 		Insets insets;
+ 		if (_ignoreGameSafeArea) {
+@@ -399,6 +413,23 @@ protected:
+ 			_activeArea.height = getHeight();
+ 		}
+ 		notifyActiveAreaChanged();
++		if (_activeArea.drawRect != oldDrawRect || _activeArea.width != oldWidth || _activeArea.height != oldHeight)
++			syncVirtualCursor();
++	}
++
++	// _cursorX/Y are drawable/window coordinates and remain stable across
++	// game/overlay switches. Only the cached virtual position changes.
++	void syncVirtualCursor() {
++		if (!g_system || !g_system->getEventManager() || _activeArea.width <= 0 ||
++			_activeArea.height <= 0 || _activeArea.drawRect.width() <= 0 || _activeArea.drawRect.height() <= 0)
++			return;
++		Common::EventManager *events = g_system->getEventManager();
++		const Common::Point old = events->getMousePos();
++		const Common::Point pos = convertWindowToVirtual(_cursorX, _cursorY);
++		events->syncMousePosition(pos);
++		if (old != pos)
++			debug("JOTOFix cursor space: drawable=%d,%d virtual=%d,%d -> %d,%d (%dx%d)",
++				_cursorX, _cursorY, old.x, old.y, pos.x, pos.y, _activeArea.width, _activeArea.height);
+ 	}
+ 
+ 	/**
+@@ -549,7 +580,7 @@ protected:
+ 	 * will be the overlay screen when the overlay is active, and the game
+ 	 * screen otherwise.
+ 	 */
+-	DisplayArea _activeArea;
++	DisplayArea _activeArea = {};
+ 
+ 	/**
+ 	 * Whether the screen must be redrawn on the next frame.
+diff --git a/common/events.h b/common/events.h
+index 7020802..48affc4 100644
+--- a/common/events.h
++++ b/common/events.h
+@@ -529,6 +529,10 @@ public:
+ 	/** Return the current mouse position. */
+ 	virtual Point getMousePos() const = 0;
+ 
++	// The graphics backend changed coordinate spaces without a mouse move.
++	// Keep the event manager's cached position in the new virtual space.
++	virtual void syncMousePosition(const Point &) {}
++
+ 	/**
+ 	 * Return a bitmask with the button states:
+ 	 * - bit 0: left button up=0, down=1
+diff --git a/engines/director/director.h b/engines/director/director.h
+index cc4ba22..cf40a9c 100644
+--- a/engines/director/director.h
++++ b/engines/director/director.h
+@@ -252,6 +252,10 @@ public:
+ 	int getMacTicks();
+ 	Common::Array<Common::Event> _injectedEvents;
+ 	bool _jotoAboutRequested = false;
++	// MapNavigator reports the actual displayed navigation node. The
++	// surrounding stage (scrnsz1.dxr) is not the player's location.
++	Common::String _jotoNavNode;
++	int _jotoNavNodeIndex = 0;
+ 
+ 	// game-quirks.cpp
+ 	bool lingoOpenWrapper(const char *target, Common::Platform platform, const Common::String &whichApplication, const Common::String &whichDocument);
+diff --git a/engines/director/joto-location.h b/engines/director/joto-location.h
+new file mode 100644
+index 0000000..0c32240
+--- /dev/null
++++ b/engines/director/joto-location.h
+@@ -0,0 +1,94 @@
++/* JOTOFix save-location labels. GPL-3.0-or-later. */
++#ifndef DIRECTOR_JOTO_LOCATION_H
++#define DIRECTOR_JOTO_LOCATION_H
++
++#include "common/str.h"
++
++namespace Director {
++namespace JotoLocation {
++
++inline bool digit(char ch) { return ch >= '0' && ch <= '9'; }
++
++inline Common::String movieStem(Common::String movie) {
++	uint start = 0;
++	for (uint i = 0; i < movie.size(); ++i)
++		if (movie[i] == '/' || movie[i] == '\\' || movie[i] == ':')
++			start = i + 1;
++	movie = movie.substr(start);
++	const uint dot = movie.rfind('.');
++	if (dot != Common::String::npos) movie = movie.substr(0, dot);
++	movie.toLowercase();
++	return movie;
++}
++
++inline int puzzleFromMovie(const Common::String &movie) {
++	const Common::String stem = movieStem(movie);
++	if (!stem.hasPrefix("stone_") || stem.size() < 7 || stem.size() > 8)
++		return 0;
++	int number = 0;
++	for (uint i = 6; i < stem.size(); ++i) {
++		if (!digit(stem[i])) return 0;
++		number = number * 10 + stem[i] - '0';
++	}
++	return number;
++}
++
++// The original shared cast's puzzle menu pairs these 24 titles with their
++// stone IDs. Use concise, descriptive French names, ASCII for portable
++// legacy FileIO filenames, and the original English names where possible.
++inline const char *puzzleTitle(int number, bool fr) {
++	switch (number) {
++	case 1:  return fr ? "Bond de la sauterelle" : "Leap of the Locust";
++	case 2:  return fr ? "Joyaux du ciel nocturne" : "Jewels of the Nightsky";
++	case 4:  return fr ? "Carres de Ganj Dareh" : "Squares of Ganj Dareh";
++	case 6:  return fr ? "Valeurs deductives" : "Deductive Values";
++	case 7:  return fr ? "Labyrinthe" : "Maze";
++	case 8:  return "Navigation";
++	case 9:  return fr ? "Partitions du Kurdistan" : "Partitions of Kurdistan";
++	case 11: return "Chatospin";
++	case 12: return fr ? "Runes de Tureng" : "Runes of Tureng";
++	case 14: return fr ? "Pentablocs" : "Pentablocks";
++	case 15: return fr ? "Six cabochons" : "Six Caboch to Cross";
++	case 16: return fr ? "Suite de tablettes" : "Tablet Sequence";
++	case 17: return "Volumes";
++	case 18: return fr ? "Similitudes" : "Connections";
++	case 19: return fr ? "Chevaux d'Asvah" : "Horses of Asvah";
++	case 20: return fr ? "Taquin" : "Slider";
++	case 21: return fr ? "Assemblage recto verso" : "Interlocking 2-Side";
++	case 22: return "Saqqara";
++	case 24: return fr ? "Roues" : "Spinner";
++	case 25: return fr ? "Correspondances" : "Multi-Matching";
++	case 27: return fr ? "Tiges de commande" : "Control Rods";
++	case 28: return "Solitaire";
++	case 29: return fr ? "Scarabee" : "Beetle Moves";
++	case 30: return fr ? "Semis" : "Sowing Seeds";
++	default: return nullptr;
++	}
++}
++
++inline Common::String titleForNode(Common::String node, int index, bool fr) {
++	node.toUppercase();
++	// The map names use Pxx for puzzle locations, e.g. P09M, P16M2.
++	// A and W are the altar and well rooms (A3FI, W9D6B, etc.).
++	if (node.size() >= 2 && digit(node[1])) {
++		if (node[0] == 'P' && node.size() >= 3 && digit(node[2])) {
++			const int number = (node[1] - '0') * 10 + node[2] - '0';
++			if (const char *title = puzzleTitle(number, fr))
++				return title;
++			return Common::String::format("%s %d", fr ? "Galerie des enigmes" : "Puzzle gallery", number);
++		}
++		if (node[0] == 'A')
++			return fr ? "Salle de l'autel" : "Altar room";
++		if (node[0] == 'W')
++			return fr ? "Salle du puits" : "Well room";
++	}
++	// Avoid exposing technical script/movie names when the location does
++	// not have a known title. A node number still distinguishes locations.
++	if (index > 0)
++		return Common::String::format("Exploration %d", index);
++	return "Exploration";
++}
++
++} // namespace JotoLocation
++} // namespace Director
++#endif
+diff --git a/engines/director/joto-save-dialog.h b/engines/director/joto-save-dialog.h
+index 54797b4..7b82060 100644
+--- a/engines/director/joto-save-dialog.h
++++ b/engines/director/joto-save-dialog.h
+@@ -44,43 +44,6 @@ class JotoSaveDialog : private Joto::Overlay {
+ 
+ 	static bool digit(char ch) { return ch >= '0' && ch <= '9'; }
+ 
+-	// The movie archive supplies the puzzle identifier, including in
+-	// localized editions. Do not guess titles for unidentified puzzles.
+-	static Common::String levelName(Common::String movie, bool fr) {
+-		uint start = 0;
+-		for (uint i = 0; i < movie.size(); ++i)
+-			if (movie[i] == '/' || movie[i] == '\\' || movie[i] == ':')
+-				start = i + 1;
+-		movie = movie.substr(start);
+-		const uint dot = movie.rfind('.');
+-		if (dot != Common::String::npos) movie = movie.substr(0, dot);
+-		movie.toLowercase();
+-		if (movie == "navigate" || movie == "navload")
+-			return "Navigation";
+-		if (movie == "stone_29")
+-			return fr ? "Scarabee" : "Beetle";
+-		if (movie.hasPrefix("stone_") && movie.size() > 6) {
+-			bool numbered = true;
+-			for (uint i = 6; i < movie.size(); ++i)
+-				if (!digit(movie[i])) numbered = false;
+-			if (numbered)
+-				return Common::String(fr ? "Enigme_" : "Puzzle_") + movie.substr(6, 6);
+-		}
+-		// Keep names portable, short and ASCII-only for the legacy FileIO XObject.
+-		Common::String name;
+-		for (uint i = 0; i < movie.size() && name.size() < 12; ++i) {
+-			const char ch = movie[i];
+-			if ((ch >= 'a' && ch <= 'z') || digit(ch))
+-				name += ch;
+-			else if (!name.empty() && name.lastChar() != '_')
+-				name += '_';
+-		}
+-		if (!name.empty() && name.lastChar() == '_') name.deleteLastChar();
+-		if (name.empty()) return fr ? "Partie" : "Game";
+-		if (name[0] >= 'a' && name[0] <= 'z') name.setChar(name[0] - 'a' + 'A', 0);
+-		return name;
+-	}
+-
+ 	// Extract the fixed-width local timestamp in our generated filenames;
+ 	// older user-named saves are kept and sorted alphabetically afterwards.
+ 	static Common::String timestamp(const Common::String &file) {
+@@ -331,9 +294,9 @@ class JotoSaveDialog : private Joto::Overlay {
+ 
+ public:
+ 	JotoSaveDialog(bool save, bool french, const Common::String &prefix, const Common::String &suffix,
+-			const Common::String &mask, const Common::String &movie, bool saveAs)
++			const Common::String &mask, const Common::String &level, bool saveAs)
+ 		: _save(save), _fr(french), _saveAs(save && saveAs), _prefix(prefix), _suffix(suffix),
+-		  _mask(mask), _level(levelName(movie, french)) {
++		  _mask(mask), _level(level.empty() ? (french ? "Partie" : "Game") : level) {
+ 		refreshFiles();
+ 		if (_saveAs) prepareNew();
+ 	}
+diff --git a/engines/director/lingo/xlibs/m/mapnavigatorxobj.cpp b/engines/director/lingo/xlibs/m/mapnavigatorxobj.cpp
+index cac5142..403891e 100644
+--- a/engines/director/lingo/xlibs/m/mapnavigatorxobj.cpp
++++ b/engines/director/lingo/xlibs/m/mapnavigatorxobj.cpp
+@@ -139,6 +139,18 @@ void mapnav_initialize_hidden_flags(MapNavigatorXObject *me) {
+ }
+ 
+ 
++static void noteJotoNavigationNode(MapNavigatorXObject *map, int index) {
++	if (Common::String(g_director->getGameId()) != "jewels1" ||
++		index < 0 || (uint)index >= map->_nodes.size())
++		return;
++	const Common::String &name = map->_nodes[index].name;
++	if (g_director->_jotoNavNodeIndex == index + 1 && g_director->_jotoNavNode == name)
++		return;
++	g_director->_jotoNavNode = name;
++	g_director->_jotoNavNodeIndex = index + 1;
++	debug("JOTOFix location: node=%d name=%s", index + 1, name.c_str());
++}
++
+ void MapNavigatorXObj::m_new(int nargs) {
+ 	MapNavigatorXObject *me = static_cast<MapNavigatorXObject *>(g_lingo->_state->me.u.obj);
+ 
+@@ -159,6 +171,10 @@ void MapNavigatorXObj::m_new(int nargs) {
+ 	Common::MemoryReadStream in(data, file.size(), DisposeAfterUse::YES);
+ 
+ 
++	if (Common::String(g_director->getGameId()) == "jewels1") {
++		g_director->_jotoNavNode.clear();
++		g_director->_jotoNavNodeIndex = 0;
++	}
+ 	me->_nodeCount = in.readUint16BE();
+ 	me->_hotspotCount = in.readUint16BE();
+ 	me->_firstNodeIndex = in.readUint16BE();
+@@ -312,6 +328,7 @@ void MapNavigatorXObj::m_getBackgroundPicture(int nargs) {
+ 
+ 	if (nodeIndex >= 0 && nodeIndex < me->_nodeCount) {
+ 		result = me->_nodes[nodeIndex].background_picture;
++		noteJotoNavigationNode(me, nodeIndex);
+ 	} else {
+ 		warning("MapNavigatorXObj::m_getBackgroundPicture: Invalid node index %d", nodeIndex);
+ 	}
+@@ -395,6 +412,7 @@ void MapNavigatorXObj::m_pointInside(int nargs) {
+ 		return;
+ 	}
+ 
++	noteJotoNavigationNode(me, nodeIndex);
+ 	Common::Rect rect(me->_nodes[nodeIndex].hotspots[hotspotIndex].top, me->_nodes[nodeIndex].hotspots[hotspotIndex].left,
+ 			me->_nodes[nodeIndex].hotspots[hotspotIndex].bottom,
+ 			me->_nodes[nodeIndex].hotspots[hotspotIndex].right);
+diff --git a/engines/director/util.cpp b/engines/director/util.cpp
+index 506a8cb..bd6108d 100644
+--- a/engines/director/util.cpp
++++ b/engines/director/util.cpp
+@@ -34,10 +34,13 @@
+ #include "director/types.h"
+ #include "graphics/macgui/macwindowmanager.h"
+ #include "director/joto-save-dialog.h"
++#include "director/joto-location.h"
+ 
+ #include "director/director.h"
+ #include "director/archive.h"
+ #include "director/movie.h"
++#include "director/window.h"
++#include "graphics/macgui/macwindow.h"
+ #include "director/lingo/lingo.h"
+ 
+ namespace Director {
+@@ -994,6 +997,35 @@ Common::Path findAudioPath(const Common::String &path, bool currentFolder, bool
+ 	return result;
+ }
+ 
++static Common::String jotoMovieName(Movie *movie) {
++	if (!movie) return Common::String();
++	return movie->getArchive() ? movie->getArchive()->getFileName() : movie->getMacName();
++}
++
++static Common::String jotoSaveLocation(bool fr) {
++	const Common::String movie = jotoMovieName(g_director->getCurrentMovie());
++	int puzzle = JotoLocation::puzzleFromMovie(movie);
++	// The layout movie (scrnsz1.dxr) owns the game menu. If a puzzle
++	// is running in a visible Movie-In-A-Window, identify that instead.
++	if (!JotoLocation::puzzleTitle(puzzle, fr)) {
++		for (Window *window : *g_director->getWindowList()) {
++			if (!window || !window->getMacWindow() || !window->getMacWindow()->isVisible())
++				continue;
++			const int candidate = JotoLocation::puzzleFromMovie(jotoMovieName(window->getCurrentMovie()));
++			if (JotoLocation::puzzleTitle(candidate, fr)) {
++				puzzle = candidate;
++				break;
++			}
++		}
++	}
++	const char *title = JotoLocation::puzzleTitle(puzzle, fr);
++	Common::String location = title ? Common::String(title) : JotoLocation::titleForNode(
++		g_director->_jotoNavNode, g_director->_jotoNavNodeIndex, fr);
++	debug("JOTOFix save location: movie=%s puzzle=%d node=%d name=%s label=%s",
++		movie.c_str(), puzzle, g_director->_jotoNavNodeIndex, g_director->_jotoNavNode.c_str(), location.c_str());
++	return location;
++}
++
+ Common::String getFileNameFromModal(bool save, const Common::String &suggested, const Common::String &title, const char *ext) {
+ 	Common::String prefix = savePrefix();
+ 	Common::String mask = prefix + "*";
+@@ -1026,13 +1058,10 @@ Common::String getFileNameFromModal(bool save, const Common::String &suggested,
+ 			}
+ 		}
+ 	}
+-	Movie *movie = g_director->getCurrentMovie();
+-	Common::String location = movie ? movie->getMacName() : Common::String();
+-	if (movie && movie->getArchive())
+-		location = movie->getArchive()->getFileName();
++	const bool french = g_director->getLanguage() == Common::FR_FRA;
++	const Common::String location = save ? jotoSaveLocation(french) : Common::String();
+ 	(void)suggested;
+-	JotoSaveDialog browser(save, g_director->getLanguage() == Common::FR_FRA,
+-		prefix, suffix, mask, location, saveAs);
++	JotoSaveDialog browser(save, french, prefix, suffix, mask, location, saveAs);
+ 	return browser.run();
+ }
+ 
+diff --git a/graphics/joto-overlay.h b/graphics/joto-overlay.h
+index 6c7af05..766d3ae 100644
+--- a/graphics/joto-overlay.h
++++ b/graphics/joto-overlay.h
+@@ -119,6 +119,7 @@ protected:
+ 	void resetFrame() {
+ 		_frame.free();
+ 		_background.free();
++		_pointer = g_system->getEventManager()->getMousePos();
+ 		g_system->clearOverlay();
+ 		const Graphics::PixelFormat fmt = g_system->getOverlayFormat();
+ 		const int w = g_system->getOverlayWidth(), h = g_system->getOverlayHeight();
+@@ -260,6 +261,9 @@ protected:
+ 			// A second JOTOFix modal can open from an OS quit event.
+ 			// Rebuild the parent from the game frame, not the child overlay.
+ 			_previous->resetFrame();
++			_previous->_pointer = _pointer;
++			_previous->pointerReset();
++			_previous->_pointerMode = _pointerMode;
+ 			_previous->_dirty = true;
+ 			_previous->draw();
+ 		} else {

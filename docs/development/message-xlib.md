@@ -54,3 +54,51 @@ not be modified by the diagnostic itself; avoid overwriting them in the game.
 - A single b_do warning occurred around loading. The original loader also passes its end-of-file marker to do(); this is a plausible explanation, not a proven diagnosis. Do not change the Lingo compiler merely to suppress this warning.
 
 - Subsequent user confirmation: saved progression is restored correctly on Linux. The affirmative Message branch remains unconfirmed separately.
+
+
+## Current player-build regression test (builds 46 and 47)
+
+The commands in the initial investigation above refer to the old separate
+engine layout. Normal gameplay now uses the single integrated executable.
+
+Use Linux build 47 natively and Windows build 46 on Windows 11 (a Wine
+test is useful but does not replace native Windows validation). The
+supplied logs confirm a negative Message response and a clean exit on
+both builds, but do not establish the affirmative response or restoration.
+
+1. Back up the existing saves/ directory with the game closed.
+2. Launch JOTOFix with logging enabled: `./JOTOFix --log` on Linux,
+   or `.\JOTOFix.exe --log` in Windows PowerShell.
+3. Load an existing save or start a game. Make an observable change in
+   progression (for example solve an accessible puzzle).
+4. Quit using the game menu; answer Yes to the save question and use
+   a new test save name. Do not overwrite an existing personal save.
+   Confirm that the new save was created and the runtime closes cleanly.
+5. Copy JOTOFix.log to a separate file before relaunching, because a
+   new diagnostic session replaces it.
+6. Relaunch with logging; load the test save and verify that the
+   actual progression established in step 3 is restored.
+7. Quit with No, confirm the clean exit and retain the second log.
+
+Record evidence separately for each platform: positive response
+`Message.mYesOrNo: dialog=128 answer=1`, created save, observed
+progression after reload, negative response 0 on the final quit, and
+process exit status 0. The log cannot prove the visual progression was
+restored by itself; that requires the tester's confirmation. Do not
+distribute the original game data or personal save files.
+
+### Native Windows follow-up (2026-12-19)
+
+For build 46, the tester reported all requested checks working,
+including affirmative save and restoring actual progression. The supplied
+final-session log JOTOFix(20261219-144710).log records Message answer 0
+and clean exit code 0; the affirmative session log was not supplied.
+The corresponding affirmative save/reload regression on Linux build 47
+remains to be confirmed separately.
+
+### Native Linux follow-up
+
+The tester confirmed that the affirmative save and restoration of actual
+progression had already succeeded on build 47. As with the Windows report,
+the positive path is user-confirmed rather than independently evidenced by
+the final-session log. Both platform regression checks are accepted.

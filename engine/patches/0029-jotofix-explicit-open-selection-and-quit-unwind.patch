@@ -1,0 +1,272 @@
+diff --git a/engines/director/joto-save-dialog.h b/engines/director/joto-save-dialog.h
+index 7b82060..81c67c9 100644
+--- a/engines/director/joto-save-dialog.h
++++ b/engines/director/joto-save-dialog.h
+@@ -15,12 +15,14 @@ namespace Director {
+ 
+ class JotoSaveDialog : private Joto::Overlay {
+ 	enum Mode { List, NewSave, Replace, Delete, DeleteFailed };
++	enum ListFocus { Rows, CancelButton, DeleteButton, SubmitButton };
+ 	enum { Visible = 7 };
+ 	const bool _save, _fr, _saveAs;
+ 	const Common::String _prefix, _suffix, _mask, _level;
+ 	Common::StringArray _files;
+ 	Common::String _pending, _result;
+ 	Mode _mode = List;
++	ListFocus _listFocus = Rows;
+ 	int _selected = 0, _top = 0, _confirm = 0;
+ 	bool _done = false, _mouseDown = false;
+ 
+@@ -72,9 +74,10 @@ class JotoSaveDialog : private Joto::Overlay {
+ 			if (ad != bd) return bd < ad;
+ 			return a < b;
+ 		});
+-		_selected = CLIP(_selected, 0, MAX(0, count() - 1));
++		_selected = _save ? CLIP(_selected, 0, MAX(0, count() - 1)) :
++			CLIP(_selected, -1, count() - 1);
+ 		_top = CLIP(_top, 0, MAX(0, count() - Visible));
+-		if (_selected < _top) _top = _selected;
++		if (_selected >= 0 && _selected < _top) _top = _selected;
+ 		if (_selected >= _top + Visible) _top = _selected - Visible + 1;
+ 	}
+ 
+@@ -120,13 +123,13 @@ class JotoSaveDialog : private Joto::Overlay {
+ 				button(listRect(row), (i == _selected ? ">   " : "    ") + label, i == _selected, false, false);
+ 			}
+ 			if (!count()) text(tr("No saved games yet", "Aucune sauvegarde"), 48, listTop() + 7, 384, true);
+-			if (count() > Visible) text(Common::String::format("%d / %d", _selected + 1, count()), 340, listTop() - 25, 92, true);
+-			button(cancelRect(), tr("Cancel", "Annuler"), false, true);
++			if (count() > Visible) text(Common::String::format("%d - %d / %d", _top + 1, CLIP(_top + Visible, 0, count()), count()), 310, listTop() - 25, 122, true);
++			button(cancelRect(), tr("Cancel", "Annuler"), !_save && !_pointerMode && _listFocus == CancelButton, true);
+ 			if (existingSelected()) {
+-				button(deleteRect(), tr("Delete", "Supprimer"), false, true);
+-				text(tr("Square (PS) / X (Xbox): Delete", "Carre (PS) / X (Xbox) : Supprimer"), 48, actionsY() + 38, 384, true);
++				button(deleteRect(), tr("Delete", "Supprimer"), !_save && !_pointerMode && _listFocus == DeleteButton, true);
+ 			}
+-			if (count()) button(submitRect(), title, false, true);
++			if (_save ? count() > 0 : existingSelected())
++				button(submitRect(), title, !_save && !_pointerMode && _listFocus == SubmitButton, true);
+ 		} else if (_mode == DeleteFailed) {
+ 			text(tr("Unable to delete", "Suppression impossible"), 25, 115, 430, true, 2);
+ 			text(displayName(_pending), 48, 174, 384, true);
+@@ -146,7 +149,7 @@ class JotoSaveDialog : private Joto::Overlay {
+ 	}
+ 
+ 	void back() {
+-		if (_mode != List && !_saveAs) _mode = List;
++		if (_mode != List && !_saveAs) { _mode = List; _listFocus = Rows; }
+ 		else _done = true;
+ 		_dirty = true;
+ 	}
+@@ -177,6 +180,7 @@ class JotoSaveDialog : private Joto::Overlay {
+ 		const Common::String file = existing(_pending);
+ 		const bool ok = !file.empty() && g_system->getSavefileManager()->removeSavefile(file);
+ 		debug("JOTOFix saves: delete %s result=%d", _pending.c_str(), (int)ok);
++		if (!_save && ok) { _selected = -1; _listFocus = Rows; }
+ 		refreshFiles();
+ 		_mode = ok ? List : DeleteFailed;
+ 		_confirm = 0;
+@@ -210,8 +214,34 @@ class JotoSaveDialog : private Joto::Overlay {
+ 		_dirty = true;
+ 	}
+ 
++	// Opening is always a two-step operation: select a row, then activate
++	// an action button. Keyboard/d-pad users can focus the action buttons
++	// with left/right and return to the rows with up/down.
++	void activateFocused() {
++		if (_mode == List && !_save) {
++			if (_listFocus == CancelButton) back();
++			else if (_listFocus == DeleteButton) prepareDelete();
++			else if (_listFocus == SubmitButton) activate();
++		} else activate();
++	}
++
+ 	void move(int x, int y) {
+-		if (_mode == List && count()) {
++		if (_mode == List && !_save) {
++			if (y && count()) {
++				if (_listFocus != Rows) {
++					_listFocus = Rows;
++					if (_selected < 0) _selected = _top;
++				} else {
++					_selected = _selected < 0 ? _top : CLIP(_selected + y, 0, count() - 1);
++				}
++				if (_selected < _top) _top = _selected;
++				if (_selected >= _top + Visible) _top = _selected - Visible + 1;
++			} else if (x) {
++				if (!existingSelected()) _listFocus = CancelButton;
++				else if (_listFocus == Rows) _listFocus = x < 0 ? CancelButton : SubmitButton;
++				else _listFocus = (ListFocus)CLIP((int)_listFocus + x, (int)CancelButton, (int)SubmitButton);
++			} else if (!count()) _listFocus = CancelButton;
++		} else if (_mode == List && count()) {
+ 			_selected = CLIP(_selected + (y ? y : x), 0, count() - 1);
+ 			if (_selected < _top) _top = _selected;
+ 			if (_selected >= _top + Visible) _top = _selected - Visible + 1;
+@@ -231,7 +261,7 @@ class JotoSaveDialog : private Joto::Overlay {
+ 		case Common::KEYCODE_LEFT: move(-1, 0); break;
+ 		case Common::KEYCODE_RIGHT: move(1, 0); break;
+ 		case Common::KEYCODE_RETURN:
+-		case Common::KEYCODE_KP_ENTER: if (!ev.kbdRepeat) activate(); break;
++		case Common::KEYCODE_KP_ENTER: if (!ev.kbdRepeat) activateFocused(); break;
+ 		case Common::KEYCODE_ESCAPE: if (!ev.kbdRepeat) back(); break;
+ 		case Common::KEYCODE_DELETE: if (!ev.kbdRepeat) prepareDelete(); break;
+ 		default: break;
+@@ -249,9 +279,8 @@ class JotoSaveDialog : private Joto::Overlay {
+ 		case Common::JOYSTICK_BUTTON_DPAD_DOWN: move(0, 1); break;
+ 		case Common::JOYSTICK_BUTTON_DPAD_LEFT: move(-1, 0); break;
+ 		case Common::JOYSTICK_BUTTON_DPAD_RIGHT: move(1, 0); break;
+-		case Common::JOYSTICK_BUTTON_A: if (_pointerMode) click(_pointer); else activate(); break;
++		case Common::JOYSTICK_BUTTON_A: if (_pointerMode) click(_pointer); else activateFocused(); break;
+ 		case Common::JOYSTICK_BUTTON_B: back(); break;
+-		case Common::JOYSTICK_BUTTON_X: prepareDelete(); break;
+ 		default: break;
+ 		}
+ 	}
+@@ -263,7 +292,7 @@ class JotoSaveDialog : private Joto::Overlay {
+ 	}
+ 
+ 	void hover() {
+-		if (!_pointerMode || _mode != List) return;
++		if (!_save || !_pointerMode || _mode != List) return;
+ 		Common::Point p = _pointer;
+ 		if (!mapPoint(p)) return;
+ 		const int row = rowAt(p);
+@@ -282,7 +311,9 @@ class JotoSaveDialog : private Joto::Overlay {
+ 			const int row = rowAt(p);
+ 			if (row >= 0) {
+ 				_selected = row;
+-				activate(); // Cross (or a real click) opens a selected save directly.
++				_listFocus = Rows;
++				_dirty = true;
++				if (_save) activate(); // Open rows only select; the Open button submits.
+ 			}
+ 		} else if (_mode == DeleteFailed) {
+ 			if (confirmRect(1).contains(p)) back();
+@@ -297,13 +328,17 @@ public:
+ 			const Common::String &mask, const Common::String &level, bool saveAs)
+ 		: _save(save), _fr(french), _saveAs(save && saveAs), _prefix(prefix), _suffix(suffix),
+ 		  _mask(mask), _level(level.empty() ? (french ? "Partie" : "Game") : level) {
++		if (!_save) _selected = -1;
+ 		refreshFiles();
+ 		if (_saveAs) prepareNew();
+ 	}
+ 
+ 	Common::String run() {
+ 		Common::EventManager *events = g_system->getEventManager();
++		if (events->shouldQuit() || events->shouldReturnToLauncher())
++			return Common::String();
+ 		begin();
++		if (!_save) _pointerMode = true; // Cross clicks the existing pointer from the start.
+ 		while (!_done && !events->shouldQuit() && !events->shouldReturnToLauncher()) {
+ 			if (_dirty) draw();
+ 			Common::Event ev;
+@@ -311,16 +346,29 @@ public:
+ 				switch (ev.type) {
+ 				case Common::EVENT_KEYDOWN: keyboard(ev); break;
+ 				case Common::EVENT_JOYBUTTON_DOWN: joystick(ev.joystick.button); break;
+-				case Common::EVENT_JOYAXIS_MOTION: pointerAxis(ev.joystick.axis, ev.joystick.position); break;
+-				case Common::EVENT_MOUSEMOVE: pointerMove(ev.mouse); hover(); break;
++				case Common::EVENT_JOYAXIS_MOTION:
++					pointerAxis(ev.joystick.axis, ev.joystick.position);
++					if (!_save && _pointerMode) _dirty = true;
++					break;
++				case Common::EVENT_MOUSEMOVE:
++					pointerMove(ev.mouse);
++					if (!_save && !_pointerMode) { _pointerMode = true; _dirty = true; }
++					hover();
++					break;
+ 				case Common::EVENT_LBUTTONDOWN: _mouseDown = true; break;
+ 				case Common::EVENT_LBUTTONUP: if (_mouseDown) click(ev.mouse); _mouseDown = false; break;
+ 				case Common::EVENT_RBUTTONDOWN: back(); break;
+-				case Common::EVENT_WHEELUP: if (_mode == List) { _pointerMode = false; move(0, -1); } break;
+-				case Common::EVENT_WHEELDOWN: if (_mode == List) { _pointerMode = false; move(0, 1); } break;
++				case Common::EVENT_WHEELUP:
++				case Common::EVENT_WHEELDOWN:
++					if (_mode == List) {
++						const int direction = ev.type == Common::EVENT_WHEELUP ? -1 : 1;
++						if (_save) { _pointerMode = false; move(0, direction); }
++						else { _top = CLIP(_top + direction, 0, MAX(0, count() - Visible)); _dirty = true; }
++					}
++					break;
+ 				case Common::EVENT_SCREEN_CHANGED: resetFrame(); _dirty = true; break;
+ 				case Common::EVENT_FOCUS_LOST:
+-				case Common::EVENT_INPUT_CHANGED: _mouseDown = false; pointerReset(); _pointerMode = false; break;
++				case Common::EVENT_INPUT_CHANGED: _mouseDown = false; pointerReset(); _pointerMode = !_save && _mode == List; _dirty = true; break;
+ 				case Common::EVENT_QUIT:
+ 				case Common::EVENT_RETURN_TO_LAUNCHER: _done = true; break;
+ 				default: break;
+diff --git a/engines/director/lingo/lingo.cpp b/engines/director/lingo/lingo.cpp
+index 1b9a8e0..6d0ce44 100644
+--- a/engines/director/lingo/lingo.cpp
++++ b/engines/director/lingo/lingo.cpp
+@@ -648,8 +648,15 @@ bool Lingo::execute(int targetFrame) {
+ 	} executionScope(_executionDepth);
+ 	uint localCounter = 0;
+ 	uint lastUpdate = 0;
+-
+-	while (!_abort && !_freezeState && !_playDone && _state->script && (*_state->script)[_state->pc] != STOP) {
++	Common::EventManager *events = g_system->getEventManager();
++	const auto exitRequested = [events]() {
++		return events->shouldQuit() || events->shouldReturnToLauncher();
++	};
++
++	// A modal XObject may consume the quit event while executing a Lingo
++	// handler. Return to the engine instead of letting that script retry
++	// an interrupted dialog forever before the outer frame loop can exit.
++	while (!exitRequested() && !_abort && !_freezeState && !_playDone && _state->script && (*_state->script)[_state->pc] != STOP) {
+ 		if (targetFrame != -1 && (int)_state->callstack.size() == targetFrame)
+ 			break;
+ 
+@@ -675,6 +682,8 @@ bool Lingo::execute(int targetFrame) {
+ 		// process events every so often
+ 		if (localCounter > 0 && localCounter % 100 == 0) {
+ 			_vm->processSysEvents();
++			if (exitRequested())
++				break;
+ 			// Also process update widgets!
+ 			Movie *movie = g_director->getCurrentMovie();
+ 			Score *score = movie->getScore();
+@@ -688,6 +697,8 @@ bool Lingo::execute(int targetFrame) {
+ 			}
+ 		}
+ 
++		if (exitRequested())
++			break;
+ 		uint current = _state->pc;
+ 
+ 		if (debugChannelSet(5, kDebugLingoExec))
+@@ -714,6 +725,8 @@ bool Lingo::execute(int targetFrame) {
+ 
+ 		_state->pc++;
+ 		(*((*_state->script)[_state->pc - 1]))();
++		if (exitRequested())
++			break;
+ 
+ 		if (debugChannelSet(5, kDebugLingoExec))
+ 			printStack("Stack after: ", current);
+@@ -750,6 +763,12 @@ bool Lingo::execute(int targetFrame) {
+ 		}
+ 	}
+ 
++	if (exitRequested()) {
++		if (!_state->callstack.empty())
++			debug("JOTOFix quit: unwinding active Lingo handler");
++		_abort = true;
++		_freezeState = _freezePlay = _playDone = false;
++	}
+ 	bool result = !_freezeState;
+ 	if (_freezePlay) {
+ 		debugC(5, kDebugLingoExec, "Lingo::execute(): Called play, pausing execution to the play buffer");
+diff --git a/graphics/joto-message.h b/graphics/joto-message.h
+index 16c3523..02746f8 100644
+--- a/graphics/joto-message.h
++++ b/graphics/joto-message.h
+@@ -142,6 +142,8 @@ public:
+ 
+ 	int run() {
+ 		Common::EventManager *events = g_system->getEventManager();
++		if (events->shouldQuit() || events->shouldReturnToLauncher())
++			return Interrupted; // Do not open a new modal during shutdown.
+ 		begin();
+ 		layout();
+ 		while (!_closed && !events->shouldQuit() && !events->shouldReturnToLauncher()) {

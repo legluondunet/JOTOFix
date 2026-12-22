@@ -1,0 +1,125 @@
+diff --git a/backends/platform/sdl/win32/win32.cpp b/backends/platform/sdl/win32/win32.cpp
+index 3391d65..a1d57dd 100644
+--- a/backends/platform/sdl/win32/win32.cpp
++++ b/backends/platform/sdl/win32/win32.cpp
+@@ -79,6 +79,56 @@ Common::Path systemFontPath() {
+ 	}
+ 	return Common::Path();
+ }
++
++#ifdef USE_FREETYPE2
++// Use the actual realized Windows UI face, including Wine font substitutions.
++// This does not depend on a particular filename or copy any font to disk.
++static Common::SeekableReadStream *readGuiFont(HDC dc, HGDIOBJ font, Common::String &face) {
++	if (!font) return nullptr;
++	HGDIOBJ previous = SelectObject(dc, font);
++	if (!previous || previous == HGDI_ERROR) return nullptr;
++
++	byte *data = nullptr;
++	const DWORD size = GetFontData(dc, 0, 0, nullptr, 0);
++	// GetFontData is only supported for outline fonts. Bound the allocation.
++	if (size != GDI_ERROR && size > 0 && size <= 64U * 1024U * 1024U) {
++		data = static_cast<byte *>(malloc(size));
++		if (data && GetFontData(dc, 0, 0, data, size) != size) {
++			free(data);
++			data = nullptr;
++		}
++	}
++	if (data) {
++		TCHAR name[LF_FACESIZE] = {};
++		if (GetTextFace(dc, LF_FACESIZE, name) > 0)
++			face = Win32::tcharToString(name);
++		else
++			face = "Windows UI font";
++	}
++	SelectObject(dc, previous);
++	return data ? new Common::MemoryReadStream(data, size, DisposeAfterUse::YES) : nullptr;
++}
++
++Common::SeekableReadStream *systemFontStream(Common::String &face) {
++	HDC dc = CreateCompatibleDC(nullptr);
++	if (!dc) return nullptr;
++
++	NONCLIENTMETRICS metrics = {};
++	metrics.cbSize = sizeof(metrics);
++	HFONT messageFont = nullptr;
++	if (SystemParametersInfo(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0))
++		messageFont = CreateFontIndirect(&metrics.lfMessageFont);
++
++	Common::SeekableReadStream *stream = readGuiFont(dc, messageFont, face);
++	if (messageFont)
++		DeleteObject(messageFont);
++	if (!stream)
++		stream = readGuiFont(dc, GetStockObject(DEFAULT_GUI_FONT), face);
++	DeleteDC(dc);
++	return stream;
++}
++#endif
++
+ }
+ 
+ OSystem_Win32::OSystem_Win32() :
+diff --git a/graphics/joto-overlay.h b/graphics/joto-overlay.h
+index 2711e74..6c7af05 100644
+--- a/graphics/joto-overlay.h
++++ b/graphics/joto-overlay.h
+@@ -199,13 +199,28 @@ protected:
+ #ifdef USE_FREETYPE2
+ 		if (!_bodyFont) {
+ 			const Common::Path path = systemFontPath();
++			Common::String description = path.toString(Common::Path::kNativeSeparator);
+ 			_bodyFont = loadSystemFont(path, 14);
+ 			_headingFont = loadSystemFont(path, 26);
++#ifdef WIN32
++			if (!_bodyFont || !_headingFont) {
++				delete _bodyFont; delete _headingFont;
++				Common::String bodyFace, headingFace;
++				_bodyFont = loadSystemFont(systemFontStream(bodyFace), 14);
++				_headingFont = _bodyFont ? loadSystemFont(systemFontStream(headingFace), 26) : nullptr;
++				if (_bodyFont && _headingFont && bodyFace == headingFace)
++					description = Common::String::format("system GDI (%s)", bodyFace.c_str());
++				else {
++					delete _bodyFont; delete _headingFont;
++					_bodyFont = _headingFont = nullptr;
++				}
++			}
++#endif
+ 			if (!_bodyFont || !_headingFont) {
+ 				delete _bodyFont; delete _headingFont;
+ 				_bodyFont = _headingFont = nullptr;
+ 			}
+-			debug("JOTOFix UI font: %s", _bodyFont ? path.toString(Common::Path::kNativeSeparator).c_str() : "builtin fallback");
++			debug("JOTOFix UI font: %s", _bodyFont ? description.c_str() : "builtin fallback");
+ 		}
+ #endif
+ 		_previous = active();
+diff --git a/graphics/joto-ui-font.h b/graphics/joto-ui-font.h
+index bf8781d..b12279c 100644
+--- a/graphics/joto-ui-font.h
++++ b/graphics/joto-ui-font.h
+@@ -15,9 +15,11 @@ Common::Path systemFontPath();
+ 
+ // Reuse Director's existing FreeType rasterizer, while opening only an OS file.
+ #ifdef USE_FREETYPE2
+-inline Graphics::Font *loadSystemFont(const Common::Path &path, int size) {
+-	if (path.empty()) return nullptr;
+-	Common::SeekableReadStream *stream = Common::FSNode(path).createReadStream();
++#ifdef WIN32
++// GDI can return the system-selected face even when Wine redirects its file.
++Common::SeekableReadStream *systemFontStream(Common::String &face);
++#endif
++inline Graphics::Font *loadSystemFont(Common::SeekableReadStream *stream, int size) {
+ 	if (!stream) return nullptr;
+ 	Graphics::Font *font = Graphics::loadTTFFont(stream, DisposeAfterUse::YES,
+ 		size, Graphics::kTTFSizeModeCell);
+@@ -33,6 +35,10 @@ inline Graphics::Font *loadSystemFont(const Common::Path &path, int size) {
+ 	}
+ 	return font;
+ }
++
++inline Graphics::Font *loadSystemFont(const Common::Path &path, int size) {
++	return path.empty() ? nullptr : loadSystemFont(Common::FSNode(path).createReadStream(), size);
++}
+ #endif
+ }
+ #endif

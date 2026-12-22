@@ -1,0 +1,215 @@
+diff --git a/engines/director/director.cpp b/engines/director/director.cpp
+index 034fee0..5d42901 100644
+--- a/engines/director/director.cpp
++++ b/engines/director/director.cpp
+@@ -27,6 +27,7 @@
+ #include "common/tokenizer.h"
+ 
+ #include "graphics/macgui/macwindowmanager.h"
++#include "graphics/cursorman.h"
+ #include "graphics/wincursor.h"
+ #include "graphics/joto-language.h"
+ 
+@@ -304,6 +305,8 @@ Common::Error DirectorEngine::run() {
+ 	}
+ 
+ 	_wm = new Graphics::MacWindowManager(_wmMode, &_director3QuickDrawPatterns, getLanguage(), _pixelformat);
++	// Retain the runtime cursor even before the first score draws its own.
++	CursorMan.rememberJotoCursor();
+ 	_wm->setEngine(this);
+ 
+ 	gameQuirks(_gameDescription->desc.gameId, _gameDescription->desc.platform);
+diff --git a/engines/director/lingo/lingo-the.cpp b/engines/director/lingo/lingo-the.cpp
+index 1ec9162..fbfb48b 100644
+--- a/engines/director/lingo/lingo-the.cpp
++++ b/engines/director/lingo/lingo-the.cpp
+@@ -2607,7 +2607,15 @@ void Lingo::getObjectProp(Datum &obj, Common::String &propName) {
+ 				// Cast member ID is within range (i.e. less than max)
+ 				// In real Director, accessing -any- of the properties will
+ 				// be allowed, but return garbage.
+-				warning("Lingo::getObjectProp(): %s not found, but within cast ID range", id.asString().c_str());
++				if (emptyAllowed) {
++					// Director explicitly defines these fields for empty slots.
++					// A cast scan is not an error; retain the information in the log.
++					debug("JOTOFix cast probe: %s.%s is empty", id.asString().c_str(), propName.c_str());
++				} else {
++					// An unimplemented fallback is still diagnostically significant.
++					warning("Lingo::getObjectProp(): %s not found, but within cast ID range (property %s)",
++						id.asString().c_str(), propName.c_str());
++				}
+ 			} else if (!emptyAllowed) {
+ 				// Cast member ID is out of range, throw a Lingo error
+ 				g_lingo->lingoError("Lingo::getObjectProp(): %s not found and out of cast ID range", id.asString().c_str());
+diff --git a/engines/director/score.cpp b/engines/director/score.cpp
+index d6e94be..2fdebf7 100644
+--- a/engines/director/score.cpp
++++ b/engines/director/score.cpp
+@@ -30,6 +30,7 @@
+ 
+ #include "audio/audiostream.h"
+ 
++#include "graphics/cursorman.h"
+ #include "graphics/macgui/mactext.h"
+ 
+ #ifdef USE_PNG
+@@ -1485,6 +1486,7 @@ void Score::renderCursor(Common::Point pos, bool forceUpdate) {
+ //			if (_vm->getPlatform() == Common::kPlatformWindows && _channels[spriteId]->_cursor._cursorType == Graphics::kMacCursorCustom)
+ //				_vm->_wm->replaceCursor(_channels[spriteId]->_cursor._cursorType, _vm->_winCursor[_channels[spriteId]->_cursor._cursorResId]);
+ 			_vm->_wm->replaceCursor(_channels[spriteId]->_cursor._cursorType, &_channels[spriteId]->_cursor);
++			CursorMan.rememberJotoCursor();
+ 			_currentCursor = _channels[spriteId]->_cursor.getRef();
+ 			return;
+ 		}
+@@ -1494,6 +1496,7 @@ void Score::renderCursor(Common::Point pos, bool forceUpdate) {
+ 		return;
+ 
+ 	_vm->_wm->replaceCursor(_defaultCursor._cursorType, &_defaultCursor);
++	CursorMan.rememberJotoCursor();
+ 	_currentCursor = _defaultCursor.getRef();
+ }
+ 
+diff --git a/graphics/cursorman.cpp b/graphics/cursorman.cpp
+index 02d24d4..000e59f 100644
+--- a/graphics/cursorman.cpp
++++ b/graphics/cursorman.cpp
+@@ -58,6 +58,7 @@ static const byte ARROW_CURSOR[CURSOR_W * CURSOR_H] = {
+ static const byte CURSOR_PALETTE[] = { 0x80, 0x80, 0x80, 0, 0, 0, 0xff, 0xff, 0xff };
+ 
+ CursorManager::~CursorManager() {
++	clearJotoCursor();
+ 	for (Common::Stack<Cursor *>::size_type i = 0; i < _cursorStack.size(); ++i)
+ 		delete _cursorStack[i];
+ 	_cursorStack.clear();
+@@ -162,6 +163,7 @@ void CursorManager::popCursor() {
+ 
+ 
+ void CursorManager::popAllCursors() {
++	clearJotoCursor();
+ 	while (!_cursorStack.empty()) {
+ 		Cursor *cur = _cursorStack.pop();
+ 		delete cur;
+@@ -334,6 +336,72 @@ void CursorManager::lock(bool locked) {
+ 	_locked = locked;
+ }
+ 
++bool CursorManager::hasJotoCursorImage(const Cursor *cursor) {
++	if (!cursor || !cursor->_surf.w || !cursor->_surf.h || !cursor->_surf.getPixels())
++		return false;
++	for (int y = 0; y < cursor->_surf.h; ++y) {
++		for (int x = 0; x < cursor->_surf.w; ++x) {
++			if (cursor->_mask) {
++				if (cursor->_mask[y * cursor->_surf.w + x] != kCursorMaskTransparent)
++					return true;
++			} else {
++				const uint32 pixel = cursor->_surf.getPixel(x, y);
++				if (pixel == cursor->_keycolor) continue;
++				if (cursor->_surf.format.aBits()) {
++					byte alpha, r, g, b;
++					cursor->_surf.format.colorToARGB(pixel, alpha, r, g, b);
++					if (!alpha) continue;
++				}
++				return true;
++			}
++		}
++	}
++	return false;
++}
++
++void CursorManager::clearJotoCursor() {
++	delete _jotoCursor;
++	delete _jotoPalette;
++	_jotoCursor = nullptr;
++	_jotoPalette = nullptr;
++}
++
++void CursorManager::rememberJotoCursor() {
++	if (_cursorStack.empty() || !hasJotoCursorImage(_cursorStack.top()))
++		return;
++	const Cursor *cursor = _cursorStack.top();
++	// Capture the original game cursor after its palette has been installed.
++	// Keep the previous image if Director deliberately hides or blanks it.
++	clearJotoCursor();
++	_jotoCursor = new Cursor(cursor->_surf, cursor->_hotspotX, cursor->_hotspotY,
++		cursor->_keycolor, cursor->_mask, cursor->_scaleX, cursor->_scaleY);
++	if (!_cursorPaletteStack.empty()) {
++		const Palette *pal = _cursorPaletteStack.top();
++		_jotoPalette = new Palette(pal->_data, pal->_start, pal->_num);
++		_jotoPalette->_disabled = pal->_disabled;
++	}
++}
++
++bool CursorManager::pushJotoCursor() {
++	const Cursor *cursor = _jotoCursor;
++	const Palette *palette = _jotoPalette;
++	if (!hasJotoCursorImage(cursor)) {
++		// Before the first score render, the current game cursor may already
++		// be valid. This also covers a nested panel without a score.
++		cursor = _cursorStack.empty() ? nullptr : _cursorStack.top();
++		palette = _cursorPaletteStack.empty() ? nullptr : _cursorPaletteStack.top();
++	}
++	if (!hasJotoCursorImage(cursor))
++		return false;
++	if (palette && !palette->_disabled)
++		pushCursorPalette(palette->_data, palette->_start, palette->_num);
++	else
++		pushCursorPalette(nullptr, 0, 0);
++	pushCursor(cursor->_surf, cursor->_hotspotX, cursor->_hotspotY, cursor->_keycolor,
++		cursor->_mask, cursor->_scaleX, cursor->_scaleY);
++	return true;
++}
++
+ void CursorManager::setDefaultArrowCursor(bool push) {
+ 	Graphics::PixelFormat format = Graphics::PixelFormat::createFormatCLUT8();
+ 
+diff --git a/graphics/cursorman.h b/graphics/cursorman.h
+index 9f940d1..7e4a2bc 100644
+--- a/graphics/cursorman.h
++++ b/graphics/cursorman.h
+@@ -257,6 +257,11 @@ public:
+ 	void lock(bool locked);
+ 	bool isLocked() const { return _locked; }
+ 
++	/** Remember the last non-transparent cursor actually rendered by Director. */
++	void rememberJotoCursor();
++	/** Push its exact pixels, palette, hotspots and scale for a modal panel. */
++	bool pushJotoCursor();
++
+ 	/**
+ 	 * Sets default arrow cursor
+ 	 *
+@@ -315,6 +320,10 @@ private:
+ 	Common::Stack<Cursor *> _cursorStack;
+ 	Common::Stack<Palette *> _cursorPaletteStack;
+ 	bool _locked;
++	Cursor *_jotoCursor = nullptr;
++	Palette *_jotoPalette = nullptr;
++	static bool hasJotoCursorImage(const Cursor *cursor);
++	void clearJotoCursor();
+ 
+ 	bool systemSupportsCursorMask(const byte *mask, uint width, uint height);
+ };
+diff --git a/graphics/joto-overlay.h b/graphics/joto-overlay.h
+index e718e33..2711e74 100644
+--- a/graphics/joto-overlay.h
++++ b/graphics/joto-overlay.h
+@@ -215,11 +215,17 @@ protected:
+ 		_mouseVisible = CursorMan.isVisible();
+ 		mapper->setEnabled(false);
+ 		g_system->showOverlay(true);
+-		// The game can hide or replace its cursor, including with a blank image.
+-		// Push a real arrow and restore both the cursor and palette on close.
++		// Reuse the cursor from the game score, including its palette and hotspot.
++		// A blank or hidden cursor must not make the modal inaccessible.
+ 		_cursorLocked = CursorMan.isLocked();
+ 		CursorMan.lock(false);
+-		CursorMan.setDefaultArrowCursor(true);
++		if (!CursorMan.pushJotoCursor()) {
++			// Emergency fallback, e.g. before the first game frame has drawn.
++			CursorMan.setDefaultArrowCursor(true);
++			debug("JOTOFix UI cursor: fallback (no game image yet)");
++		} else {
++			debug("JOTOFix UI cursor: original game image");
++		}
+ 		CursorMan.showMouse(true);
+ 		_pointer = g_system->getEventManager()->getMousePos();
+ 		_pointerTick = g_system->getMillis();

@@ -1,0 +1,72 @@
+diff --git a/engines/director/lingo/lingo-builtins.cpp b/engines/director/lingo/lingo-builtins.cpp
+--- a/engines/director/lingo/lingo-builtins.cpp
++++ b/engines/director/lingo/lingo-builtins.cpp
+@@ -2868,6 +2868,14 @@ void LB::b_installMenu(int nargs) {
+ 	TextCastMember *field = static_cast<TextCastMember *>(member);
+ 
+ 	Common::String menuStxt = field->getRawText();
++	// Menu text assigned by Lingo can already be UTF-8 (rather than raw STXT bytes).
++	// Recognize the UTF-8 form of the Director 4 code separator without
++	// interpreting its continuation bytes as legacy menu control characters.
++	const char *utf8CodeSeparator = "\xe2\x89\x88"; // U+2248
++	const bool utf8Menu = menuStxt.contains(utf8CodeSeparator);
++	// A dynamically constructed menu may end with the Director end-of-text marker.
++	if (utf8Menu && menuStxt.lastChar() == '\x03')
++		menuStxt.deleteLastChar();
+ 	// clang reports linenum variable is unused
+ 	// int linenum = -1; // We increment it before processing
+ 
+@@ -2913,7 +2921,7 @@ void LB::b_installMenu(int nargs) {
+ 					break;
+ 				}
+ 				line += '-';
+-			} else if (*it == CONTINUATION_CHAR) { // fast forward to the next line
++			} else if (!utf8Menu && *it == CONTINUATION_CHAR) { // fast forward to the next line
+ 				it++;
+ 				if (*it == LINE_BREAK_CHAR) {
+ 					line += ' ';
+@@ -2951,18 +2959,28 @@ void LB::b_installMenu(int nargs) {
+ 			continue;
+ 		}
+ 
+-		// Split the line at the code separator
+-		size_t sepOffset = line.find(CODE_SEPARATOR_CHAR);
+-		if (sepOffset == Common::String::npos)
+-			sepOffset = line.find(CODE_SEPARATOR_CHAR_2);
+-		if (sepOffset == Common::String::npos)
+-			sepOffset = line.find(CODE_SEPARATOR_CHAR_3);
++		// Split the line at the code separator.
++		size_t sepOffset = Common::String::npos;
++		size_t sepLength = 1;
++		if (utf8Menu) {
++			sepOffset = line.find(utf8CodeSeparator);
++			if (sepOffset != Common::String::npos)
++				sepLength = 3;
++			else if (g_director->getVersion() >= 500)
++				sepOffset = line.find('|');
++		} else {
++			sepOffset = line.find(CODE_SEPARATOR_CHAR);
++			if (sepOffset == Common::String::npos)
++				sepOffset = line.find(CODE_SEPARATOR_CHAR_2);
++			if (sepOffset == Common::String::npos)
++				sepOffset = line.find(CODE_SEPARATOR_CHAR_3);
++		}
+ 
+ 		Common::String text;
+ 
+ 		if (sepOffset != Common::String::npos) {
+ 			text = Common::String(line.c_str(), line.c_str() + sepOffset);
+-			command = Common::String(line.c_str() + sepOffset + 1);
++			command = Common::String(line.c_str() + sepOffset + sepLength);
+ 		} else {
+ 			text = line;
+ 			command = "";
+@@ -2978,7 +2996,7 @@ void LB::b_installMenu(int nargs) {
+ 				while (mainArchive->getScriptContext(kEventScript, commandId)) {
+ 					commandId++;
+ 				}
+-				mainArchive->replaceCode(command.decode(Common::kMacRoman), kEventScript, commandId);
++				mainArchive->replaceCode(command.decode(utf8Menu ? Common::kUtf8 : Common::kMacRoman), kEventScript, commandId);
+ 				debugC(3, kDebugLoading, "LB::b_installMenu(): %s -> %s (EventScript %d)", text.c_str(), command.c_str(), commandId);
+ 				submenuText += Common::String::format("[%d];", commandId);
+ 			} else {
