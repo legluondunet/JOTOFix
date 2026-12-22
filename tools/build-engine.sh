@@ -779,7 +779,10 @@ revision = os.environ["JOTOFIX_BUILD_REVISION"]
 if revision != "local" and not re.fullmatch(r"[a-fA-F0-9]{7,40}", revision):
     raise SystemExit("Invalid JOTOFix build revision")
 text = f"JOTOFix {version}-{revision[:7]} by Legluondunet"
-Path("graphics/joto-build-info.h").write_text(f'#define JOTOFIX_ABOUT_TEXT "{text}"\n')
+Path("graphics/joto-build-info.h").write_text(
+    f'#define JOTOFIX_ABOUT_TEXT "{text}"\n'
+    f'#define JOTOFIX_VERSION_TEXT "{version}-{revision[:7]}"\n'
+)
 print(f"About: {text}")
 PYABOUT
 echo "JOTOFix right-stick arrows, modal cursor and About menu active"
@@ -926,6 +929,14 @@ elif ! sed 's/\r$//' "$atomic_save_patch" | git apply --reverse --check; then
     exit 1
 fi
 echo "JOTOFix validated atomic save transactions active"
+about_credits_patch="$root/engine/patches/0032-jotofix-about-project-credits.patch"
+if sed 's/\r$//' "$about_credits_patch" | git apply --check; then
+    sed 's/\r$//' "$about_credits_patch" | git apply
+elif ! sed 's/\r$//' "$about_credits_patch" | git apply --reverse --check; then
+    echo "JOTOFix About credits patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix project credits, GPL license and cursor-only GitHub link active"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-3}"

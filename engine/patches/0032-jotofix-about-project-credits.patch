@@ -1,0 +1,168 @@
+diff --git a/engines/director/events.cpp b/engines/director/events.cpp
+index 0900373..9f8e79b 100644
+--- a/engines/director/events.cpp
++++ b/engines/director/events.cpp
+@@ -29,7 +29,7 @@
+ #include "audio/mixer.h"
+ 
+ #include "graphics/joto-message.h"
+-#include "graphics/joto-build-info.h"
++#include "graphics/joto-about-panel.h"
+ 
+ #include "graphics/macgui/macwindowmanager.h"
+ 
+@@ -129,8 +129,19 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
+ 			_jotoAboutRequested = false;
+ 			PauseToken pause = pauseEngine();
+ 			debug("JOTOFix About: %s", JOTOFIX_ABOUT_TEXT);
+-			Joto::MessagePanel about(Common::U32String(JOTOFIX_ABOUT_TEXT), Common::U32String("OK"));
+-			about.run();
++			Joto::AboutPanel about;
++			if (about.run()) {
++				// Launch only after restoring the game's overlay and input mapping.
++				const bool opened = g_system->openUrl(Joto::projectUrl());
++				debug("JOTOFix About: project URL open result=%d", opened);
++				if (!opened) {
++					Joto::MessagePanel failure(Joto::label(
++						"Unable to open the browser. Visit https://github.com/legluondunet/JOTOFix",
++						"Impossible d'ouvrir le navigateur. Rendez-vous sur https://github.com/legluondunet/JOTOFix"),
++						Common::U32String("OK"));
++					failure.run();
++				}
++			}
+ 		}
+ 
+ 		// We want to handle these events regardless.
+diff --git a/graphics/joto-about-panel.h b/graphics/joto-about-panel.h
+new file mode 100644
+index 0000000..4fad64c
+--- /dev/null
++++ b/graphics/joto-about-panel.h
+@@ -0,0 +1,127 @@
++/* JOTOFix project credits and source link. GPL-3.0-or-later. */
++#ifndef GRAPHICS_JOTO_ABOUT_PANEL_H
++#define GRAPHICS_JOTO_ABOUT_PANEL_H
++
++#include "graphics/joto-overlay.h"
++#include "graphics/joto-language.h"
++#include "graphics/joto-build-info.h"
++
++namespace Joto {
++
++inline const char *projectUrl() {
++	return "https://github.com/legluondunet/JOTOFix";
++}
++
++// Only a pointer click on the link can open the project website.
++// Keyboard confirmation and cancellation can only close the panel.
++class AboutPanel : private Overlay {
++	enum Choice { None = -1, Website, Close };
++	Choice _pressed = None;
++	bool _done = false, _openSite = false;
++
++	Common::Rect bounds(Choice choice) const {
++		return choice == Website ? Common::Rect(36, 242, 444, 279) :
++			Common::Rect(178, 296, 302, 332);
++	}
++
++	Choice hit(Common::Point p) const {
++		if (!mapPoint(p))
++			return None;
++		if (bounds(Website).contains(p)) return Website;
++		if (bounds(Close).contains(p)) return Close;
++		return None;
++	}
++
++	void draw() override {
++		_surface.fillRect(Common::Rect(W, H), rgba(153));
++		text(Common::U32String("JOTOFix"), 24, 46, W - 48, true, 2);
++		text(Common::U32String("Version " JOTOFIX_VERSION_TEXT), 24, 87, W - 48, true);
++		text(label("by Legluondunet", "par Legluondunet"), 24, 108, W - 48, true);
++
++		text(label("Uses ScummVM's Director engine",
++			"Utilise le moteur Director de ScummVM"), 24, 153, W - 48, true);
++		text(label("and its Lingo interpreter.",
++			"et son interpr\xc3\xa9teur Lingo."), 24, 173, W - 48, true);
++		text(label("License: GPL-3.0-or-later (GPL-3.0+)",
++			"Licence : GPL-3.0 ou ult\xc3\xa9rieure (GPL-3.0+)"), 24, 208, W - 48, true);
++
++		const Choice focused = hit(_pointer);
++		button(bounds(Website), Common::U32String(projectUrl()), focused == Website, true);
++		button(bounds(Close), label("Close", "Fermer"), focused == Close, true);
++		compose();
++	}
++
++	void activate(Choice choice) {
++		if (choice == None) return;
++		_openSite = choice == Website;
++		_done = true;
++	}
++
++	void key(const Common::Event &ev) {
++		switch (ev.kbd.keycode) {
++		case Common::KEYCODE_RETURN:
++		case Common::KEYCODE_KP_ENTER:
++		case Common::KEYCODE_SPACE:
++			if (!ev.kbdRepeat) activate(Close);
++			break;
++		case Common::KEYCODE_ESCAPE:
++			if (!ev.kbdRepeat) activate(Close);
++			break;
++		default: break;
++		}
++	}
++
++	void joystick(byte b) {
++		switch (b) {
++		case Common::JOYSTICK_BUTTON_A: activate(hit(_pointer)); break; // Cross/A is a cursor click.
++		case Common::JOYSTICK_BUTTON_B: activate(Close); break;
++		default: break;
++		}
++	}
++
++public:
++	bool run() {
++		Common::EventManager *events = g_system->getEventManager();
++		if (events->shouldQuit() || events->shouldReturnToLauncher())
++			return false;
++		begin();
++		while (!_done && !events->shouldQuit() && !events->shouldReturnToLauncher()) {
++			if (_dirty) draw();
++			Common::Event ev;
++			while (!_done && events->pollEvent(ev)) {
++				const Choice before = hit(_pointer);
++				switch (ev.type) {
++				case Common::EVENT_KEYDOWN: key(ev); break;
++				case Common::EVENT_JOYBUTTON_DOWN: joystick(ev.joystick.button); break;
++				case Common::EVENT_JOYAXIS_MOTION: pointerAxis(ev.joystick.axis, ev.joystick.position); break;
++				case Common::EVENT_MOUSEMOVE: pointerMove(ev.mouse); break;
++				case Common::EVENT_LBUTTONDOWN: _pressed = hit(ev.mouse); break;
++				case Common::EVENT_LBUTTONUP:
++					if (_pressed == hit(ev.mouse)) activate(_pressed);
++					_pressed = None;
++					break;
++				case Common::EVENT_RBUTTONDOWN: activate(Close); break;
++				case Common::EVENT_SCREEN_CHANGED: _pressed = None; resetFrame(); _dirty = true; break;
++				case Common::EVENT_FOCUS_LOST:
++				case Common::EVENT_INPUT_CHANGED:
++					_pressed = None; pointerReset(); _pointerMode = false; _dirty = true;
++					break;
++				case Common::EVENT_QUIT:
++				case Common::EVENT_RETURN_TO_LAUNCHER: _done = true; _openSite = false; break;
++				default: break;
++				}
++				if (before != (hit(_pointer))) _dirty = true;
++			}
++			const Choice before = hit(_pointer);
++			tickPointer();
++			if (before != (hit(_pointer))) _dirty = true;
++			g_system->updateScreen();
++			g_system->delayMillis(10);
++		}
++		end();
++		return _openSite && !events->shouldQuit() && !events->shouldReturnToLauncher();
++	}
++};
++
++} // namespace Joto
++#endif
