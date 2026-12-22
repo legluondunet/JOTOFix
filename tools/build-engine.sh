@@ -899,6 +899,15 @@ elif ! sed 's/\r$//' "$verified_map_patch" | git apply --reverse --check; then
     exit 1
 fi
 echo "JOTOFix verified map labels for all 169 navigation nodes active"
+# Explicit file selection in Open, and interrupt Lingo execution on native quit.
+open_selection_patch="$root/engine/patches/0029-jotofix-explicit-open-selection-and-quit-unwind.patch"
+if sed 's/\r$//' "$open_selection_patch" | git apply --check; then
+    sed 's/\r$//' "$open_selection_patch" | git apply
+elif ! sed 's/\r$//' "$open_selection_patch" | git apply --reverse --check; then
+    echo "JOTOFix explicit open selection and quit unwind patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix explicit Open selection and Lingo quit unwind active"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-3}"
