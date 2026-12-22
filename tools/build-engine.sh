@@ -839,6 +839,14 @@ elif ! sed 's/\r$//' "$menu_stick_patch" | git apply --reverse --check; then
     exit 1
 fi
 echo "JOTOFix R2 menu left-stick release selection active"
+menu_dispatch_patch="$root/engine/patches/0022-jotofix-menu-selection-dispatch-fix.patch"
+if sed 's/\r$//' "$menu_dispatch_patch" | git apply --check; then
+    sed 's/\r$//' "$menu_dispatch_patch" | git apply
+elif ! sed 's/\r$//' "$menu_dispatch_patch" | git apply --reverse --check; then
+    echo "JOTOFix menu selection dispatch fix does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix menu selection queued after event dispatch"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-3}"
