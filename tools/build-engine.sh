@@ -863,6 +863,15 @@ elif ! sed 's/\r$//' "$menu_request_patch" | git apply --reverse --check; then
     exit 1
 fi
 echo "JOTOFix held R2 menu request and trigger diagnostics active"
+
+hidden_menu_patch="$root/engine/patches/0025-jotofix-retain-hidden-game-menubar.patch"
+if sed 's/\r$//' "$hidden_menu_patch" | git apply --check; then
+    sed 's/\r$//' "$hidden_menu_patch" | git apply
+elif ! sed 's/\r$//' "$hidden_menu_patch" | git apply --reverse --check; then
+    echo "JOTOFix hidden game menu retention patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix hidden game menubar retained for R2 within its owning movie"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-3}"
