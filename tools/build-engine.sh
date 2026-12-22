@@ -881,6 +881,15 @@ elif ! sed 's/\r$//' "$save_manager_patch" | git apply --reverse --check; then
     exit 1
 fi
 echo "JOTOFix explicit menu clicks, automatic save names and confirmed deletion active"
+
+location_cursor_patch="$root/engine/patches/0027-jotofix-cursor-coordinate-sync-and-location-names.patch"
+if sed 's/\r$//' "$location_cursor_patch" | git apply --check; then
+    sed 's/\r$//' "$location_cursor_patch" | git apply
+elif ! sed 's/\r$//' "$location_cursor_patch" | git apply --reverse --check; then
+    echo "JOTOFix cursor coordinate and save location patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix cursor coordinate continuity and map-based save labels active"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-3}"
