@@ -1,3 +1,26 @@
+diff --git a/backends/graphics/sdl/sdl-graphics.cpp b/backends/graphics/sdl/sdl-graphics.cpp
+index d2f9e94..e1cf377 100644
+--- a/backends/graphics/sdl/sdl-graphics.cpp
++++ b/backends/graphics/sdl/sdl-graphics.cpp
+@@ -513,15 +513,9 @@ Common::Keymap *SdlGraphicsManager::getKeymap() {
+ 		keymap->addAction(act);
+ 	}
+ 
+-	act = new Action("CAPT", _("Toggle mouse capture"));
+-	act->addDefaultInputMapping("C+m");
+-	act->setCustomBackendActionEvent(kActionToggleMouseCapture);
+-	keymap->addAction(act);
+-
+-	act = new Action("RSZW", _("Toggle resizable window"));
+-	act->addDefaultInputMapping("C+r");
+-	act->setCustomBackendActionEvent(kActionToggleResizableWindow);
+-	keymap->addAction(act);
++	// JOTOFix reserves the game's original Ctrl+M (Music) and Ctrl+R
++	// (Reset Puzzle). Do not register these two ScummVM-specific keyboard
++	// actions, even if an old configuration still contains their mappings.
+ 
+ 	act = new Action("SCRS", _("Save screenshot"));
+ 	act->addDefaultInputMapping("A+s");
 diff --git a/engines/director/director.h b/engines/director/director.h
 index cf40a9c..fbc1877 100644
 --- a/engines/director/director.h
@@ -370,7 +393,7 @@ index 0000000..1d1ab14
 +} // namespace Joto
 +#endif
 diff --git a/graphics/macgui/macmenu.cpp b/graphics/macgui/macmenu.cpp
-index 3f3b205..35c5712 100644
+index 3f3b205..656afb4 100644
 --- a/graphics/macgui/macmenu.cpp
 +++ b/graphics/macgui/macmenu.cpp
 @@ -722,7 +722,8 @@ void MacMenu::appendMenu(MacMenuSubMenu *submenu, const Common::String &string,
@@ -706,6 +729,44 @@ index 3f3b205..35c5712 100644
  				drawMenuDelimiter<byte>(*_composeSurface, r, y + _menuDropdownItemHeight / 2, _wm->_colorBlack, _wm->_colorWhite);
  			} else if (_wm->_pixelformat.bytesPerPixel == 2) {
  				drawMenuDelimiter<uint16>(*_composeSurface, r, y + _menuDropdownItemHeight / 2, _wm->_colorBlack, _wm->_colorWhite);
+@@ -1433,6 +1552,37 @@ bool MacMenu::keyEvent(Common::Event &event) {
+ 	if (event.type != Common::EVENT_KEYDOWN)
+ 		return false;
+ 
++	if (_jotoMenuStyleConfigured) {
++		if (!(event.kbd.flags & (Common::KBD_ALT | Common::KBD_CTRL | Common::KBD_META)))
++			return false;
++		uint16 key = event.kbd.ascii;
++		// SDL may report a control character (e.g. CR for Ctrl+M) or
++		// no ASCII value. Recover the letter/digit from its keycode.
++		if (!Joto::menuShortcutKeySupported(key) && (event.kbd.flags & Common::KBD_CTRL)) {
++			const Common::KeyCode code = event.kbd.keycode;
++			if ((code >= Common::KEYCODE_a && code <= Common::KEYCODE_z) ||
++				(code >= Common::KEYCODE_0 && code <= Common::KEYCODE_9))
++				key = (uint16)code;
++		}
++		if (!Joto::menuShortcutKeySupported(key))
++			return false;
++		int menuItem, submenuItem;
++		getMenuShortCut(key, menuItem, submenuItem);
++		if (menuItem < 0 || submenuItem < 0)
++			return false;
++		MacMenuItem *target = _items[menuItem]->submenu->items[submenuItem];
++		if (!jotoShortcutAvailable(target))
++			return false;
++		// A held key must not repeatedly toggle music or trigger saves.
++		if (event.kbdRepeat)
++			return true;
++		debug("JOTOFix menu shortcut: key=%c action=%d visible=%d", toupper(key), target->action, (int)_isVisible);
++		const bool handled = processMenuShortCut(key);
++		if (handled && _active)
++			closeMenu();
++		return handled;
++	}
++
+ 	if (event.kbd.flags & (Common::KBD_ALT | Common::KBD_CTRL | Common::KBD_META)) {
+ 		if (event.kbd.ascii >= 0x20 && event.kbd.ascii <= 0x7f) {
+ 			return processMenuShortCut(event.kbd.ascii);
 diff --git a/graphics/macgui/macmenu.h b/graphics/macgui/macmenu.h
 index 68efbca..290a1dc 100644
 --- a/graphics/macgui/macmenu.h
@@ -756,11 +817,40 @@ index 68efbca..290a1dc 100644
  
  	int _lastActiveItem;
  	int _lastActiveSubItem;
+diff --git a/graphics/macgui/macwindowmanager.cpp b/graphics/macgui/macwindowmanager.cpp
+index 46b2f1a..bc8fc88 100644
+--- a/graphics/macgui/macwindowmanager.cpp
++++ b/graphics/macgui/macwindowmanager.cpp
+@@ -542,7 +542,16 @@ void MacWindowManager::retainJotoMenu(const void *owner) {
+ }
+ 
+ bool MacWindowManager::processJotoRetainedMenu(Common::Event &event, const void *owner) {
+-	if (_menu || !hasJotoRetainedMenu(owner) || !(_mode & kWMModalMenuMode) ||
++	if (_menu || !hasJotoRetainedMenu(owner))
++		return false;
++
++	// An uninstalled menubar still owns the same movie's enabled keyboard
++	// accelerators. Dispatch directly, without exposing a menu to scripts
++	// or making the bar visible. Unmodified keys continue to the game.
++	if (event.type == Common::EVENT_KEYDOWN)
++		return _jotoRetainedMenu->processEvent(event);
++
++	if (!(_mode & kWMModalMenuMode) ||
+ 		event.type != Common::EVENT_CUSTOM_ENGINE_ACTION_START ||
+ 		event.customType != Joto::kMenuTriggerAction || !Joto::menuTrigger().pending())
+ 		return false;
 diff --git a/graphics/macgui/macwindowmanager.h b/graphics/macgui/macwindowmanager.h
-index 93509f9..4888ad7 100644
+index 93509f9..811fe5d 100644
 --- a/graphics/macgui/macwindowmanager.h
 +++ b/graphics/macgui/macwindowmanager.h
-@@ -217,6 +217,12 @@ public:
+@@ -212,11 +212,17 @@ public:
+ 	void addMenu(int id, MacMenu *menu);
+ 
+ 	void removeMenu();
+-	// Jewels can explicitly uninstall its menubar. Preserve it for an R2
+-	// hold only, and only while its owning movie/script archive is alive.
++	// Jewels can explicitly uninstall its menubar. Preserve it for R2
++	// and active accelerators only while its owning movie/script archive is alive.
  	void markJotoMenuOwner(const void *owner) { _jotoInstalledMenuOwner = owner; }
  	void retainJotoMenu(const void *owner);
  	bool hasJotoRetainedMenu(const void *owner) const;
