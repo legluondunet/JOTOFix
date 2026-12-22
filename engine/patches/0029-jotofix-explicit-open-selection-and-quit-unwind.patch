@@ -196,11 +196,11 @@ index 7b82060..81c67c9 100644
  				case Common::EVENT_RETURN_TO_LAUNCHER: _done = true; break;
  				default: break;
 diff --git a/engines/director/lingo/lingo.cpp b/engines/director/lingo/lingo.cpp
-index a9cd0f2..58eaaac 100644
+index 1b9a8e0..6d0ce44 100644
 --- a/engines/director/lingo/lingo.cpp
 +++ b/engines/director/lingo/lingo.cpp
-@@ -630,8 +630,15 @@ Common::String Lingo::formatFunctionBody(Symbol &sym) {
- bool Lingo::execute(int targetFrame) {
+@@ -648,8 +648,15 @@ bool Lingo::execute(int targetFrame) {
+ 	} executionScope(_executionDepth);
  	uint localCounter = 0;
  	uint lastUpdate = 0;
 -
@@ -217,7 +217,7 @@ index a9cd0f2..58eaaac 100644
  		if (targetFrame != -1 && (int)_state->callstack.size() == targetFrame)
  			break;
  
-@@ -657,6 +664,8 @@ bool Lingo::execute(int targetFrame) {
+@@ -675,6 +682,8 @@ bool Lingo::execute(int targetFrame) {
  		// process events every so often
  		if (localCounter > 0 && localCounter % 100 == 0) {
  			_vm->processSysEvents();
@@ -226,7 +226,7 @@ index a9cd0f2..58eaaac 100644
  			// Also process update widgets!
  			Movie *movie = g_director->getCurrentMovie();
  			Score *score = movie->getScore();
-@@ -670,6 +679,8 @@ bool Lingo::execute(int targetFrame) {
+@@ -688,6 +697,8 @@ bool Lingo::execute(int targetFrame) {
  			}
  		}
  
@@ -235,7 +235,7 @@ index a9cd0f2..58eaaac 100644
  		uint current = _state->pc;
  
  		if (debugChannelSet(5, kDebugLingoExec))
-@@ -696,6 +707,8 @@ bool Lingo::execute(int targetFrame) {
+@@ -714,6 +725,8 @@ bool Lingo::execute(int targetFrame) {
  
  		_state->pc++;
  		(*((*_state->script)[_state->pc - 1]))();
@@ -244,7 +244,7 @@ index a9cd0f2..58eaaac 100644
  
  		if (debugChannelSet(5, kDebugLingoExec))
  			printStack("Stack after: ", current);
-@@ -732,6 +745,12 @@ bool Lingo::execute(int targetFrame) {
+@@ -750,6 +763,12 @@ bool Lingo::execute(int targetFrame) {
  		}
  	}
  
