@@ -831,6 +831,14 @@ elif ! sed 's/\r$//' "$wine_font_patch" | git apply --reverse --check; then
     exit 1
 fi
 echo "JOTOFix Windows GDI system font fallback active"
+menu_stick_patch="$root/engine/patches/0021-jotofix-menu-stick-release-selection.patch"
+if sed 's/\r$//' "$menu_stick_patch" | git apply --check; then
+    sed 's/\r$//' "$menu_stick_patch" | git apply
+elif ! sed 's/\r$//' "$menu_stick_patch" | git apply --reverse --check; then
+    echo "JOTOFix menu stick release patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix R2 menu left-stick release selection active"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-3}"
