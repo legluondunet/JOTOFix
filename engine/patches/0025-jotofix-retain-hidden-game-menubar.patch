@@ -1,0 +1,235 @@
+diff --git a/engines/director/events.cpp b/engines/director/events.cpp
+index 31e3b8a..0900373 100644
+--- a/engines/director/events.cpp
++++ b/engines/director/events.cpp
+@@ -62,15 +62,19 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
+ 	debugC(9, kDebugEvents, "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n");
+ 
+ 	Common::Event event;
++	bool retriedMenu = false;
+ 	while (true) {
++		const Movie *menuOwner = _stage ? _stage->getCurrentMovie() : nullptr;
+ 		if (!pollEvent(event)) {
+ 			// R2 may have been polled by a script, movie transition, or
+ 			// temporary panel before the menubar became available. A
+ 			// held, unacknowledged request is retried in normal processing.
+ 			Common::EventManager *events = g_system->getEventManager();
+-			if (skipWindowManager || !Joto::menuTrigger().pending() || !_wm->getMenu() ||
++			if (retriedMenu || skipWindowManager || !Joto::menuTrigger().pending() ||
++				(!_wm->getMenu() && !_wm->hasJotoRetainedMenu(menuOwner)) ||
+ 				!events->getKeymapper()->isEnabled() || events->shouldQuit() || events->shouldReturnToLauncher())
+ 				break;
++			retriedMenu = true;
+ 			event = Common::Event();
+ 			event.type = Common::EVENT_CUSTOM_ENGINE_ACTION_START;
+ 			event.customType = Joto::kMenuTriggerAction;
+@@ -78,7 +82,8 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
+ 		}
+ 
+ 		if (event.type == Common::EVENT_CUSTOM_ENGINE_ACTION_START &&
+-			event.customType == Joto::kMenuTriggerAction && (skipWindowManager || !_wm->getMenu()))
++			event.customType == Joto::kMenuTriggerAction &&
++			(skipWindowManager || (!_wm->getMenu() && !_wm->hasJotoRetainedMenu(menuOwner))))
+ 			debug("JOTOFix R2: open deferred wm_skipped=%d menu_present=%d",
+ 				(int)skipWindowManager, (int)(_wm->getMenu() != nullptr));
+ 		if (Director::DT::isMouseInputIgnored()) {
+@@ -100,7 +105,8 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
+ 			}
+ 		}
+ 
+-		if (skipWindowManager || !_wm->processEvent(event)) {
++		if (skipWindowManager ||
++			(!_wm->processJotoRetainedMenu(event, menuOwner) && !_wm->processEvent(event))) {
+ 			// We only want to handle these events if the event
+ 			// wasn't handled by the window manager.
+ 			switch (event.type) {
+diff --git a/engines/director/lingo/lingo-builtins.cpp b/engines/director/lingo/lingo-builtins.cpp
+index c95f529..ed11588 100644
+--- a/engines/director/lingo/lingo-builtins.cpp
++++ b/engines/director/lingo/lingo-builtins.cpp
+@@ -2840,6 +2840,8 @@ void LB::b_importFileInto(int nargs) {
+ }
+ 
+ void menuCommandsCallback(int action, Common::String &text, void *data) {
++	if (Common::String(g_director->getGameId()) == "jewels1")
++		debug("JOTOFix menu: command action=%d text=%s", action, Common::toPrintable(text).c_str());
+ 	if (action == Joto::kAboutCommand) {
+ 		g_director->_jotoAboutRequested = true;
+ 		return;
+@@ -2854,7 +2856,15 @@ void LB::b_installMenu(int nargs) {
+ 	CastMemberID memberID = d.asMemberID(kCastText);
+ 	if (memberID.member == 0) {
+ 		debugC(3, kDebugLoading, "LB::b_installMenu(): removing menu");
+-		g_director->_wm->removeMenu();
++		if (Common::String(g_director->getGameId()) == "jewels1") {
++			Movie *owner = g_director->getStage()->getCurrentMovie();
++			g_director->_wm->retainJotoMenu(owner);
++			debug("JOTOFix menu: game requested removal movie=%s retained=%d",
++				owner ? owner->getMacName().c_str() : "(none)",
++				(int)g_director->_wm->hasJotoRetainedMenu(owner));
++		} else {
++			g_director->_wm->removeMenu();
++		}
+ 		return;
+ 	}
+ 	// FIXME: it might be possible for other windows than the stage to create and use menus.
+@@ -3021,6 +3031,8 @@ void LB::b_installMenu(int nargs) {
+ 	// Append the project menu without changing the order or action IDs of
+ 	// the original game menus.
+ 	if (Common::String(g_director->getGameId()) == "jewels1") {
++		g_director->_wm->markJotoMenuOwner(movie);
++		debug("JOTOFix menu: game installed menu movie=%s", movie->getMacName().c_str());
+ 		int id = menu->addMenuItem(nullptr, Common::String("JOTOFix"));
+ 		Graphics::MacMenuSubMenu *items = menu->addSubMenu(nullptr, id);
+ 		menu->addMenuItem(items, Common::String(g_director->getLanguage() == Common::FR_FRA ?
+diff --git a/engines/director/movie.cpp b/engines/director/movie.cpp
+index 1c380e9..4820e38 100644
+--- a/engines/director/movie.cpp
++++ b/engines/director/movie.cpp
+@@ -97,6 +97,8 @@ Movie::Movie(Window *window) {
+ }
+ 
+ Movie::~Movie() {
++	// Never retain action IDs from a destroyed movie/script archive.
++	_vm->_wm->discardJotoMenuFor(this);
+ 	if (_sharedCast && _sharedCast->getArchive()) {
+ 		debug(0, "@@   Clearing shared cast '%s'", _sharedCast->getArchive()->getPathName().toString().c_str());
+ 
+diff --git a/graphics/macgui/macwindowmanager.cpp b/graphics/macgui/macwindowmanager.cpp
+index 8fc08db..46b2f1a 100644
+--- a/graphics/macgui/macwindowmanager.cpp
++++ b/graphics/macgui/macwindowmanager.cpp
+@@ -33,6 +33,7 @@
+ #include "graphics/macgui/macwindow.h"
+ #include "graphics/macgui/mactextwindow.h"
+ #include "graphics/macgui/macmenu.h"
++#include "graphics/joto-stick.h"
+ 
+ #include "image/bmp.h"
+ 
+@@ -294,6 +295,7 @@ void MacWindowManager::cleanupDesktopBmp() {
+ 
+ MacWindowManager::~MacWindowManager() {
+ 	Common::StackLock lock(_mutex);
++	clearJotoRetainedMenu();
+ 
+ 	for (Common::HashMap<uint, BaseMacWindow *>::iterator it = _windows.begin(); it != _windows.end(); it++)
+ 		delete it->_value;
+@@ -457,6 +459,8 @@ void MacWindowManager::addWindowInitialized(MacWindow *macwindow) {
+ }
+ 
+ MacMenu *MacWindowManager::addMenu() {
++	clearJotoRetainedMenu();
++	_jotoInstalledMenuOwner = nullptr;
+ 	if (_menu) {
+ 		_windows[_menu->getId()] = nullptr;
+ 		delete _menu;
+@@ -487,6 +491,8 @@ MacMenu *MacWindowManager::getMenu(int id) {
+ }
+ 
+ void MacWindowManager::removeMenu() {
++	clearJotoRetainedMenu();
++	_jotoInstalledMenuOwner = nullptr;
+ 	if (_menu) {
+ 		_windows[_menu->getId()] = nullptr;
+ 		delete _menu;
+@@ -494,6 +500,70 @@ void MacWindowManager::removeMenu() {
+ 	}
+ }
+ 
++void MacWindowManager::clearJotoRetainedMenu() {
++	delete _jotoRetainedMenu;
++	_jotoRetainedMenu = nullptr;
++	_jotoRetainedMenuOwner = nullptr;
++}
++
++bool MacWindowManager::hasJotoRetainedMenu(const void *owner) const {
++	return owner && _jotoRetainedMenu && _jotoRetainedMenuOwner == owner;
++}
++
++void MacWindowManager::discardJotoMenuFor(const void *owner) {
++	if (hasJotoRetainedMenu(owner))
++		clearJotoRetainedMenu();
++	if (_jotoInstalledMenuOwner == owner)
++		_jotoInstalledMenuOwner = nullptr;
++}
++
++void MacWindowManager::retainJotoMenu(const void *owner) {
++	if (!_menu) {
++		// Repeated installMenu(0) calls for the same movie keep its cache.
++		if (!hasJotoRetainedMenu(owner))
++			clearJotoRetainedMenu();
++		return;
++	}
++	if (!owner || _jotoInstalledMenuOwner != owner) {
++		removeMenu();
++		return;
++	}
++	clearJotoRetainedMenu();
++	if (_menu->isMenuActive())
++		_menu->closeMenu();
++	_menu->setVisible(false);
++	_windows[_menu->getId()] = nullptr;
++	_jotoRetainedMenu = _menu;
++	_jotoRetainedMenuOwner = owner;
++	_jotoInstalledMenuOwner = nullptr;
++	_menu = nullptr;
++	_menuTimer = 0;
++	setFullRefresh(true);
++}
++
++bool MacWindowManager::processJotoRetainedMenu(Common::Event &event, const void *owner) {
++	if (_menu || !hasJotoRetainedMenu(owner) || !(_mode & kWMModalMenuMode) ||
++		event.type != Common::EVENT_CUSTOM_ENGINE_ACTION_START ||
++		event.customType != Joto::kMenuTriggerAction || !Joto::menuTrigger().pending())
++		return false;
++
++	// Attach only for the existing modal menubar loop. Lingo and ordinary
++	// mouse input still see no installed menu before and after this hold.
++	MacMenu *retained = _jotoRetainedMenu;
++	_jotoRetainedMenu = nullptr;
++	_jotoRetainedMenuOwner = nullptr;
++	_menu = retained;
++	_jotoInstalledMenuOwner = owner;
++	_windows[retained->getId()] = retained;
++	const Common::Rect bounds = getScreenBounds();
++	retained->resize(bounds.width(), bounds.height());
++	debug("JOTOFix menu: restoring hidden menubar for R2");
++	const bool handled = processEvent(event);
++	if (_menu == retained)
++		retainJotoMenu(owner);
++	return handled;
++}
++
+ void MacWindowManager::activateMenu() {
+ 	if (!_menu || ((_mode & kWMModeAutohideMenu) && _menu->isVisible()))
+ 		return;
+diff --git a/graphics/macgui/macwindowmanager.h b/graphics/macgui/macwindowmanager.h
+index afb721b..93509f9 100644
+--- a/graphics/macgui/macwindowmanager.h
++++ b/graphics/macgui/macwindowmanager.h
+@@ -212,6 +212,13 @@ public:
+ 	void addMenu(int id, MacMenu *menu);
+ 
+ 	void removeMenu();
++	// Jewels can explicitly uninstall its menubar. Preserve it for an R2
++	// hold only, and only while its owning movie/script archive is alive.
++	void markJotoMenuOwner(const void *owner) { _jotoInstalledMenuOwner = owner; }
++	void retainJotoMenu(const void *owner);
++	bool hasJotoRetainedMenu(const void *owner) const;
++	bool processJotoRetainedMenu(Common::Event &event, const void *owner);
++	void discardJotoMenuFor(const void *owner);
+ 	void activateMenu();
+ 
+ 	void activateScreenCopy();
+@@ -472,6 +479,10 @@ private:
+ 	uint _paletteSize;
+ 
+ 	MacMenu *_menu;
++	MacMenu *_jotoRetainedMenu = nullptr;
++	const void *_jotoRetainedMenuOwner = nullptr;
++	const void *_jotoInstalledMenuOwner = nullptr;
++	void clearJotoRetainedMenu();
+ 	uint32 _menuDelay;
+ 
+ 	Engine *_engineP;
