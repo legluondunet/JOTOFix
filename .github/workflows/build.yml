@@ -1,11 +1,6 @@
 name: Build JOTOFix
 
 on:
-  push:
-    branches:
-      - ci/jotofix-gui-trim
-    paths:
-      - '.github/workflows/build.yml'
   workflow_dispatch:
     inputs:
       platform:
@@ -194,7 +189,7 @@ jobs:
           retention-days: 1
           compression-level: 9
   windows:
-    if: github.event_name == 'push' || inputs.platform == 'windows' || inputs.platform == 'both'
+    if: inputs.platform == 'windows' || inputs.platform == 'both'
     name: Windows x64 (SDL3 static dependencies)
     runs-on: windows-latest
     timeout-minutes: 60
@@ -301,7 +296,6 @@ jobs:
             cp build/engine/JOTOFix.exe build/windows-debug/JOTOFix.exe
             printf '%s\n' "$JOTOFIX_BUILD_REVISION" > build/windows-debug/docs/revision.txt
           fi
-          # Build 76: validate save streams and trace restoration.
           nm -C --defined-only build/engine/JOTOFix.exe > build/player-symbols.txt
           grep -E 'GUI::dumpAllDialogs|MainMenuDialog::|GUI::Launcher|GUI::GlobalOptionsDialog|GUI::SaveLoadChooser|GUI::FileBrowserDialog|GUI::MessageDialog|GUI::ThemeEngine' build/player-symbols.txt > build/engine/docs/remaining-gui-symbols.txt || true
           for pattern in 'GUI::dumpAllDialogs' 'MainMenuDialog::' 'GUI::Launcher' 'GUI::GlobalOptionsDialog' 'GUI::SaveLoadChooser' 'GUI::FileBrowserDialog' 'GUI::MessageDialog' 'GUI::ThemeEngine'; do
