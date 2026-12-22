@@ -908,6 +908,15 @@ elif ! sed 's/\r$//' "$open_selection_patch" | git apply --reverse --check; then
     exit 1
 fi
 echo "JOTOFix explicit Open selection and Lingo quit unwind active"
+# Validate the original Jewels save envelope before restoring Lingo commands.
+restore_validation_patch="$root/engine/patches/0030-jotofix-validate-save-streams-and-trace-restore.patch"
+if sed 's/\r$//' "$restore_validation_patch" | git apply --check; then
+    sed 's/\r$//' "$restore_validation_patch" | git apply
+elif ! sed 's/\r$//' "$restore_validation_patch" | git apply --reverse --check; then
+    echo "JOTOFix save validation patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix save stream validation and restore diagnostics active"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-3}"
