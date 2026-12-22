@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 83: show only active menu shortcuts.
+  # Build 84: restore Ctrl+M and Ctrl+R menu shortcuts.
   push:
     branches: [ui/menu-appearance-options]
     paths: ['.github/workflows/build.yml']
