@@ -1,0 +1,506 @@
+diff --git a/backends/saves/default/default-saves.cpp b/backends/saves/default/default-saves.cpp
+index 9587494..33da37b 100644
+--- a/backends/saves/default/default-saves.cpp
++++ b/backends/saves/default/default-saves.cpp
+@@ -19,6 +19,13 @@
+  *
+  */
+ 
++// The dedicated save transaction requires native file APIs.
++#define FORBIDDEN_SYMBOL_ALLOW_ALL
++#if defined(WIN32) || defined(_WIN32)
++#define WIN32_LEAN_AND_MEAN
++#include <windows.h>
++#endif
++
+ #include "common/scummsys.h"
+ 
+ #ifdef USE_CLOUD
+@@ -30,6 +37,7 @@
+ #if !defined(DISABLE_DEFAULT_SAVEFILEMANAGER)
+ 
+ #include "backends/saves/default/default-saves.h"
++#include "backends/saves/default/joto-atomic-save.h"
+ 
+ #include "common/savefile.h"
+ #include "common/util.h"
+@@ -175,6 +183,46 @@ Common::OutSaveFile *DefaultSaveFileManager::openForSaving(const Common::String
+ 	return result;
+ }
+ 
++bool DefaultSaveFileManager::writeSavefileAtomically(const Common::String &filename,
++		const byte *data, uint32 size) {
++	// SaveFileManager accepts basenames only. No path traversal or NTFS ADS.
++	if (filename.empty() || filename == "." || filename == ".." ||
++			filename.contains('/') || filename.contains('\\') || filename.contains(':')) {
++		setError(Common::kWritingFailed, "Invalid save filename");
++		return false;
++	}
++	const Common::Path savePathName = getSavePath();
++	assureCached(savePathName);
++	if (getError().getCode() != Common::kNoError)
++		return false;
++	for (const auto &lockedFile : _lockedFiles) {
++		if (filename.equalsIgnoreCase(lockedFile)) {
++			setError(Common::kWritingFailed, "Savefile is locked");
++			return false;
++		}
++	}
++	const SaveFileCache::const_iterator file = _saveFileCache.find(filename);
++	const Common::FSNode target = file == _saveFileCache.end() ?
++		Common::FSNode(savePathName).getChild(filename) : file->_value;
++	const JotoAtomicSave::Result result = JotoAtomicSave::replace(
++		savePathName.toString(Common::Path::kNativeSeparator),
++		target.getPath().toString(Common::Path::kNativeSeparator), data, size);
++	if (!JotoAtomicSave::committed(result)) {
++		setError(Common::kWritingFailed, JotoAtomicSave::description(result));
++		return false;
++	}
++	if (result == JotoAtomicSave::CommittedWithoutDirectorySync)
++		warning("JOTOFix save: %s", JotoAtomicSave::description(result));
++	_saveFileCache[filename] = Common::FSNode(target.getPath());
++#ifdef USE_CLOUD
++	Common::HashMap<Common::String, uint32> timestamps = loadTimestamps();
++	timestamps[filename] = INVALID_TIMESTAMP;
++	saveTimestamps(timestamps);
++	CloudMan.syncSaves();
++#endif
++	return true;
++}
++
+ bool DefaultSaveFileManager::removeSavefile(const Common::String &filename) {
+ 	// Assure the savefile name cache is up-to-date.
+ 	assureCached(getSavePath());
+diff --git a/backends/saves/default/default-saves.h b/backends/saves/default/default-saves.h
+index f8f7136..62cc26b 100644
+--- a/backends/saves/default/default-saves.h
++++ b/backends/saves/default/default-saves.h
+@@ -41,6 +41,7 @@ public:
+ 	Common::InSaveFile *openRawFile(const Common::String &filename) override;
+ 	Common::InSaveFile *openForLoading(const Common::String &filename) override;
+ 	Common::OutSaveFile *openForSaving(const Common::String &filename, bool compress = true) override;
++	bool writeSavefileAtomically(const Common::String &filename, const byte *data, uint32 size) override;
+ 	bool removeSavefile(const Common::String &filename) override;
+ 	bool exists(const Common::String &filename) override;
+ 
+diff --git a/backends/saves/default/joto-atomic-save.h b/backends/saves/default/joto-atomic-save.h
+new file mode 100644
+index 0000000..6f79a65
+--- /dev/null
++++ b/backends/saves/default/joto-atomic-save.h
+@@ -0,0 +1,202 @@
++/* JOTOFix durable replacement for Windows and Linux. GPL-3.0-or-later. */
++#ifndef BACKENDS_SAVES_DEFAULT_JOTO_ATOMIC_SAVE_H
++#define BACKENDS_SAVES_DEFAULT_JOTO_ATOMIC_SAVE_H
++
++// This backend is allowed to use the native file APIs. In particular, do
++// not use SaveFileManager::renameSavefile: it copies into the destination.
++#include "common/str.h"
++#include <stdlib.h>
++#include <string.h>
++#if defined(WIN32) || defined(_WIN32)
++#include <windows.h>
++#elif defined(__linux__)
++#include <stdio.h>
++#include <unistd.h>
++#include <fcntl.h>
++#endif
++
++namespace JotoAtomicSave {
++
++enum Result {
++	Committed, CommittedWithoutDirectorySync, TemporaryFileFailed,
++	WriteFailed, VerificationFailed, ReplaceFailed, Unsupported
++};
++
++inline bool committed(Result result) {
++	return result == Committed || result == CommittedWithoutDirectorySync;
++}
++
++inline const char *description(Result result) {
++	switch (result) {
++	case Committed: return "committed";
++	case CommittedWithoutDirectorySync: return "committed (directory sync unavailable)";
++	case TemporaryFileFailed: return "temporary file creation failed";
++	case WriteFailed: return "write or sync failed";
++	case VerificationFailed: return "temporary file verification failed";
++	case ReplaceFailed: return "atomic replacement failed";
++	case Unsupported: return "unsupported platform";
++	}
++	return "unknown error";
++}
++
++#if defined(WIN32) || defined(_WIN32)
++// Filesystem paths in the SDL Windows backend are UTF-8. Use the Unicode
++// APIs directly, without the legacy DeleteFile+MoveFile fallback.
++inline wchar_t *widePath(const Common::String &path) {
++	const int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.c_str(), -1, nullptr, 0);
++	if (!length)
++		return nullptr;
++	wchar_t *result = (wchar_t *)malloc((size_t)length * sizeof(wchar_t));
++	if (!result || !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.c_str(), -1, result, length)) {
++		free(result);
++		return nullptr;
++	}
++	return result;
++}
++#endif
++
++// The caller validates the in-memory save envelope. Write to a uniquely
++// created sibling, sync it, read it back byte-for-byte, then commit with a
++// single native replacement. Never truncate or delete the old destination
++// as a fallback. Only temporary files owned by this invocation are removed.
++inline Result replace(const Common::String &directory, const Common::String &target,
++		const byte *data, uint32 size) {
++	if (!data || !size)
++		return WriteFailed;
++#if defined(WIN32) || defined(_WIN32)
++	(void)directory;
++	wchar_t *destination = widePath(target);
++	if (!destination)
++		return TemporaryFileFailed;
++	wchar_t *temporary = nullptr;
++	HANDLE file = INVALID_HANDLE_VALUE;
++	for (uint n = 0; n < 256; ++n) {
++		const Common::String name = target + Common::String::format(".joto-tmp-%lu-%u",
++			(unsigned long)GetCurrentProcessId(), n);
++		temporary = widePath(name);
++		if (!temporary)
++			break;
++		file = CreateFileW(temporary, GENERIC_READ | GENERIC_WRITE, 0, nullptr,
++			CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
++		if (file != INVALID_HANDLE_VALUE)
++			break;
++		const DWORD code = GetLastError();
++		free(temporary);
++		temporary = nullptr;
++		if (code != ERROR_FILE_EXISTS && code != ERROR_ALREADY_EXISTS)
++			break;
++	}
++	if (file == INVALID_HANDLE_VALUE) {
++		free(destination);
++		free(temporary);
++		return TemporaryFileFailed;
++	}
++	Result result = Committed;
++	uint32 offset = 0;
++	while (offset < size) {
++		const DWORD want = (size - offset > 65536) ? 65536 : (DWORD)(size - offset);
++		DWORD written = 0;
++		if (!WriteFile(file, data + offset, want, &written, nullptr) || written != want) {
++			result = WriteFailed;
++			break;
++		}
++		offset += written;
++	}
++	if (result == Committed && !FlushFileBuffers(file))
++		result = WriteFailed;
++	LARGE_INTEGER zero;
++	zero.QuadPart = 0;
++	if (result == Committed && !SetFilePointerEx(file, zero, nullptr, FILE_BEGIN))
++		result = VerificationFailed;
++	offset = 0;
++	while (result == Committed && offset < size) {
++		byte buffer[4096];
++		const DWORD want = (size - offset > sizeof(buffer)) ? sizeof(buffer) : (DWORD)(size - offset);
++		DWORD got = 0;
++		if (!ReadFile(file, buffer, want, &got, nullptr) || got != want ||
++				memcmp(buffer, data + offset, want) != 0) {
++			result = VerificationFailed;
++			break;
++		}
++		offset += got;
++	}
++	if (result == Committed) {
++		byte extra;
++		DWORD got = 0;
++		if (!ReadFile(file, &extra, 1, &got, nullptr) || got != 0)
++			result = VerificationFailed;
++	}
++	if (!CloseHandle(file) && result == Committed)
++		result = WriteFailed;
++	if (result == Committed && !MoveFileExW(temporary, destination,
++			MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
++		result = ReplaceFailed;
++	if (!committed(result))
++		DeleteFileW(temporary);
++	free(temporary);
++	free(destination);
++	return result;
++#elif defined(__linux__)
++	const Common::String pattern = target + ".joto-tmp-XXXXXX";
++	char *temporary = (char *)malloc(pattern.size() + 1);
++	if (!temporary)
++		return TemporaryFileFailed;
++	memcpy(temporary, pattern.c_str(), pattern.size() + 1);
++	const int fd = mkstemp(temporary);
++	if (fd < 0) {
++		free(temporary);
++		return TemporaryFileFailed;
++	}
++	FILE *file = fdopen(fd, "w+b");
++	if (!file) {
++		close(fd);
++		unlink(temporary);
++		free(temporary);
++		return TemporaryFileFailed;
++	}
++	Result result = Committed;
++	if (fwrite(data, 1, size, file) != size || ferror(file) ||
++			fflush(file) != 0 || fsync(fd) != 0)
++		result = WriteFailed;
++	if (result == Committed && fseek(file, 0, SEEK_SET) != 0)
++		result = VerificationFailed;
++	uint32 offset = 0;
++	while (result == Committed && offset < size) {
++		byte buffer[4096];
++		const uint32 want = (size - offset > sizeof(buffer)) ? sizeof(buffer) : size - offset;
++		if (fread(buffer, 1, want, file) != want || ferror(file) ||
++				memcmp(buffer, data + offset, want) != 0) {
++			result = VerificationFailed;
++			break;
++		}
++		offset += want;
++	}
++	if (result == Committed && (fgetc(file) != EOF || ferror(file)))
++		result = VerificationFailed;
++	if (fclose(file) != 0 && result == Committed)
++		result = WriteFailed;
++	if (result == Committed) {
++		if (rename(temporary, target.c_str()) != 0) {
++			result = ReplaceFailed;
++		} else {
++			// Persist the renamed directory entry as well as file contents.
++			const int dirfd = open(directory.c_str(), O_RDONLY | O_DIRECTORY);
++			if (dirfd < 0 || fsync(dirfd) != 0)
++				result = CommittedWithoutDirectorySync;
++			if (dirfd >= 0)
++				close(dirfd);
++		}
++	}
++	if (!committed(result))
++		unlink(temporary);
++	free(temporary);
++	return result;
++#else
++	(void)directory;
++	(void)target;
++	return Unsupported; // Never fall back to a destructive write.
++#endif
++}
++
++} // namespace JotoAtomicSave
++#endif
+diff --git a/common/savefile.h b/common/savefile.h
+index d93d03b..c5c65e0 100644
+--- a/common/savefile.h
++++ b/common/savefile.h
+@@ -201,6 +201,13 @@ public:
+ 	 */
+ 	virtual OutSaveFile *openForSaving(const String &name, bool compress = true) = 0;
+ 
++	/**
++	 * Replace an uncompressed file with verified data atomically, where
++	 * supported. A false return must leave any existing destination intact.
++	 * The default is deliberately fail-closed (no copy/truncate fallback).
++	 */
++	virtual bool writeSavefileAtomically(const String &, const byte *, uint32) { return false; }
++
+ 	/**
+ 	 * Open the file with the specified @p name in the given directory for loading.
+ 	 *
+diff --git a/engines/director/joto-save-transaction.h b/engines/director/joto-save-transaction.h
+new file mode 100644
+index 0000000..45bf9c9
+--- /dev/null
++++ b/engines/director/joto-save-transaction.h
+@@ -0,0 +1,33 @@
++/* JOTOFix validates a complete save before starting a transaction. GPL-3.0-or-later. */
++#ifndef DIRECTOR_JOTO_SAVE_TRANSACTION_H
++#define DIRECTOR_JOTO_SAVE_TRANSACTION_H
++
++#include "director/joto-save-validation.h"
++#include "common/memstream.h"
++#include "common/savefile.h"
++
++namespace Director {
++namespace JotoSaveTransaction {
++
++enum Result { Saved, Incomplete, IOFailure };
++
++// SaveToFile writes the terminator as its last line, followed by a CR.
++// A merely partially serialized buffer must never replace a previous save.
++inline Result commit(Common::SaveFileManager &manager, const Common::String &filename,
++		const byte *data, uint32 size) {
++	static const char end[] = "\rEND FILE\r";
++	const uint footer = sizeof(end) - 1;
++	if (!data || size < footer)
++		return Incomplete;
++	for (uint i = 0; i < footer; ++i)
++		if (data[size - footer + i] != (byte)end[i])
++			return Incomplete;
++	Common::MemoryReadStream check(data, size);
++	if (JotoSaveValidation::inspect(check) != JotoSaveValidation::Valid)
++		return Incomplete;
++	return manager.writeSavefileAtomically(filename, data, size) ? Saved : IOFailure;
++}
++
++} // namespace JotoSaveTransaction
++} // namespace Director
++#endif
+diff --git a/engines/director/lingo/xlibs/f/fileio.cpp b/engines/director/lingo/xlibs/f/fileio.cpp
+index 7a16604..7af4eff 100644
+--- a/engines/director/lingo/xlibs/f/fileio.cpp
++++ b/engines/director/lingo/xlibs/f/fileio.cpp
+@@ -133,6 +133,9 @@ delete object me -- deletes the open file
+ #include "director/types.h"
+ #include "director/util.h"
+ #include "director/joto-save-validation.h"
++#include "director/joto-save-transaction.h"
++#include "graphics/joto-language.h"
++#include "graphics/joto-message.h"
+ #include "director/lingo/lingo.h"
+ #include "director/lingo/lingo-object.h"
+ #include "director/lingo/lingo-utils.h"
+@@ -247,6 +250,20 @@ static bool jotoOpenGameHandler() {
+ 	return frame && frame->sp.name && frame->sp.name->equalsIgnoreCase("openGame");
+ }
+ 
++static bool jotoSaveHandler() {
++	if (!g_lingo || !g_lingo->_state)
++		return false;
++	for (const auto *frame : g_lingo->_state->callstack) {
++		if (!frame || !frame->sp.name)
++			continue;
++		const Common::String &name = *frame->sp.name;
++		if (name.equalsIgnoreCase("saveGame") || name.equalsIgnoreCase("saveGameAs") ||
++				name.equalsIgnoreCase("saveAsGame") || name.equalsIgnoreCase("saveToFile"))
++			return true;
++	}
++	return false;
++}
++
+ FileIOError FileObject::open(const Common::String &origpath, const Common::String &mode) {
+ 	Common::SaveFileManager *saves = g_system->getSavefileManager();
+ 	Common::String path = origpath;
+@@ -335,23 +352,53 @@ FileIOError FileObject::open(const Common::String &origpath, const Common::Strin
+ 	}
+ 
+ 	_filename = new Common::String(filename);
++	_jotoSaveWrite = Common::String(g_director->getGameId()) == "jewels1" &&
++		option.equalsIgnoreCase("write") && (mode.hasPrefix("?") || jotoSaveHandler() ||
++			filename.hasSuffixIgnoreCase(".jot.txt"));
++	if (_jotoSaveWrite)
++		debug("JOTOFix save: begin transaction file=%s", filename.c_str());
+ 	return kErrorNone;
+ }
+ 
+-void FileObject::clear() {
++void FileObject::clear(bool reportFailure) {
++	bool failed = false;
+ 	if (_outStream) {
+-		// When opening a file in write mode with FileIO, any existing data is only destroyed
+-		// after the first write. In order to be compatible with the POSIX expectation that
+-		// opening a write handle destroys the file, we need to defer the actual save operation
+-		// until after we know data has been written.
+-		if (_outStream->size()) {
+-			Common::SaveFileManager *saves = g_system->getSavefileManager();
+-			Common::OutSaveFile *outFile = saves->openForSaving(*_filename, false);
+-			outFile->write(_outStream->getData(), _outStream->size());
+-			outFile->finalize();
+-			// Add to search index
+-			((SavedArchive *)SearchMan.getArchive(kSavedFilesArchive))->_addFile(*_filename);
+-			delete outFile;
++		// Defer writes until disposal: never modify an existing Jewels save
++		// if the serializer was interrupted before emitting its end marker.
++		const int64 bytes = _outStream->size();
++		if (!g_system || !_filename) {
++			failed = _jotoSaveWrite;
++			_lastError = kErrorIO;
++		} else if (_jotoSaveWrite) {
++			using namespace JotoSaveTransaction;
++			const Result result = bytes > 0 && bytes <= 0xffffffffLL && !_outStream->err() ?
++				commit(*g_system->getSavefileManager(), *_filename, _outStream->getData(), (uint32)bytes) : Incomplete;
++			failed = result != Saved;
++			debug("JOTOFix save: transaction file=%s bytes=%lld result=%s", _filename->c_str(),
++				(long long)bytes, result == Saved ? "committed" : result == Incomplete ? "incomplete (not written)" : "I/O failure (previous file retained)");
++			if (result == IOFailure)
++				warning("JOTOFix save: %s", g_system->getSavefileManager()->getErrorDesc().c_str());
++			if (failed)
++				_lastError = kErrorIO;
++			else if (Common::Archive *archive = SearchMan.getArchive(kSavedFilesArchive))
++				static_cast<SavedArchive *>(archive)->_addFile(*_filename);
++		} else if (bytes > 0) {
++			// Preserve ordinary FileIO behavior for non-save files, but check
++			// the returned stream instead of dereferencing a failed open.
++			Common::OutSaveFile *outFile = g_system->getSavefileManager()->openForSaving(*_filename, false);
++			if (outFile) {
++				const bool wrote = outFile->write(_outStream->getData(), bytes) == bytes;
++				outFile->finalize();
++				if (wrote && !outFile->err()) {
++					if (Common::Archive *archive = SearchMan.getArchive(kSavedFilesArchive))
++						static_cast<SavedArchive *>(archive)->_addFile(*_filename);
++				} else {
++					_lastError = kErrorIO;
++				}
++				delete outFile;
++			} else {
++				_lastError = kErrorIO;
++			}
+ 		}
+ 		delete _outStream;
+ 		_outStream = nullptr;
+@@ -364,11 +411,22 @@ void FileObject::clear() {
+ 		delete _inStream;
+ 		_inStream = nullptr;
+ 	}
++	_jotoSaveWrite = false;
++
++	// An explicit save failure is reported in the existing in-game panel.
++	// Destruction on shutdown must never create a new dialog.
++	if (failed && reportFailure && g_system && Joto::Overlay::canRun()) {
++		Joto::MessagePanel message(
++			Joto::label("Unable to save the game. Any previous save was preserved.",
++				"Impossible d’enregistrer la partie. Toute sauvegarde précédente a été conservée."),
++			Common::U32String("OK"));
++		message.run();
++	}
+ }
+ 
+ void FileObject::dispose() {
+ 	_disposed = true;
+-	clear();
++	clear(true);
+ }
+ 
+ FileIOError FileObject::saveFileError() {
+@@ -441,7 +499,7 @@ void FileIO::m_openFile(int nargs) {
+ void FileIO::m_closeFile(int nargs) {
+ 	FileObject *me = static_cast<FileObject *>(g_lingo->_state->me.u.obj);
+ 
+-	me->clear();
++	me->clear(true);
+ }
+ 
+ // FIXME: split out filename-to-savegame logic from open() so we can implement createFile
+diff --git a/engines/director/lingo/xlibs/f/fileio.h b/engines/director/lingo/xlibs/f/fileio.h
+index 056f530..ad845fc 100644
+--- a/engines/director/lingo/xlibs/f/fileio.h
++++ b/engines/director/lingo/xlibs/f/fileio.h
+@@ -57,6 +57,7 @@ public:
+ 	Common::SeekableReadStream *_inStream;
+ 	Common::MemoryWriteStreamDynamic *_outStream;
+ 	FileIOError _lastError;
++	bool _jotoSaveWrite = false;
+ 
+ public:
+ 	FileObject(ObjectType objType);
+@@ -67,7 +68,7 @@ public:
+ 	Datum getProp(const Common::String &propName) override;
+ 
+ 	FileIOError open(const Common::String &origpath, const Common::String &mode);
+-	void clear();
++	void clear(bool reportFailure = false);
+ 	FileIOError saveFileError();
+ 	void dispose() override;
+ };
