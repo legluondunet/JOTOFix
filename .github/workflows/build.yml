@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 82: Options overlay and Windows 95-inspired menu refinement.
+  # Build 83: show only active menu shortcuts.
   push:
     branches: [ui/menu-appearance-options]
     paths: ['.github/workflows/build.yml']
