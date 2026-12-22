@@ -1,0 +1,176 @@
+diff --git a/backends/events/default/default-events.cpp b/backends/events/default/default-events.cpp
+index 246eb9d..af6ea24 100644
+--- a/backends/events/default/default-events.cpp
++++ b/backends/events/default/default-events.cpp
+@@ -111,6 +111,7 @@ bool DefaultEventManager::notifyEvent(const Common::Event &ev) {
+ 		}
+ 	}
+ 	if (menuBefore != _jotoMenuTrigger.held()) {
++		_virtualMouse->setJotoMenuActive(_jotoMenuTrigger.held());
+ 		Common::Event menu;
+ 		menu.type = _jotoMenuTrigger.held() ? Common::EVENT_CUSTOM_ENGINE_ACTION_START :
+ 			Common::EVENT_CUSTOM_ENGINE_ACTION_END;
+diff --git a/backends/keymapper/virtual-mouse.cpp b/backends/keymapper/virtual-mouse.cpp
+index cb6d893..3240b87 100644
+--- a/backends/keymapper/virtual-mouse.cpp
++++ b/backends/keymapper/virtual-mouse.cpp
+@@ -62,6 +62,7 @@ bool VirtualMouse::pollEvent(Event &event) {
+ 		_inputAxisPositionX = _inputAxisPositionY = 0;
+ 		_mouseVelocityX = _mouseVelocityY = 0;
+ 		_subPixelRemainderX = _subPixelRemainderY = 0;
++		_jotoSelection.reset();
+ 		return false;
+ 	}
+ 	// Update the virtual mouse once per frame (assuming 60Hz)
+@@ -71,6 +72,15 @@ bool VirtualMouse::pollEvent(Event &event) {
+ 	}
+ 	_lastUpdateMillis = curTime;
+ 
++	// Let the two mapped axes settle together before generating a single
++	// menu-only selection. No mouse button event is injected into the game.
++	if (_jotoMenuActive &&
++		_jotoSelection.released(_mouseVelocityX == 0.f && _mouseVelocityY == 0.f, curTime)) {
++		event.type = EVENT_CUSTOM_ENGINE_ACTION_START;
++		event.customType = Joto::kMenuStickReleaseAction;
++		return true;
++	}
++
+ 	// Adjust the speed of the cursor according to the virtual screen resolution
+ 	Common::Rect screenSize;
+ 	if (g_system->isOverlayVisible()) {
+@@ -98,6 +108,9 @@ bool VirtualMouse::pollEvent(Event &event) {
+ 		return false;
+ 	}
+ 
++	if (_jotoMenuActive)
++		_jotoSelection.moved();
++
+ 	// Send a mouse event
+ 	Common::Point oldPos = g_system->getEventManager()->getMousePos();
+ 
+@@ -116,6 +129,13 @@ bool VirtualMouse::pollEvent(Event &event) {
+ }
+ 
+ bool VirtualMouse::notifyEvent(const Event &event) {
++	if (event.type == EVENT_FOCUS_LOST || event.type == EVENT_INPUT_CHANGED) {
++		_jotoSelection.reset();
++		_inputAxisPositionX = _inputAxisPositionY = 0;
++		_mouseVelocityX = _mouseVelocityY = 0.f;
++		_subPixelRemainderX = _subPixelRemainderY = 0.f;
++		return false;
++	}
+ 	if (event.type != EVENT_CUSTOM_BACKEND_ACTION_AXIS) {
+ 		return false;
+ 	}
+diff --git a/backends/keymapper/virtual-mouse.h b/backends/keymapper/virtual-mouse.h
+index 00ba62a..ac151df 100644
+--- a/backends/keymapper/virtual-mouse.h
++++ b/backends/keymapper/virtual-mouse.h
+@@ -25,6 +25,7 @@
+ #include "common/scummsys.h"
+ 
+ #include "common/events.h"
++#include "graphics/joto-stick.h"
+ 
+ namespace Common {
+ 
+@@ -55,6 +56,12 @@ public:
+ 	/** Add the virtual mouse keymapper actions to a keymap */
+ 	void addActionsToKeymap(Keymap *keymap);
+ 
++	// The default event manager enables release-to-select only while R2 is held.
++	void setJotoMenuActive(bool active) {
++		_jotoMenuActive = active;
++		_jotoSelection.reset();
++	}
++
+ private:
+ 	static const int32 kUpdateDelay = 12;
+ 	static const int32 kDefaultScreenWidth = 640;
+@@ -83,6 +90,8 @@ private:
+ 	float _subPixelRemainderY;
+ 
+ 	uint32 _lastUpdateMillis;
++	bool _jotoMenuActive = false;
++	Joto::StickNeutralSelection _jotoSelection;
+ };
+ 
+ } // End of namespace Common
+diff --git a/graphics/joto-stick.h b/graphics/joto-stick.h
+index a81d586..2e998b9 100644
+--- a/graphics/joto-stick.h
++++ b/graphics/joto-stick.h
+@@ -61,7 +61,7 @@ inline bool menuTriggerEvent(const Common::Event &ev) {
+ 	return ev.type == Common::EVENT_JOYAXIS_MOTION &&
+ 		ev.joystick.axis == Common::JOYSTICK_AXIS_RIGHT_TRIGGER;
+ }
+-enum { kMenuTriggerAction = 0x4a4f544f };
++enum { kMenuTriggerAction = 0x4a4f544f, kMenuStickReleaseAction = 0x4a4f5450 };
+ 
+ class MenuTrigger {
+ 	bool _held = false;
+@@ -71,6 +71,31 @@ public:
+ 	void reset() { _held = false; }
+ };
+ 
++// Arm only after real virtual-mouse movement. Wait for a stable neutral
++// stick so a transient zero between mapped axes cannot execute a command.
++class StickNeutralSelection {
++	bool _moved = false, _settling = false;
++	uint32 _neutralSince = 0;
++public:
++	void reset() { _moved = _settling = false; }
++	void moved() { _moved = true; _settling = false; }
++	bool released(bool neutral, uint32 now) {
++		if (!_moved) return false;
++		if (!neutral) {
++			_settling = false;
++			return false;
++		}
++		if (!_settling) {
++			_settling = true;
++			_neutralSince = now;
++			return false;
++		}
++		if (now - _neutralSince < 50) return false;
++		reset();
++		return true;
++	}
++};
++
+ class ArrowKeys {
+ 	ArrowStick _stick;
+ 	unsigned _dpad = 0, _held = 0;
+diff --git a/graphics/macgui/macmenu.cpp b/graphics/macgui/macmenu.cpp
+index fc96a68..344df1f 100644
+--- a/graphics/macgui/macmenu.cpp
++++ b/graphics/macgui/macmenu.cpp
+@@ -1374,6 +1374,28 @@ bool MacMenu::processEvent(Common::Event &event) {
+ 		}
+ 		return true;
+ 	}
++	// Releasing the virtual mouse stick over an enabled leaf command is
++	// equivalent to clicking it, only in the R2-opened modal menu.
++	if (event.type == Common::EVENT_CUSTOM_ENGINE_ACTION_START &&
++		event.customType == Joto::kMenuStickReleaseAction) {
++		if (_jotoTriggerMenu && _active && _isVisible &&
++			!(g_system->getEventManager()->getButtonState() & Common::EventManager::LBUTTON)) {
++			const Common::Point pos = g_system->getEventManager()->getMousePos();
++			mouseMove(pos.x, pos.y);
++			if (!_scrollTimerActive && _activeItem >= 0 && (uint)_activeItem < _items.size() &&
++				_items[_activeItem]->enabled && !_menustack.empty() && _activeSubItem >= 0) {
++				MacMenuSubMenu *submenu = _menustack.back();
++				if (submenu->bbox.contains(pos) && (uint)_activeSubItem < submenu->items.size()) {
++					MacMenuItem *item = submenu->items[_activeSubItem];
++					if (item->enabled && !item->submenu &&
++						(!item->text.empty() || !item->unicodeText.empty()))
++						mouseRelease(pos.x, pos.y);
++				}
++			}
++		}
++		return true;
++	}
++
+ 	if (!_isVisible && event.type != Common::EVENT_KEYDOWN)
+ 		return false;
+ 
