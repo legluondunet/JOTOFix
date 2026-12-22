@@ -1,10 +1,6 @@
 name: Build JOTOFix
 
 on:
-  # Build 77: single Windows test for atomic saves.
-  push:
-    branches: [fix/atomic-saves]
-    paths: ['.github/workflows/build.yml']
   workflow_dispatch:
     inputs:
       platform:
@@ -193,7 +189,7 @@ jobs:
           retention-days: 1
           compression-level: 9
   windows:
-    if: github.event_name == 'push' || inputs.platform == 'windows' || inputs.platform == 'both'
+    if: inputs.platform == 'windows' || inputs.platform == 'both'
     name: Windows x64 (SDL3 static dependencies)
     runs-on: windows-latest
     timeout-minutes: 60
