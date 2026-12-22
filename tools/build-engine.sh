@@ -917,6 +917,15 @@ elif ! sed 's/\r$//' "$restore_validation_patch" | git apply --reverse --check; 
     exit 1
 fi
 echo "JOTOFix save stream validation and restore diagnostics active"
+
+atomic_save_patch="$root/engine/patches/0031-jotofix-atomic-save-transactions.patch"
+if sed 's/\r$//' "$atomic_save_patch" | git apply --check; then
+    sed 's/\r$//' "$atomic_save_patch" | git apply
+elif ! sed 's/\r$//' "$atomic_save_patch" | git apply --reverse --check; then
+    echo "JOTOFix atomic save patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix validated atomic save transactions active"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-3}"
