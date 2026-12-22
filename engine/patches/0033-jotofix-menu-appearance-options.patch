@@ -79,7 +79,7 @@ index 9f8e79b..c86ef8b 100644
  		// and restore the game frame before the new overlay captures it.
  		if (_jotoAboutRequested) {
 diff --git a/engines/director/lingo/lingo-builtins.cpp b/engines/director/lingo/lingo-builtins.cpp
-index ed11588..5628d9c 100644
+index ed11588..f4885fc 100644
 --- a/engines/director/lingo/lingo-builtins.cpp
 +++ b/engines/director/lingo/lingo-builtins.cpp
 @@ -20,11 +20,13 @@
@@ -96,10 +96,58 @@ index ed11588..5628d9c 100644
  
  #include "graphics/macgui/macwindowmanager.h"
  
-@@ -2839,6 +2841,18 @@ void LB::b_importFileInto(int nargs) {
+@@ -2839,6 +2841,66 @@ void LB::b_importFileInto(int nargs) {
  	score->refreshPointersForCastMemberID(dst.asMemberID());
  }
  
++// The original Hide/Show Menubar command is redundant with JOTOFix's
++// automatic menu display. Match only the known English and French labels.
++static bool jotoObsoleteMenuVisibilityCommand(const Graphics::MacMenuItem *item) {
++	if (item->unicode || item->submenu)
++		return false;
++	Common::String name = item->text;
++	name.trim();
++	return name.equalsIgnoreCase("Hide Menubar") ||
++		name.equalsIgnoreCase("Hide Menu Bar") ||
++		name.equalsIgnoreCase("Show Menubar") ||
++		name.equalsIgnoreCase("Show Menu Bar") ||
++		name.equalsIgnoreCase("Masquer la barre de menus") ||
++		name.equalsIgnoreCase("Masquer la barre des menus") ||
++		name.equalsIgnoreCase("Afficher la barre de menus") ||
++		name.equalsIgnoreCase("Afficher la barre des menus");
++}
++
++static bool jotoMenuSeparator(const Graphics::MacMenuItem *item) {
++	return !item->submenu && item->text.empty() && item->unicodeText.empty();
++}
++
++static void jotoRemoveObsoleteMenuVisibilityCommands(Graphics::MacMenu *menu) {
++	for (int i = 0; i < menu->numberOfMenus(); ++i) {
++		Graphics::MacMenuItem *top = menu->getMenuItem(i);
++		if (!top || !top->submenu)
++			continue;
++		Graphics::MacMenuSubMenu *sub = top->submenu;
++		for (uint j = 0; j < sub->items.size();) {
++			if (!jotoObsoleteMenuVisibilityCommand(sub->items[j])) {
++				++j;
++				continue;
++			}
++			// Remove the complete item (including its Ctrl+H binding). The
++			// remaining commands keep their original Lingo script IDs.
++			menu->removeMenuItem(sub, j);
++			// Remove only a separator made redundant by removing this row:
++			// the usual case is the final Hide Menubar entry and its divider.
++			while (j > 0 && jotoMenuSeparator(sub->items[j - 1]) &&
++				(j == sub->items.size() || jotoMenuSeparator(sub->items[j]))) {
++				menu->removeMenuItem(sub, j - 1);
++				--j;
++			}
++			while (j == 0 && !sub->items.empty() && jotoMenuSeparator(sub->items[0]))
++				menu->removeMenuItem(sub, 0);
++		}
++	}
++}
++
 +static Joto::MenuStyle jotoConfiguredMenuStyle() {
 +	const Common::String domain = Common::ConfigManager::kApplicationDomain;
 +	const Joto::MenuStyle style = ConfMan.hasKey("joto_menu_style", domain) ?
@@ -115,7 +163,7 @@ index ed11588..5628d9c 100644
  void menuCommandsCallback(int action, Common::String &text, void *data) {
  	if (Common::String(g_director->getGameId()) == "jewels1")
  		debug("JOTOFix menu: command action=%d text=%s", action, Common::toPrintable(text).c_str());
-@@ -2846,6 +2860,10 @@ void menuCommandsCallback(int action, Common::String &text, void *data) {
+@@ -2846,6 +2908,10 @@ void menuCommandsCallback(int action, Common::String &text, void *data) {
  		g_director->_jotoAboutRequested = true;
  		return;
  	}
@@ -126,7 +174,7 @@ index ed11588..5628d9c 100644
  	g_director->getStage()->getCurrentMovie()->queueInputEvent(kEventMenuCallback, action);
  }
  
-@@ -2896,6 +2914,9 @@ void LB::b_installMenu(int nargs) {
+@@ -2896,6 +2962,9 @@ void LB::b_installMenu(int nargs) {
  
  	Graphics::MacMenu *menu = g_director->_wm->addMenu();
  	menu->setUTF8Text(utf8Menu);
@@ -136,12 +184,16 @@ index ed11588..5628d9c 100644
  	int submenu = -1;
  	Common::String submenuText;
  	Common::String command;
-@@ -3030,11 +3051,26 @@ void LB::b_installMenu(int nargs) {
+@@ -3028,13 +3097,28 @@ void LB::b_installMenu(int nargs) {
+ 		menu->createSubMenuFromString(submenu, submenuText.c_str(), 0);
+ 	}
  
- 	// Append the project menu without changing the order or action IDs of
- 	// the original game menus.
+-	// Append the project menu without changing the order or action IDs of
+-	// the original game menus.
 -	if (Common::String(g_director->getGameId()) == "jewels1") {
++	// Keep the order and action IDs of the remaining original commands.
 +	if (jotoMenu) {
++		jotoRemoveObsoleteMenuVisibilityCommands(menu);
 +		// Do not advertise a raw menu accelerator when no Lingo event handler
 +		// exists. Keep the menu label, action ID, and enabled state untouched.
 +		for (int i = 0; i < menu->numberOfMenus(); ++i) {
