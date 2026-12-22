@@ -823,6 +823,14 @@ elif ! sed 's/\r$//' "$remove_step_mode_patch" | git apply --reverse --check; th
     exit 1
 fi
 echo "JOTOFix continuous controller arrows active in all puzzles"
+wine_font_patch="$root/engine/patches/0020-jotofix-wine-system-font.patch"
+if sed 's/\r$//' "$wine_font_patch" | git apply --check; then
+    sed 's/\r$//' "$wine_font_patch" | git apply
+elif ! sed 's/\r$//' "$wine_font_patch" | git apply --reverse --check; then
+    echo "JOTOFix Wine system font patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix Windows GDI system font fallback active"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-3}"
