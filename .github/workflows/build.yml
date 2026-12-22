@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 78: single Windows test for the About panel.
+  # Build 79: test corrected About panel header name.
   push:
     branches: [ui/about-project-credits]
     paths: ['.github/workflows/build.yml']
