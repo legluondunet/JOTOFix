@@ -855,6 +855,14 @@ elif ! sed 's/\r$//' "$menu_reliability_patch" | git apply --reverse --check; th
     exit 1
 fi
 echo "JOTOFix modal quit and R2 menu reliability fixes active"
+menu_request_patch="$root/engine/patches/0024-jotofix-r2-held-menu-request.patch"
+if sed 's/\r$//' "$menu_request_patch" | git apply --check; then
+    sed 's/\r$//' "$menu_request_patch" | git apply
+elif ! sed 's/\r$//' "$menu_request_patch" | git apply --reverse --check; then
+    echo "JOTOFix held R2 menu request patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix held R2 menu request and trigger diagnostics active"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-3}"
