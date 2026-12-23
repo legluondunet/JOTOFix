@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 95: bundled Windows font strikes, consistent mattes and serialized tile gestures.
+  # Build 96: test the native 16px MS Sans Serif strike.
   push:
     branches: [ui/menu-appearance-options]
     paths: ['.github/workflows/build.yml']
