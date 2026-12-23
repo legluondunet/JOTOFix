@@ -1,0 +1,25 @@
+diff --git a/engines/director/castmember/bitmap.cpp b/engines/director/castmember/bitmap.cpp
+index c868d8c..306f13a 100644
+--- a/engines/director/castmember/bitmap.cpp
++++ b/engines/director/castmember/bitmap.cpp
+@@ -499,6 +499,20 @@ Graphics::Surface *BitmapCastMember::getDitherImg() {
+ 		}
+ 		if (_external || (targetBpp != 1) || (castPaletteId != currentPaletteId && !isColorCycling)) {
+ 			const auto pals = g_director->getLoadedPalettes();
++			// On an indexed display Director shows the indices using the
++			// current score palette if the bitmap's source palette is missing.
++			// When expanding to RGB, preserve that behavior rather than
++			// interpreting the same indices through an unrelated system palette.
++			if (targetBpp != 1 && !_external && !pals.contains(castPaletteId)) {
++				dither = _picture->_surface.convertTo(g_director->_wm->_pixelformat,
++						currentPalette->palette, currentPalette->length, nullptr, 0, Graphics::kDitherNaive);
++				debugC(3, kDebugImages, "BitmapCastMember::getDitherImg(): Missing source palette %s for cast %d; using score palette %s",
++						castPaletteId.asString().c_str(), _castId, currentPaletteId.asString().c_str());
++				if (!strcmp(g_director->getGameId(), "jewels1") && _picture->_surface.w >= 320 && _picture->_surface.h >= 200)
++					debug("JOTOFix palette: bitmap=%d movie=%s missing=%s score=%s",
++							_castId, movie->getMacName().c_str(), castPaletteId.asString().c_str(), currentPaletteId.asString().c_str());
++				break;
++			}
+ 			CastMemberID palIndex = pals.contains(castPaletteId) ? castPaletteId : CastMemberID(kClutSystemMac, -1);
+ 			const PaletteV4 &srcPal = pals.getVal(palIndex);
+ 
