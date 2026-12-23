@@ -945,6 +945,14 @@ elif ! sed 's/\r$//' "$menu_style_patch" | git apply --reverse --check; then
     exit 1
 fi
 echo "JOTOFix three persistent menu appearances active"
+navigation_save_patch="$root/engine/patches/0034-jotofix-restore-navigation-visibility-during-puzzle-saves.patch"
+if sed 's/\r$//' "$navigation_save_patch" | git apply --check; then
+    sed 's/\r$//' "$navigation_save_patch" | git apply
+elif ! sed 's/\r$//' "$navigation_save_patch" | git apply --reverse --check; then
+    echo "JOTOFix navigation save visibility patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix live MapNav visibility fallback during puzzle saves active"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-3}"
