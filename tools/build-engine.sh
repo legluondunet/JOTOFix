@@ -983,7 +983,9 @@ echo "Director missing indexed bitmap palette fallback active"
 for patch_name in \
     0037-director-resolve-initial-score-palette.patch \
     0038-director-d4-hidden-drag-source-mouseup.patch \
-    0039-jotofix-refine-flat-retro-menu-appearance.patch; do
+    0039-jotofix-refine-flat-retro-menu-appearance.patch \
+    0040-jotofix-restore-retro-checkmarks-and-mouse-menu.patch \
+    0041-director-d4-real-named-mouse-events.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply
