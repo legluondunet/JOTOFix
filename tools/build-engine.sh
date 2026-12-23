@@ -980,6 +980,19 @@ elif ! sed 's/\r$//' "$bitmap_palette_patch" | git apply --reverse --check; then
     exit 1
 fi
 echo "Director missing indexed bitmap palette fallback active"
+for patch_name in \
+    0037-director-resolve-initial-score-palette.patch \
+    0038-director-d4-hidden-drag-source-mouseup.patch \
+    0039-jotofix-refine-flat-retro-menu-appearance.patch; do
+    patch_path="$root/engine/patches/$patch_name"
+    if sed 's/\r$//' "$patch_path" | git apply --check; then
+        sed 's/\r$//' "$patch_path" | git apply
+    elif ! sed 's/\r$//' "$patch_path" | git apply --reverse --check; then
+        echo "JOTOFix patch $patch_name does not match pinned source" >&2
+        exit 1
+    fi
+    echo "Applied $patch_name"
+done
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-3}"
