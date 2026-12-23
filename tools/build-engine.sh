@@ -964,6 +964,14 @@ elif ! sed 's/\r$//' "$navigation_save_patch" | git apply --reverse --check; the
     exit 1
 fi
 echo "JOTOFix live MapNav visibility fallback during puzzle saves active"
+puzzle_save_policy_patch="$root/engine/patches/0035-jotofix-respect-original-puzzle-save-availability.patch"
+if sed 's/\r$//' "$puzzle_save_policy_patch" | git apply --check; then
+    sed 's/\r$//' "$puzzle_save_policy_patch" | git apply
+elif ! sed 's/\r$//' "$puzzle_save_policy_patch" | git apply --reverse --check; then
+    echo "JOTOFix original puzzle save policy patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix original puzzle save availability enforced"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-3}"
