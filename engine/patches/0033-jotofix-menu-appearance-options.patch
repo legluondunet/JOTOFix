@@ -79,7 +79,7 @@ index 9f8e79b..c86ef8b 100644
  		// and restore the game frame before the new overlay captures it.
  		if (_jotoAboutRequested) {
 diff --git a/engines/director/lingo/lingo-builtins.cpp b/engines/director/lingo/lingo-builtins.cpp
-index ed11588..f4885fc 100644
+index ed11588..d1bf08e 100644
 --- a/engines/director/lingo/lingo-builtins.cpp
 +++ b/engines/director/lingo/lingo-builtins.cpp
 @@ -20,11 +20,13 @@
@@ -121,7 +121,7 @@ index ed11588..f4885fc 100644
 +	return !item->submenu && item->text.empty() && item->unicodeText.empty();
 +}
 +
-+static void jotoRemoveObsoleteMenuVisibilityCommands(Graphics::MacMenu *menu) {
++static void jotoHideObsoleteMenuVisibilityCommands(Graphics::MacMenu *menu) {
 +	for (int i = 0; i < menu->numberOfMenus(); ++i) {
 +		Graphics::MacMenuItem *top = menu->getMenuItem(i);
 +		if (!top || !top->submenu)
@@ -132,18 +132,18 @@ index ed11588..f4885fc 100644
 +				++j;
 +				continue;
 +			}
-+			// Remove the complete item (including its Ctrl+H binding). The
-+			// remaining commands keep their original Lingo script IDs.
-+			menu->removeMenuItem(sub, j);
++			// Hide the row and clear Ctrl+H, but retain the original object
++			// for Lingo commands that still access its checkmark or name.
++			menu->hideJotoMenuItem(sub, j);
 +			// Remove only a separator made redundant by removing this row:
 +			// the usual case is the final Hide Menubar entry and its divider.
 +			while (j > 0 && jotoMenuSeparator(sub->items[j - 1]) &&
 +				(j == sub->items.size() || jotoMenuSeparator(sub->items[j]))) {
-+				menu->removeMenuItem(sub, j - 1);
++				menu->hideJotoMenuItem(sub, j - 1);
 +				--j;
 +			}
 +			while (j == 0 && !sub->items.empty() && jotoMenuSeparator(sub->items[0]))
-+				menu->removeMenuItem(sub, 0);
++				menu->hideJotoMenuItem(sub, 0);
 +		}
 +	}
 +}
@@ -193,7 +193,7 @@ index ed11588..f4885fc 100644
 -	if (Common::String(g_director->getGameId()) == "jewels1") {
 +	// Keep the order and action IDs of the remaining original commands.
 +	if (jotoMenu) {
-+		jotoRemoveObsoleteMenuVisibilityCommands(menu);
++		jotoHideObsoleteMenuVisibilityCommands(menu);
 +		// Do not advertise a raw menu accelerator when no Lingo event handler
 +		// exists. Keep the menu label, action ID, and enabled state untouched.
 +		for (int i = 0; i < menu->numberOfMenus(); ++i) {
@@ -445,10 +445,103 @@ index 0000000..1d1ab14
 +} // namespace Joto
 +#endif
 diff --git a/graphics/macgui/macmenu.cpp b/graphics/macgui/macmenu.cpp
-index 3f3b205..656afb4 100644
+index 3f3b205..93fd48e 100644
 --- a/graphics/macgui/macmenu.cpp
 +++ b/graphics/macgui/macmenu.cpp
-@@ -722,7 +722,8 @@ void MacMenu::appendMenu(MacMenuSubMenu *submenu, const Common::String &string,
+@@ -72,6 +72,8 @@ struct MacMenuSubMenu;
+ MacMenuSubMenu::~MacMenuSubMenu() {
+ 	for (uint i = 0; i < items.size(); i++)
+ 		delete items[i];
++	for (const HiddenItem &hidden : jotoHiddenItems)
++		delete hidden.item;
+ }
+ 
+ void MacMenuSubMenu::enableAllItems() {
+@@ -340,6 +342,12 @@ MacMenuItem *MacMenu::getSubMenuItem(MacMenuItem *menu, const Common::String &it
+ 		}
+ 	}
+ 
++	// Lingo still updates the obsolete menubar command's checkmark/name.
++	for (const MacMenuSubMenu::HiddenItem &hidden : menu->submenu->jotoHiddenItems) {
++		if (!hidden.item->unicode && hidden.item->text.equalsIgnoreCase(itemId))
++			return hidden.item;
++	}
++
+ 	warning("MacMenu::getSubMenuItem: menu %s doesn't have item with id %s", menu->text.c_str(), itemId.c_str());
+ 	return nullptr;
+ }
+@@ -355,8 +363,20 @@ MacMenuItem *MacMenu::getSubMenuItem(MacMenuItem *menu, int itemId) {
+ 		return nullptr;
+ 	}
+ 
+-	if ((uint)itemId < menu->submenu->items.size())
+-		return menu->submenu->items[itemId];
++	// Keep script ordinals identical to the original installed menu,
++	// including the hidden command and its original divider.
++	if (itemId >= 0) {
++		uint visibleIndex = (uint)itemId;
++		for (const MacMenuSubMenu::HiddenItem &hidden : menu->submenu->jotoHiddenItems) {
++			if (hidden.originalIndex == (uint)itemId)
++				return hidden.item;
++			if (hidden.originalIndex > (uint)itemId)
++				break;
++			--visibleIndex;
++		}
++		if (visibleIndex < menu->submenu->items.size())
++			return menu->submenu->items[visibleIndex];
++	}
+ 
+ 	warning("MacMenu::getSubMenuItem: itemId %d out of bounds in menu %s", itemId, menu->text.c_str());
+ 	return nullptr;
+@@ -373,7 +393,7 @@ int MacMenu::numberOfMenuItems(MacMenuItem *menu) {
+ 		return 0;
+ 	}
+ 
+-	return menu->submenu->items.size();
++	return menu->submenu->items.size() + menu->submenu->jotoHiddenItems.size();
+ }
+ 
+ void MacMenu::addStaticMenus(const MacMenuData *data) {
+@@ -560,6 +580,28 @@ void MacMenu::removeMenuItem(MacMenuSubMenu *submenu, uint pos) {
+ 	delete submenu->items.remove_at(pos);
+ }
+ 
++void MacMenu::hideJotoMenuItem(MacMenuSubMenu *submenu, uint pos) {
++	if (!submenu || pos >= submenu->items.size())
++		return;
++	// Convert the current visible index back to the original script index.
++	// The hidden entries are kept sorted even when the preceding divider
++	// is hidden after its command.
++	uint originalIndex = pos;
++	uint insertAt = 0;
++	while (insertAt < submenu->jotoHiddenItems.size() &&
++		submenu->jotoHiddenItems[insertAt].originalIndex <= originalIndex) {
++		++originalIndex;
++		++insertAt;
++	}
++	MacMenuItem *item = submenu->items.remove_at(pos);
++	item->shortcut = 0;
++	item->shortcutPos = -1;
++	const MacMenuSubMenu::HiddenItem hidden = {originalIndex, item};
++	submenu->jotoHiddenItems.insert(submenu->jotoHiddenItems.begin() + insertAt, hidden);
++	_dimensionsDirty = true;
++	_contentIsDirty = true;
++}
++
+ void MacMenu::calcDimensions() {
+ 	// Calculate menu dimensions
+ 	int y = 1;
+@@ -701,6 +743,9 @@ void MacMenu::clearSubMenu(int id) {
+ 		delete menu->submenu->items[j];
+ 
+ 	menu->submenu->items.clear();
++	for (const MacMenuSubMenu::HiddenItem &hidden : menu->submenu->jotoHiddenItems)
++		delete hidden.item;
++	menu->submenu->jotoHiddenItems.clear();
+ 	menu->submenu->highlight = -1;
+ }
+ 
+@@ -722,7 +767,8 @@ void MacMenu::appendMenu(MacMenuSubMenu *submenu, const Common::String &string,
  		while (i < string.size() && (string[i] != ';' && string[i] != '\r')) // Read token, consume \r for popup menu (MacPopUp)
  			item += string[i++];
  
@@ -458,7 +551,7 @@ index 3f3b205..656afb4 100644
  			item.deleteLastChar();
  
  			const char *p = strrchr(item.c_str(), '[');
-@@ -796,6 +797,11 @@ void MacMenu::appendMenu(MacMenuSubMenu *submenu, const Common::String &string,
+@@ -796,6 +842,11 @@ void MacMenu::appendMenu(MacMenuSubMenu *submenu, const Common::String &string,
  				item = item.substr(2, Common::String::npos);
  			}
  
@@ -470,7 +563,7 @@ index 3f3b205..656afb4 100644
  			addMenuItem(submenu, item, commandId, style, shortcut, enabled, checked);
  		}
  
-@@ -842,12 +848,29 @@ Common::String MacMenu::getDisplayText(const Common::String &text) const {
+@@ -842,12 +893,29 @@ Common::String MacMenu::getDisplayText(const Common::String &text) const {
  }
  
  const Common::String MacMenu::getAcceleratorString(MacMenuItem *item, const char *prefix) {
@@ -501,7 +594,7 @@ index 3f3b205..656afb4 100644
  void MacMenu::processTabs() {
  	for (uint i = 0; i < _items.size(); i++)
  		processSubmenuTabs(_items[i]->submenu);
-@@ -971,6 +994,8 @@ int MacMenu::calcSubMenuWidth(MacMenuSubMenu *submenu) {
+@@ -971,6 +1039,8 @@ int MacMenu::calcSubMenuWidth(MacMenuSubMenu *submenu) {
  				text += Common::U32String("  ");
  
  			int width = _font->getStringWidth(text);
@@ -510,7 +603,7 @@ index 3f3b205..656afb4 100644
  			if (width > maxWidth) {
  				maxWidth = width;
  			}
-@@ -1060,6 +1085,27 @@ static void underlineAccelerator(ManagedSurface *dst, const Font *font, const Co
+@@ -1060,6 +1130,27 @@ static void underlineAccelerator(ManagedSurface *dst, const Font *font, const Co
  	dst->hLine(x + pos1, y + font->getFontHeight(), x + pos2 - 1, color);
  }
  
@@ -538,7 +631,7 @@ index 3f3b205..656afb4 100644
  bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
  	Common::Rect r(_bbox);
  
-@@ -1081,22 +1127,33 @@ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
+@@ -1081,22 +1172,33 @@ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
  	} else {
  		_composeSurface->clear(_wm->_colorGreen);
  
@@ -586,7 +679,7 @@ index 3f3b205..656afb4 100644
  			MacMenuItem *it = _items[i];
  
  			if ((uint)_activeItem == i) {
-@@ -1111,9 +1168,17 @@ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
+@@ -1111,9 +1213,17 @@ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
  					hbox.right -= 2;
  				}
  
@@ -606,7 +699,7 @@ index 3f3b205..656afb4 100644
  
  			int y = it->bbox.top + (_wm->_fontMan->hasBuiltInFonts() ? 2 : 1);
  			int x = _align == kTextAlignRight ? -kMenuLeftMargin : kMenuLeftMargin;
-@@ -1122,7 +1187,7 @@ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
+@@ -1122,7 +1232,7 @@ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
  			ManagedSurface *s = _composeSurface;
  			int tx = x, ty = y;
  
@@ -615,7 +708,7 @@ index 3f3b205..656afb4 100644
  				s = &_tempSurface;
  				tx = 0;
  				ty = 0;
-@@ -1134,7 +1199,8 @@ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
+@@ -1134,7 +1244,8 @@ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
  				Common::UnicodeBiDiText utxt(it->unicodeText);
  
  				_font->drawString(s, utxt.visual, tx, ty, it->bbox.width(), color, _align, 0, true);
@@ -625,7 +718,7 @@ index 3f3b205..656afb4 100644
  			} else {
  				const Font *font = nullptr;
  				Common::String text = getDisplayText(it->text);
-@@ -1152,7 +1218,7 @@ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
+@@ -1152,7 +1263,7 @@ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
  				font->drawString(s, text, tx, ty, it->bbox.width(), color, Graphics::kTextAlignLeft, 0, true);
  			}
  
@@ -634,7 +727,7 @@ index 3f3b205..656afb4 100644
  				if (_wm->_pixelformat.bytesPerPixel == 1) {
  					drawMenuPattern<byte>(_tempSurface, *_composeSurface, _wm->getBuiltinPatterns()[kPatternCheckers2 - 1], x, y, it->bbox.width(), _wm->_colorGreen);
  				} else if (_wm->_pixelformat.bytesPerPixel == 2) {
-@@ -1190,12 +1256,19 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
+@@ -1190,12 +1301,19 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
  
  	bool topMenuEnabled = _activeItem == -1 || _items[_activeItem]->enabled;
  
@@ -660,7 +753,7 @@ index 3f3b205..656afb4 100644
  
  	int y = r->top + 1;
  	int x = _align == kTextAlignRight ? -_menuRightDropdownPadding: _menuLeftDropdownPadding;
-@@ -1224,6 +1297,12 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
+@@ -1224,6 +1342,12 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
  
  		Common::String text(getDisplayText(menu->items[i]->text));
  		Common::String acceleratorText(getAcceleratorString(menu->items[i], ""));
@@ -673,7 +766,7 @@ index 3f3b205..656afb4 100644
  
  		Common::U32String unicodeText(menu->items[i]->unicodeText);
  
-@@ -1239,12 +1318,31 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
+@@ -1239,12 +1363,31 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
  			arrowX = r->left + 14;
  		}
  
@@ -708,7 +801,7 @@ index 3f3b205..656afb4 100644
  
  			if (_selectedItem != i) {
  				if (menu->items[i]->unicode) {
-@@ -1255,11 +1353,15 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
+@@ -1255,11 +1398,15 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
  			}
  		}
  
@@ -725,7 +818,7 @@ index 3f3b205..656afb4 100644
  				s = &_tempSurface;
  				tx = 0;
  				ty = 0;
-@@ -1271,11 +1373,16 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
+@@ -1271,11 +1418,16 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
  
  			if (menu->items[i]->unicode) {
  				Common::UnicodeBiDiText utxt(unicodeText);
@@ -743,7 +836,7 @@ index 3f3b205..656afb4 100644
  				font->drawString(s, text, tx, ty, r->width(), color, Graphics::kTextAlignLeft, 0, true);
  			}
  
-@@ -1292,13 +1399,17 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
+@@ -1292,13 +1444,17 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
  				font->drawChar(s, checkSymbol, tx - padding + offset, ty, color);
  			}
  
@@ -764,7 +857,7 @@ index 3f3b205..656afb4 100644
  				if (_wm->_pixelformat.bytesPerPixel == 1) {
  					drawMenuPattern<byte>(_tempSurface, *_composeSurface, _wm->getBuiltinPatterns()[kPatternCheckers2 - 1], x, y, r->width(), _wm->_colorGreen);
  				} else if (_wm->_pixelformat.bytesPerPixel == 2) {
-@@ -1309,7 +1420,15 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
+@@ -1309,7 +1465,15 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
  			}
  
  		} else { // Delimiter
@@ -781,7 +874,7 @@ index 3f3b205..656afb4 100644
  				drawMenuDelimiter<byte>(*_composeSurface, r, y + _menuDropdownItemHeight / 2, _wm->_colorBlack, _wm->_colorWhite);
  			} else if (_wm->_pixelformat.bytesPerPixel == 2) {
  				drawMenuDelimiter<uint16>(*_composeSurface, r, y + _menuDropdownItemHeight / 2, _wm->_colorBlack, _wm->_colorWhite);
-@@ -1433,6 +1552,37 @@ bool MacMenu::keyEvent(Common::Event &event) {
+@@ -1433,6 +1597,37 @@ bool MacMenu::keyEvent(Common::Event &event) {
  	if (event.type != Common::EVENT_KEYDOWN)
  		return false;
  
@@ -820,7 +913,7 @@ index 3f3b205..656afb4 100644
  		if (event.kbd.ascii >= 0x20 && event.kbd.ascii <= 0x7f) {
  			return processMenuShortCut(event.kbd.ascii);
 diff --git a/graphics/macgui/macmenu.h b/graphics/macgui/macmenu.h
-index 68efbca..290a1dc 100644
+index 68efbca..3c254c5 100644
 --- a/graphics/macgui/macmenu.h
 +++ b/graphics/macgui/macmenu.h
 @@ -26,6 +26,7 @@
@@ -831,7 +924,21 @@ index 68efbca..290a1dc 100644
  
  namespace Common {
  class U32String;
-@@ -105,6 +106,16 @@ public:
+@@ -41,6 +42,13 @@ typedef Common::Array<MacMenuItem *> ItemArray;
+ 
+ struct MacMenuSubMenu {
+ 	ItemArray items;
++	// Internal-only entries kept for Director's name/index lookups. The
++	// ordinary items array remains the sole source for drawing and input.
++	struct HiddenItem {
++		uint originalIndex;
++		MacMenuItem *item;
++	};
++	Common::Array<HiddenItem> jotoHiddenItems;
+ 	Common::Rect bbox;
+ 	int highlight;
+ 	int visStart; // Visible start
+@@ -105,6 +113,16 @@ public:
  	static MacMenu *createMenuFromPEexe(Common::PEResources *exe, MacWindowManager *wm);
  
  	void setAlignment(Graphics::TextAlign align);
@@ -848,7 +955,15 @@ index 68efbca..290a1dc 100644
  	// Dynamically generated Director menus can store their labels in UTF-8.
  	void setUTF8Text(bool enabled) { _utf8Text = enabled; _dimensionsDirty = true; _contentIsDirty = true; }
  
-@@ -220,6 +231,7 @@ private:
+@@ -129,6 +147,7 @@ public:
+ 	void insertMenuItem(MacMenuSubMenu *submenu, const Common::String &text, uint pos, int action = -1, int style = 0, char shortcut = 0, bool enabled = true, bool checked = false);
+ 	void insertMenuItem(MacMenuSubMenu *submenu, const Common::U32String &text, uint pos, int action = 0, int style = 0, char shortcut = 0, bool enabled = true, bool checked = false);
+ 	void removeMenuItem(MacMenuSubMenu *submenu, uint pos);
++	void hideJotoMenuItem(MacMenuSubMenu *submenu, uint pos);
+ 	void loadMenuResource(Common::MacResManager *resFork, uint16 id);
+ 	void loadMenuBarResource(Common::MacResManager *resFork, uint16 id);
+ 	void createSubMenuFromString(int id, const char *string, int commandId);
+@@ -220,6 +239,7 @@ private:
  	Common::CodePage getMenuEncoding() const;
  	Common::String getDisplayText(const Common::String &text) const;
  	const Common::String getAcceleratorString(MacMenuItem *item, const char *prefix);
@@ -856,7 +971,7 @@ index 68efbca..290a1dc 100644
  	void processTabs();
  	void processSubmenuTabs(MacMenuSubMenu *submenu);
  
-@@ -245,6 +257,12 @@ private:
+@@ -245,6 +265,12 @@ private:
  	const Font *_font;
  	Font *_loadedFont;
  	bool _utf8Text = false;
