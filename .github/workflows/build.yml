@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 92: restore mouse menu and checks, correct D4 named immediate events.
+  # Build 93: synchronize retained menu state, restore font, capture tile release.
   push:
     branches: [ui/menu-appearance-options]
     paths: ['.github/workflows/build.yml']
