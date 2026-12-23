@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 85: remove obsolete manual menubar visibility command.
+  # Build 86: preserve hidden menu item for game-script compatibility.
   push:
     branches: [ui/menu-appearance-options]
     paths: ['.github/workflows/build.yml']
