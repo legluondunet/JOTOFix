@@ -1,0 +1,142 @@
+diff --git a/graphics/macgui/macmenu.cpp b/graphics/macgui/macmenu.cpp
+index b790d7c..d759003 100644
+--- a/graphics/macgui/macmenu.cpp
++++ b/graphics/macgui/macmenu.cpp
+@@ -142,6 +142,8 @@ MacMenu::~MacMenu() {
+ 		delete _items[i];
+ 
+ 	delete _loadedFont;
++	delete _jotoSystemFont;
++	delete _jotoSansFont;
+ }
+ 
+ Common::StringArray *MacMenu::readMenuFromResource(Common::SeekableReadStream *res) {
+@@ -281,6 +283,8 @@ void MacMenu::setJotoMenuStyle(Joto::MenuStyle style) {
+ 		// Styles may use different font metrics. Recalculate both the top
+ 		// item bounds and all dropdowns before the next draw or hit test.
+ 		_font = getMenuFont();
++		const int normalRow = (_wm->_mode & kWMModeWin95) ? kMenuWin95DropdownItemHeight : kMenuDropdownItemHeight;
++		_menuDropdownItemHeight = isJotoWindowsFont(_font) ? MAX(normalRow, _font->getFontHeight() + 2) : normalRow;
+ 		for (MacMenuItem *item : _items)
+ 			item->bbox = Common::Rect();
+ 		_tempSurface.create(_composeSurface->w, _font->getFontHeight(), _wm->_pixelformat);
+@@ -625,7 +629,7 @@ void MacMenu::calcDimensions() {
+ 	int x = 18;
+ 
+ 	for (uint i = 0; i < _items.size(); i++) {
+-		int w = _items[i]->unicode ? _font->getStringWidth(_items[i]->unicodeText) : _font->getStringWidth(getDisplayText(_items[i]->text));
++		int w = _items[i]->unicode ? _font->getStringWidth(_items[i]->unicodeText) : menuTextWidth(_font, getDisplayText(_items[i]->text));
+ 
+ 		if (_items[i]->bbox.bottom == 0) {
+ 			_items[i]->bbox.left = x - kMenuLeftMargin;
+@@ -964,6 +968,23 @@ void MacMenu::appendMenu(MacMenuSubMenu *submenu, const Common::String &string,
+ 
+ const Font *MacMenu::getMenuFont(int slant) {
+ #ifdef USE_FREETYPE2
++	if (jotoRetroMenu()) {
++		const bool win31 = _jotoMenuStyle == Joto::Windows31;
++		Font *&font = win31 ? _jotoSystemFont : _jotoSansFont;
++		bool &attempted = win31 ? _jotoSystemFontAttempted : _jotoSansFontAttempted;
++		if (!attempted) {
++			attempted = true;
++			// These are bitmap strikes in ScummVM's fonts.dat, not
++			// freely scalable outlines. Request an available pixel size.
++			const char *file = win31 ? "system.ttf" : "ms_sans_serif.ttf";
++			font = Graphics::loadTTFFontFromArchive(file, win31 ? 16 : 13,
++					kTTFSizeModeCharacter, 72, 72, kTTFRenderModeMonochrome);
++			debug("JOTOFix menu font: %s %s height=%d", file,
++					font ? "loaded" : "fallback", font ? font->getFontHeight() : 0);
++		}
++		if (font)
++			return font;
++	}
+ 	if (_wm->_mode & kWMModeWin95 && !(_wm->_mode & kWMModeForceMacFontsInWin95)) {
+ 		if (!_loadedFont) {
+ 			_loadedFont = Graphics::loadTTFFontFromArchive("ms_sans_serif.ttf", 16);
+@@ -995,11 +1016,30 @@ Common::String MacMenu::getDisplayText(const Common::String &text) const {
+ 	// Keep the stored text (and callback/lookup strings) unchanged. Convert
+ 	// only for the legacy font renderer, which expects its own code page.
+ 	// The single-byte Apple menu marker is a special legacy symbol.
+-	if (_utf8Text && text != "\xf0" && getMenuEncoding() != Common::kUtf8)
++	if (!isJotoWindowsFont(_font) && _utf8Text && text != "\xf0" && getMenuEncoding() != Common::kUtf8)
+ 		return text.decode(Common::kUtf8).encode(getMenuEncoding());
+ 	return text;
+ }
+ 
++bool MacMenu::isJotoWindowsFont(const Font *font) const {
++	return font && (font == _jotoSystemFont || font == _jotoSansFont);
++}
++
++int MacMenu::menuTextWidth(const Font *font, const Common::String &text) const {
++	if (isJotoWindowsFont(font))
++		return font->getStringWidth(Common::U32String(text, _utf8Text ? Common::kUtf8 : getMenuEncoding()));
++	return font->getStringWidth(text);
++}
++
++void MacMenu::drawMenuText(const Font *font, ManagedSurface *dst, const Common::String &text,
++		int x, int y, int width, uint32 color) const {
++	if (isJotoWindowsFont(font))
++		font->drawString(dst, Common::U32String(text, _utf8Text ? Common::kUtf8 : getMenuEncoding()),
++				x, y, width, color, kTextAlignLeft, 0, true);
++	else
++		font->drawString(dst, text, x, y, width, color, kTextAlignLeft, 0, true);
++}
++
+ const Common::String MacMenu::getAcceleratorString(MacMenuItem *item, const char *prefix) {
+ 	if (item->shortcut == 0 || (_jotoMenuStyleConfigured &&
+ 		(!Joto::menuShortcutKeySupported((unsigned char)item->shortcut) || item->action <= 0 || item->submenu)))
+@@ -1127,7 +1167,7 @@ int MacMenu::calcSubMenuWidth(MacMenuSubMenu *submenu) {
+ 			Common::String acceleratorText(getAcceleratorString(item, "  "));
+ 
+ 			const Font *font = getMenuFont(item->style);
+-			int width = font->getStringWidth(text);
++			int width = menuTextWidth(font, text);
+ 
+ 			if (!acceleratorText.empty()) {
+ 				width += _font->getStringWidth(acceleratorText);
+@@ -1368,7 +1408,7 @@ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
+ 					font = getMenuFont(it->style);
+ 				}
+ 
+-				font->drawString(s, text, tx, ty, it->bbox.width(), color, Graphics::kTextAlignLeft, 0, true);
++				drawMenuText(font, s, text, tx, ty, it->bbox.width(), color);
+ 			}
+ 
+ 			if (!it->isEnabled() && !retro) {
+@@ -1535,8 +1575,8 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
+ 				const Font *font = getMenuFont(menu->items[i]->style);
+ 
+ 				if (embossed)
+-					font->drawString(s, text, tx + 1, ty + 1, r->width(), jotoMenuColor(palette.light), Graphics::kTextAlignLeft, 0, true);
+-				font->drawString(s, text, tx, ty, r->width(), color, Graphics::kTextAlignLeft, 0, true);
++					drawMenuText(font, s, text, tx + 1, ty + 1, r->width(), jotoMenuColor(palette.light));
++				drawMenuText(font, s, text, tx, ty, r->width(), color);
+ 			}
+ 
+ 			if (menu->items[i]->checked) {
+diff --git a/graphics/macgui/macmenu.h b/graphics/macgui/macmenu.h
+index f446ea3..39b015a 100644
+--- a/graphics/macgui/macmenu.h
++++ b/graphics/macgui/macmenu.h
+@@ -242,6 +242,10 @@ private:
+ 	const Font *getMenuFont(int slant = kMacFontRegular);
+ 	Common::CodePage getMenuEncoding() const;
+ 	Common::String getDisplayText(const Common::String &text) const;
++	bool isJotoWindowsFont(const Font *font) const;
++	int menuTextWidth(const Font *font, const Common::String &text) const;
++	void drawMenuText(const Font *font, ManagedSurface *dst, const Common::String &text,
++			int x, int y, int width, uint32 color) const;
+ 	const Common::String getAcceleratorString(MacMenuItem *item, const char *prefix);
+ 	bool jotoShortcutAvailable(MacMenuItem *item);
+ 	void processTabs();
+@@ -268,6 +272,10 @@ private:
+ 	uint16 _fontSize;
+ 	const Font *_font;
+ 	Font *_loadedFont;
++	Font *_jotoSystemFont = nullptr;
++	Font *_jotoSansFont = nullptr;
++	bool _jotoSystemFontAttempted = false;
++	bool _jotoSansFontAttempted = false;
+ 	bool _utf8Text = false;
+ 	Joto::MenuStyle _jotoMenuStyle = Joto::Macintosh;
+ 	bool _jotoMenuStyleConfigured = false;
