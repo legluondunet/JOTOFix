@@ -96,7 +96,13 @@ fn quiet_console_line(bytes: &[u8]) -> bool {
         Ok(line) => line.trim_end_matches(&['\r', '\n'][..]),
         Err(_) => return false,
     };
+    // The original save script queries W1OH3, but map node W1O has only
+    // two hotspots. The warning uses zero-based indices; MapNav safely returns
+    // 0 for this absent hotspot. FileIO writeString status 0 is kErrorNone.
+    // These are exact matches: other indices or write errors stay visible.
     if matches!(line,
+        "WARNING: MapNavigatorXObj::m_getHidden: Invalid hotspot index 2 for node 140!" |
+        "WARNING: Builtin 'writeString' dropping return value: 0!" |
         "WARNING: STUB: loadConfig(): Movie bit depth is 8, but set to 32!" |
         "WARNING: JOTO audio stream started!" |
         "JOTOFix UI cursor: original game image") {
@@ -171,6 +177,8 @@ mod tests {
     fn terminal_only_filters_known_diagnostics() {
         for benign in [
             "WARNING: Script 35 is unused!\r\n",
+            "WARNING: MapNavigatorXObj::m_getHidden: Invalid hotspot index 2 for node 140!\r\n",
+            "WARNING: Builtin 'writeString' dropping return value: 0!\n",
             "WARNING: STUB: loadConfig(): Movie bit depth is 8, but set to 32!\n",
             "JOTOFix cast probe: member 97.type is empty\r\n",
             "WARNING: JOTO nav startMovie dispatch returned movie=cipher\\navigate.dxr!\n",
@@ -181,7 +189,12 @@ mod tests {
         }
         for significant in [
             "WARNING: Lingo::getObjectProp(): member 97 not found, but within cast ID range (property media)!\n",
-            "WARNING: MapNavigatorXObj::m_getHidden: Invalid hotspot index 2 for node 140!\n",
+            "WARNING: MapNavigatorXObj::m_getHidden: Invalid hotspot index 2 for node 139!\n",
+            "WARNING: MapNavigatorXObj::m_getHidden: Invalid hotspot index 3 for node 140!\n",
+            "WARNING: MapNavigatorXObj::m_getHidden: Invalid node index 140!\n",
+            "WARNING: Builtin 'writeString' dropping return value: -36!\n",
+            "WARNING: Builtin 'writeString' dropping return value: -38!\n",
+            "JOTOFix save: transaction file=sample.txt bytes=1632 result=incomplete (not written)\n",
             "WARNING: CastMember::setField(): CastMember info for 2341 not found!\n",
             "WARNING: registerEvent: Unhandled event (null)!\n",
             "WARNING: JOTO nav missing initNavigation: navigate.dxr!\n",
