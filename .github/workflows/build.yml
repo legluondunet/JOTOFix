@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 96: test the native 16px MS Sans Serif strike.
+  # Build 97: experimental Director 4 mouse gesture serialization.
   push:
     branches: [ui/menu-appearance-options]
     paths: ['.github/workflows/build.yml']
