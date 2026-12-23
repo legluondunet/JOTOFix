@@ -1,0 +1,15 @@
+diff --git a/graphics/macgui/macmenu.cpp b/graphics/macgui/macmenu.cpp
+index d759003..a645515 100644
+--- a/graphics/macgui/macmenu.cpp
++++ b/graphics/macgui/macmenu.cpp
+@@ -977,7 +977,9 @@ const Font *MacMenu::getMenuFont(int slant) {
+ 			// These are bitmap strikes in ScummVM's fonts.dat, not
+ 			// freely scalable outlines. Request an available pixel size.
+ 			const char *file = win31 ? "system.ttf" : "ms_sans_serif.ttf";
+-			font = Graphics::loadTTFFontFromArchive(file, win31 ? 16 : 13,
++			// Use the 16-pixel native strike for both styles; this is also
++			// the size used by ScummVM's regular Win95 menu implementation.
++			font = Graphics::loadTTFFontFromArchive(file, 16,
+ 					kTTFSizeModeCharacter, 72, 72, kTTFRenderModeMonochrome);
+ 			debug("JOTOFix menu font: %s %s height=%d", file,
+ 					font ? "loaded" : "fallback", font ? font->getFontHeight() : 0);
