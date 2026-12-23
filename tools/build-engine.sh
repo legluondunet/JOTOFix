@@ -18,6 +18,17 @@ git config --local core.eol lf
 git fetch --depth=1 "$repo" "$revision"
 git checkout --detach FETCH_HEAD
 test "$(git rev-parse HEAD)" = "$revision"
+# Optional JOTOFix font reduction. Restore the pinned original first, so
+# disabling this experiment also works when reusing an existing build tree.
+git restore --source="$revision" --worktree -- dists/engine-data/fonts.dat
+case "${JOTOFIX_TRIM_RUNTIME_FONTS:-0}" in
+    0) ;;
+    1)
+        python3 "$root/tools/test-trim-runtime-fonts.py"
+        python3 "$root/tools/trim-runtime-fonts.py" dists/engine-data/fonts.dat
+        ;;
+    *) echo "Invalid JOTOFIX_TRIM_RUNTIME_FONTS value" >&2; exit 1 ;;
+esac
 # Fix the dangling global backend pointer after normal shutdown. The pinned
 # upstream source may still have static strings to destroy after OSystem::destroy.
 shutdown_patch() {
