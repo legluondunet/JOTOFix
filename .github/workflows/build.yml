@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 90: preserve the score palette for indexed bitmaps with missing palette references.
+  # Build 91: initial palette, D4 drag release, and retro menu refinements.
   push:
     branches: [ui/menu-appearance-options]
     paths: ['.github/workflows/build.yml']
