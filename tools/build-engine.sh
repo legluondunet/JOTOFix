@@ -972,6 +972,14 @@ elif ! sed 's/\r$//' "$puzzle_save_policy_patch" | git apply --reverse --check; 
     exit 1
 fi
 echo "JOTOFix original puzzle save availability enforced"
+bitmap_palette_patch="$root/engine/patches/0036-director-use-score-palette-for-missing-bitmap-palettes.patch"
+if sed 's/\r$//' "$bitmap_palette_patch" | git apply --check; then
+    sed 's/\r$//' "$bitmap_palette_patch" | git apply
+elif ! sed 's/\r$//' "$bitmap_palette_patch" | git apply --reverse --check; then
+    echo "Director bitmap palette fallback patch does not match pinned source" >&2
+    exit 1
+fi
+echo "Director missing indexed bitmap palette fallback active"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-3}"
