@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 86: preserve hidden menu item for game-script compatibility.
+  # Build 87: preserve live navigation hotspot state during puzzle saves.
   push:
     branches: [ui/menu-appearance-options]
     paths: ['.github/workflows/build.yml']
