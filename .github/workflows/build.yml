@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 88: trial smaller font archive and quieter console on Windows.
+  # Build 89: respect original puzzle save availability for retained menus.
   push:
     branches: [ui/menu-appearance-options]
     paths: ['.github/workflows/build.yml']
