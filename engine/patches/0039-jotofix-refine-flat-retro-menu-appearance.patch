@@ -1,0 +1,87 @@
+diff --git a/graphics/joto-menu-style.h b/graphics/joto-menu-style.h
+index 032490b..81a4f4e 100644
+--- a/graphics/joto-menu-style.h
++++ b/graphics/joto-menu-style.h
+@@ -48,8 +48,10 @@ inline MenuPalette menuPalette(MenuStyle style) {
+ 	if (style == Windows95)
+ 		return {0xc2c3c5, 0xc2c3c5, 0x181a1d, 0x74767b, 0x505257,
+ 			0xf7f7f8, 0x85878a, 0x172b73, 0x172b73, 0xffffff};
+-	return {0xe9f1f3, 0xf0f6f7, 0x161b20, 0x8c99a8, 0x353d45,
+-		0xffffff, 0x48515a, 0xaac7ed, 0xaac7ed, 0x161b20};
++	// Cooler whites and a more saturated periwinkle selection, distinct
++	// from the classic desktop palette and the grey JOTOFix style.
++	return {0xecf3f6, 0xf1f7fa, 0x15202b, 0x929eae, 0x303f4b,
++		0xffffff, 0x48515a, 0x9dbff2, 0x9dbff2, 0x15202b};
+ }
+ 
+ } // namespace Joto
+diff --git a/graphics/macgui/macmenu.cpp b/graphics/macgui/macmenu.cpp
+index dd4ada4..855d875 100644
+--- a/graphics/macgui/macmenu.cpp
++++ b/graphics/macgui/macmenu.cpp
+@@ -273,6 +273,23 @@ void MacMenu::setFont(uint16 fontID, uint16 fontSize) {
+ 	_font = getMenuFont();
+ }
+ 
++void MacMenu::setJotoMenuStyle(Joto::MenuStyle style) {
++	const bool changed = !_jotoMenuStyleConfigured || _jotoMenuStyle != style;
++	_jotoMenuStyle = style;
++	_jotoMenuStyleConfigured = true;
++	if (changed) {
++		// Styles may use different font metrics. Recalculate both the top
++		// item bounds and all dropdowns before the next draw or hit test.
++		_font = getMenuFont();
++		for (MacMenuItem *item : _items)
++			item->bbox = Common::Rect();
++		_tempSurface.create(_composeSurface->w, _font->getFontHeight(), _wm->_pixelformat);
++		_dimensionsDirty = true;
++	}
++	_contentIsDirty = true;
++	_overlayDirty = false;
++}
++
+ void MacMenu::printMenu(int level, MacMenuSubMenu *submenu) {
+ 	if (!level) {
+ 		for (uint i = 0; i < _items.size(); i++) {
+@@ -617,7 +634,9 @@ void MacMenu::calcDimensions() {
+ 			_items[i]->bbox.bottom = y + _font->getFontHeight() + (_wm->_fontMan->hasBuiltInFonts() ? 3 : 2);
+ 		}
+ 
+-		calcSubMenuBounds(_items[i]->submenu, _items[i]->bbox.left - 1, _items[i]->bbox.bottom + 1);
++		const int popupTop = _jotoMenuStyleConfigured && _jotoMenuStyle == Joto::Windows31 ?
++				MAX((int)_bbox.bottom, (int)_items[i]->bbox.bottom + 1) : _items[i]->bbox.bottom + 1;
++		calcSubMenuBounds(_items[i]->submenu, _items[i]->bbox.left - 1, popupTop);
+ 
+ 		if (_align == kTextAlignRight) {
+ 			int right = _items[i]->bbox.right;
+@@ -897,6 +916,10 @@ void MacMenu::appendMenu(MacMenuSubMenu *submenu, const Common::String &string,
+ }
+ 
+ const Font *MacMenu::getMenuFont(int slant) {
++	// Use a lighter proportional sans face already available to Director
++	// for JOTOFix's flat retro menu. Keep the other styles' fonts unchanged.
++	if (_jotoMenuStyleConfigured && _jotoMenuStyle == Joto::Windows31)
++		return _wm->_fontMan->getFont(Graphics::MacFont(kMacFontGeneva, _fontSize, slant));
+ #ifdef USE_FREETYPE2
+ 	if (_wm->_mode & kWMModeWin95 && !(_wm->_mode & kWMModeForceMacFontsInWin95)) {
+ 		if (!_loadedFont) {
+diff --git a/graphics/macgui/macmenu.h b/graphics/macgui/macmenu.h
+index 96da59e..ee7254f 100644
+--- a/graphics/macgui/macmenu.h
++++ b/graphics/macgui/macmenu.h
+@@ -118,14 +118,7 @@ public:
+ 
+ 	void setAlignment(Graphics::TextAlign align);
+ 	// JOTOFix appearance only; the engine's Mac/Win95 behavior stays intact.
+-	void setJotoMenuStyle(Joto::MenuStyle style) {
+-		if (!_jotoMenuStyleConfigured || _jotoMenuStyle != style)
+-			_dimensionsDirty = true; // Accelerator labels can change the popup width.
+-		_jotoMenuStyle = style;
+-		_jotoMenuStyleConfigured = true;
+-		_contentIsDirty = true;
+-		_overlayDirty = false;
+-	}
++	void setJotoMenuStyle(Joto::MenuStyle style);
+ 
+ 	// Dynamically generated Director menus can store their labels in UTF-8.
+ 	void setUTF8Text(bool enabled) { _utf8Text = enabled; _dimensionsDirty = true; _contentIsDirty = true; }
