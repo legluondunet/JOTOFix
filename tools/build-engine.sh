@@ -991,7 +991,8 @@ for patch_name in \
     0044-director-normalize-right-click-and-guard-unpaired-tile-release.patch \
     0045-jotofix-use-windows-bitmap-menu-fonts.patch \
     0046-director-matte-palette-and-serialize-tile-gestures.patch \
-    0047-jotofix-windows95-use-16px-font-strike.patch; do
+    0047-jotofix-windows95-use-16px-font-strike.patch \
+    0048-director-serialize-mouse-actions.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply
