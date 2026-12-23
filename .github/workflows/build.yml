@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 93: synchronize retained menu state, restore font, capture tile release.
+  # Build 94: normalize right-click coordinates and reject unpaired tile releases.
   push:
     branches: [ui/menu-appearance-options]
     paths: ['.github/workflows/build.yml']
