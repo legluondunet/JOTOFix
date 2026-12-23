@@ -988,7 +988,9 @@ for patch_name in \
     0041-director-d4-real-named-mouse-events.patch \
     0042-jotofix-sync-retained-menu-checkmarks.patch \
     0043-director-capture-correspondences-tile-release.patch \
-    0044-director-normalize-right-click-and-guard-unpaired-tile-release.patch; do
+    0044-director-normalize-right-click-and-guard-unpaired-tile-release.patch \
+    0045-jotofix-use-windows-bitmap-menu-fonts.patch \
+    0046-director-matte-palette-and-serialize-tile-gestures.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply
