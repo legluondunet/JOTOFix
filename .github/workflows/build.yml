@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 87: preserve live navigation hotspot state during puzzle saves.
+  # Build 88: trial smaller font archive and quieter console on Windows.
   push:
     branches: [ui/menu-appearance-options]
     paths: ['.github/workflows/build.yml']
@@ -202,6 +202,7 @@ jobs:
       JOTOFIX_INTEGRATED: 1
       JOTOFIX_WINDOWS_STATIC: 1
       JOTOFIX_TRIM_WIN_RESOURCES: 1
+      JOTOFIX_TRIM_RUNTIME_FONTS: 1
       JOTOFIX_GC_SECTIONS: 1
       JOTOFIX_OPTIMIZE_SIZE: 1
       JOTOFIX_DISABLE_IMGUI: 1
