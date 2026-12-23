@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 91: initial palette, D4 drag release, and retro menu refinements.
+  # Build 92: restore mouse menu and checks, correct D4 named immediate events.
   push:
     branches: [ui/menu-appearance-options]
     paths: ['.github/workflows/build.yml']
