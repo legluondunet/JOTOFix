@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 104: correct Lingo two-point rectangle bounds and vertical offsets.
+  # Build 105: classic cursor throughout menus and modal panels.
   push:
     branches: [ui/menu-appearance-options]
     paths: ['.github/workflows/build.yml']
