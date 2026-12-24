@@ -993,7 +993,8 @@ for patch_name in \
     0048-director-serialize-mouse-actions.patch \
     0053-jotofix-integrated-menu-and-retro-pointer.patch \
     0054-director-safe-lingo-rectangles-and-diagnostics.patch \
-    0055-director-correct-rectangle-offset.patch; do
+    0055-director-correct-rectangle-offset.patch \
+    0056-director-enclose-two-point-lingo-rectangles.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply
