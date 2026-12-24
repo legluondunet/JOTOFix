@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 99: test compact retro menu typography and separator geometry.
+  # Build 100: test native menu overlay rendering and Tahoma.
   push:
     branches: [ui/menu-appearance-options]
     paths: ['.github/workflows/build.yml']
