@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 100: test native menu overlay rendering and Tahoma.
+  # Build 101: test classic menu cursor and native bitmap type.
   push:
     branches: [ui/menu-appearance-options]
     paths: ['.github/workflows/build.yml']
