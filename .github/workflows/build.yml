@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 102: restore integrated Mac menus and scoped classic pointers.
+  # Build 103: guard Lingo rectangle operations and trace remaining assertions.
   push:
     branches: [ui/menu-appearance-options]
     paths: ['.github/workflows/build.yml']
