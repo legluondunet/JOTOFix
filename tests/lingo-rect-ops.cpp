@@ -1,0 +1,34 @@
+#include "engines/director/lingo/rect-ops.h"
+#include <cassert>
+using Director::LingoRectValue;
+
+static bool eq(LingoRectValue a, LingoRectValue b) {
+	return a.left == b.left && a.top == b.top && a.right == b.right && a.bottom == b.bottom;
+}
+
+int main() {
+	const LingoRectValue a = { 10, 20, 40, 50 };
+	const LingoRectValue reversedX = { 40, 20, 10, 50 };
+	const LingoRectValue reversedY = { 10, 50, 40, 20 };
+	const LingoRectValue empty = { 20, 20, 20, 50 };
+	assert(a.contains(10, 20));
+	assert(a.contains(39, 49));
+	assert(!a.contains(40, 49));
+	assert(!a.contains(11, 50));
+	assert(!reversedX.contains(20, 30));
+	assert(!reversedY.contains(20, 30));
+	assert(!empty.contains(20, 30));
+	assert(!reversedX.ordered() && !reversedY.ordered());
+	assert(eq(a.intersection({ 30, 40, 80, 90 }), { 30, 40, 40, 50 }));
+	assert(eq(a.intersection({ 40, 20, 80, 50 }), { 0, 0, 0, 0 }));
+	assert(eq(a.intersection(reversedX), { 0, 0, 0, 0 }));
+	assert(eq(reversedY.intersection(a), { 0, 0, 0, 0 }));
+	assert(eq(a.intersection(empty), { 0, 0, 0, 0 }));
+	assert(eq(a.inflated(5, 6), { 5, 14, 45, 56 }));
+	assert(eq(a.inflated(-20, -20), { 30, 40, 20, 30 }));
+	assert(!a.inflated(-20, -20).ordered());
+	assert(eq(a.inflated(INT_MAX, INT_MAX),
+		{ 10 - INT_MAX, 20 - INT_MAX, INT_MAX, INT_MAX }));
+	const LingoRectValue large = { -100000, -100000, 100000, 100000 };
+	assert(large.contains(70000, 80000));
+}
