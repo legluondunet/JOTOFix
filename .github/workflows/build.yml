@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 97: experimental Director 4 mouse gesture serialization.
+  # Build 98: test the scalable sans-serif font for the Windows 95-inspired menu.
   push:
     branches: [ui/menu-appearance-options]
     paths: ['.github/workflows/build.yml']
