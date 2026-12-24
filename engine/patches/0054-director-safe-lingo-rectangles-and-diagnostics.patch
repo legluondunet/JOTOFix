@@ -1,0 +1,228 @@
+diff --git a/common/rect.h b/common/rect.h
+index 275626e..adbc121 100644
+--- a/common/rect.h
++++ b/common/rect.h
+@@ -197,7 +197,11 @@ struct RectBase {
+ 	 *
+ 	 * The @p x2 value must be greater or equal @p x1 and @p y2 must be greater or equal @p y1.
+ 	 */
+-	RectBase(T x1, T y1, T x2, T y2) : top(y1), left(x1), bottom(y2), right(x2) {
++	RectBase(T x1, T y1, T x2, T y2, const char *callerFile = "(unknown)", int callerLine = 0)
++			: top(y1), left(x1), bottom(y2), right(x2) {
++		if (!isValidRect())
++			debug("JOTOFix rectangle assertion: caller=%s:%d edges=%d,%d,%d,%d",
++					callerFile, callerLine, (int)left, (int)top, (int)right, (int)bottom);
+ 		assert(isValidRect());
+ 	}
+ 	/**
+@@ -525,18 +529,30 @@ struct RectBase {
+ #define BEGIN_RECT_TYPE(T, Rect, Point) \
+ 	struct Rect : public Common::RectBase<T, Rect, Point> {
+ 
++// Diagnostic build: capture the source at the public constructor, not
++// merely the RectBase forwarding constructor. Keep the assertion enabled.
++#if GCC_ATLEAST(7, 0) || defined(__clang__)
++#define RECT_CALLER_FILE __builtin_FILE()
++#define RECT_CALLER_LINE __builtin_LINE()
++#else
++#define RECT_CALLER_FILE "(unknown)"
++#define RECT_CALLER_LINE 0
++#endif
++
+ #define END_RECT_TYPE(T, Rect, Point) \
+ 		constexpr Rect() : RectBase() {} \
+ 		constexpr Rect(T w, T h) : RectBase(w, h) {} \
+ 		Rect(const Point &topLeft, const Point &bottomRight) : RectBase(topLeft, bottomRight) {} \
+ 		constexpr Rect(const Point &topLeft, T w, T h) : RectBase(topLeft, w, h) {} \
+-		Rect(T x1, T y1, T x2, T y2) : RectBase(x1, y1, x2, y2) {} \
++		Rect(T x1, T y1, T x2, T y2, const char *callerFile = RECT_CALLER_FILE, int callerLine = RECT_CALLER_LINE) : RectBase(x1, y1, x2, y2, callerFile, callerLine) {} \
+ 	};
+ 
+ BEGIN_RECT_TYPE(int16, Rect, Point)
+ END_RECT_TYPE(int16, Rect, Point)
+ BEGIN_RECT_TYPE(int32, Rect32, Point32)
+ END_RECT_TYPE(int32, Rect32, Point32)
++#undef RECT_CALLER_FILE
++#undef RECT_CALLER_LINE
+ /** @} */
+ 
+ } // End of namespace Common
+diff --git a/engines/director/lingo/lingo-builtins.cpp b/engines/director/lingo/lingo-builtins.cpp
+index a497c25..92cbbec 100644
+--- a/engines/director/lingo/lingo-builtins.cpp
++++ b/engines/director/lingo/lingo-builtins.cpp
+@@ -53,6 +53,7 @@
+ #include "director/lingo/lingo-code.h"
+ #include "director/lingo/lingo-codegen.h"
+ #include "director/lingo/lingo-utils.h"
++#include "director/lingo/rect-ops.h"
+ 
+ #include "image/pict.h"
+ 
+@@ -3970,26 +3971,43 @@ void LB::b_rect(int nargs) {
+ }
+ 
+ 
+-void LB::b_intersect(int nargs) {
++// Keep Lingo coordinate values in their native integer representation.
++// A reversed/empty rect is a valid script value, not a Common::Rect.
++static LingoRectValue readLingoRectValue(const Datum &d, const char *builtin) {
++	if (!d.u.farr || d.u.farr->arr.size() < 4) {
++		warning("Director Lingo rectangle: malformed rect in %s", builtin);
++		return { 0, 0, 0, 0 };
++	}
++	const LingoRectValue r = { d.u.farr->arr[0].asInt(), d.u.farr->arr[1].asInt(),
++			d.u.farr->arr[2].asInt(), d.u.farr->arr[3].asInt() };
++	if (!r.ordered()) {
++		Movie *movie = g_director->getCurrentMovie();
++		warning("Director Lingo rectangle: movie=%s builtin=%s edges=%d,%d,%d,%d (reversed)",
++				movie ? movie->getMacName().c_str() : "(none)", builtin,
++				r.left, r.top, r.right, r.bottom);
++	}
++	return r;
++}
++
++static Datum makeLingoRectValue(const LingoRectValue &r) {
+ 	Datum d;
++	d.type = RECT;
++	d.u.farr = new FArray;
++	d.u.farr->arr.push_back(Datum(r.left));
++	d.u.farr->arr.push_back(Datum(r.top));
++	d.u.farr->arr.push_back(Datum(r.right));
++	d.u.farr->arr.push_back(Datum(r.bottom));
++	return d;
++}
++
++void LB::b_intersect(int nargs) {
+ 	Datum r2 = g_lingo->pop();
+ 	Datum r1 = g_lingo->pop();
+ 	TYPECHECK(r1, RECT);
+ 	TYPECHECK(r2, RECT);
+-	Common::Rect rect1(r1.u.farr->arr[0].asInt(), r1.u.farr->arr[1].asInt(), r1.u.farr->arr[2].asInt(), r1.u.farr->arr[3].asInt());
+-	Common::Rect rect2(r2.u.farr->arr[0].asInt(), r2.u.farr->arr[1].asInt(), r2.u.farr->arr[2].asInt(), r2.u.farr->arr[3].asInt());
+-
+-	// Return the overlapping area as a rect (rect(0,0,0,0) if none).
+-	Common::Rect inter = rect1.findIntersectingRect(rect2);
+-
+-	d.type = RECT;
+-	d.u.farr = new FArray;
+-	d.u.farr->arr.push_back(Datum((int)inter.left));
+-	d.u.farr->arr.push_back(Datum((int)inter.top));
+-	d.u.farr->arr.push_back(Datum((int)inter.right));
+-	d.u.farr->arr.push_back(Datum((int)inter.bottom));
+-
+-	g_lingo->push(d);
++	const LingoRectValue rect1 = readLingoRectValue(r1, "intersect");
++	const LingoRectValue rect2 = readLingoRectValue(r2, "intersect");
++	g_lingo->push(makeLingoRectValue(rect1.intersection(rect2)));
+ }
+ 
+ void LB::b_inflate(int nargs) {
+@@ -3999,48 +4017,24 @@ void LB::b_inflate(int nargs) {
+ 
+ 	TYPECHECK(sR, RECT);
+ 
+-	Common::Rect sourceRect(sR.u.farr->arr[0].asInt(),
+-		                    sR.u.farr->arr[1].asInt(),
+-		                    sR.u.farr->arr[2].asInt(),
+-		                    sR.u.farr->arr[3].asInt());
+-
+-	int inflatedLeft = sourceRect.left - inflateWidth;
+-	int inflatedTop = sourceRect.top - inflateHeight;
+-	int inflatedRight = sourceRect.right + inflateWidth;
+-	int inflatedBottom = sourceRect.bottom + inflateHeight;
+-
+-	Datum inflatedRect;
+-	inflatedRect.type = RECT;
+-
+-	inflatedRect.u.farr = new FArray();
+-	inflatedRect.u.farr->arr.push_back(Datum(inflatedLeft));
+-	inflatedRect.u.farr->arr.push_back(Datum(inflatedTop));
+-	inflatedRect.u.farr->arr.push_back(Datum(inflatedRight));
+-	inflatedRect.u.farr->arr.push_back(Datum(inflatedBottom));
+-
+-	g_lingo->push(inflatedRect);
++	const LingoRectValue sourceRect = readLingoRectValue(sR, "inflate");
++	g_lingo->push(makeLingoRectValue(sourceRect.inflated(inflateWidth, inflateHeight)));
+ }
+ 
+ void LB::b_inside(int nargs) {
+-	Datum d;
+ 	Datum r2 = g_lingo->pop();
+ 	Datum p1 = g_lingo->pop();
+ 
+ 	// A sprite reference can be void before its init handler runs, giving a void
+ 	// rect; return FALSE rather than aborting the builtin with no value.
+-	if (p1.type != POINT || r2.type != RECT) {
++	if (p1.type != POINT || r2.type != RECT || !p1.u.farr || p1.u.farr->arr.size() < 2) {
+ 		warning("LB::b_inside(): expected a point and a rect, got %s and %s", p1.type2str(), r2.type2str());
+-		d = 0;
+-		g_lingo->push(d);
++		g_lingo->push(Datum(0));
+ 		return;
+ 	}
+ 
+-	Common::Rect rect2(r2.u.farr->arr[0].asInt(), r2.u.farr->arr[1].asInt(), r2.u.farr->arr[2].asInt(), r2.u.farr->arr[3].asInt());
+-	Common::Point point1(p1.u.farr->arr[0].asInt(), p1.u.farr->arr[1].asInt());
+-
+-	d = rect2.contains(point1);
+-
+-	g_lingo->push(d);
++	const LingoRectValue rect = readLingoRectValue(r2, "inside");
++	g_lingo->push(Datum((int)rect.contains(p1.u.farr->arr[0].asInt(), p1.u.farr->arr[1].asInt())));
+ }
+ 
+ void LB::b_map(int nargs) {
+diff --git a/engines/director/lingo/rect-ops.h b/engines/director/lingo/rect-ops.h
+new file mode 100644
+index 0000000..b611cd8
+--- /dev/null
++++ b/engines/director/lingo/rect-ops.h
+@@ -0,0 +1,47 @@
++/* ScummVM - Graphic Adventure Engine
++ * GPL-3.0-or-later
++ */
++
++#ifndef DIRECTOR_LINGO_RECT_OPS_H
++#define DIRECTOR_LINGO_RECT_OPS_H
++
++#include <limits.h>
++
++namespace Director {
++
++// Lingo rect() stores four signed coordinates, even if they are reversed.
++// Unlike Common::Rect, such a script value must not assert on construction.
++struct LingoRectValue {
++	int left, top, right, bottom;
++
++	bool ordered() const { return left <= right && top <= bottom; }
++
++	bool contains(int x, int y) const {
++		return left <= x && x < right && top <= y && y < bottom;
++	}
++
++	static int bounded(long long value) {
++		return value < INT_MIN ? INT_MIN : value > INT_MAX ? INT_MAX : (int)value;
++	}
++
++	LingoRectValue inflated(int x, int y) const {
++		return { bounded((long long)left - x), bounded((long long)top - y),
++			bounded((long long)right + x), bounded((long long)bottom + y) };
++	}
++
++	LingoRectValue intersection(const LingoRectValue &r) const {
++		const LingoRectValue result = {
++			left > r.left ? left : r.left,
++			top > r.top ? top : r.top,
++			right < r.right ? right : r.right,
++			bottom < r.bottom ? bottom : r.bottom
++		};
++		if (result.left >= result.right || result.top >= result.bottom)
++			return { 0, 0, 0, 0 };
++		return result;
++	}
++};
++
++} // namespace Director
++
++#endif
