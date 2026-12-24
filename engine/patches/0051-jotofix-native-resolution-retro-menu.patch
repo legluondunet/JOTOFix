@@ -1,0 +1,602 @@
+diff --git a/backends/platform/sdl/posix/posix.cpp b/backends/platform/sdl/posix/posix.cpp
+index 1698d30..b053faf 100644
+--- a/backends/platform/sdl/posix/posix.cpp
++++ b/backends/platform/sdl/posix/posix.cpp
+@@ -66,6 +66,32 @@
+ extern char **environ;
+ 
+ namespace Joto {
++Common::Path retroMenuFontPath() {
++#ifdef JOTOFIX_USE_FONTCONFIG
++	FcPattern *request = FcNameParse(reinterpret_cast<const FcChar8 *>("Tahoma:scalable=true:style=Regular"));
++	if (!request) return Common::Path();
++	FcConfigSubstitute(nullptr, request, FcMatchPattern);
++	FcDefaultSubstitute(request);
++	FcResult result;
++	FcPattern *match = FcFontMatch(nullptr, request, &result);
++	FcPatternDestroy(request);
++	Common::Path path;
++	if (match) {
++		FcChar8 *family = nullptr, *file = nullptr;
++		int index = 0;
++		FcPatternGetInteger(match, FC_INDEX, 0, &index);
++		if (index == 0 && FcPatternGetString(match, FC_FAMILY, 0, &family) == FcResultMatch &&
++				family && Common::String(reinterpret_cast<const char *>(family)).equalsIgnoreCase("Tahoma") &&
++				FcPatternGetString(match, FC_FILE, 0, &file) == FcResultMatch && file)
++			path = Common::Path(reinterpret_cast<const char *>(file), Common::Path::kNativeSeparator);
++		FcPatternDestroy(match);
++	}
++	return path;
++#else
++	return Common::Path();
++#endif
++}
++
+ Common::Path systemFontPath() {
+ #ifdef JOTOFIX_USE_FONTCONFIG
+ 	// Ask Fontconfig for the desktop's configured sans-serif face.
+diff --git a/backends/platform/sdl/win32/win32.cpp b/backends/platform/sdl/win32/win32.cpp
+index a1d57dd..658d32b 100644
+--- a/backends/platform/sdl/win32/win32.cpp
++++ b/backends/platform/sdl/win32/win32.cpp
+@@ -109,6 +109,25 @@ static Common::SeekableReadStream *readGuiFont(HDC dc, HGDIOBJ font, Common::Str
+ 	return data ? new Common::MemoryReadStream(data, size, DisposeAfterUse::YES) : nullptr;
+ }
+ 
++Common::SeekableReadStream *retroMenuFontStream(Common::String &face) {
++	HDC dc = CreateCompatibleDC(nullptr);
++	if (!dc) return nullptr;
++
++	// Wine can provide Tahoma via font substitution without a file under
++	// the ordinary Windows Fonts directory. Verify the realized family.
++	HFONT font = CreateFont(-16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
++			DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
++			DEFAULT_PITCH | FF_DONTCARE, TEXT("Tahoma"));
++	Common::SeekableReadStream *stream = readGuiFont(dc, font, face);
++	if (font) DeleteObject(font);
++	DeleteDC(dc);
++	if (stream && !face.equalsIgnoreCase("Tahoma")) {
++		delete stream;
++		stream = nullptr;
++	}
++	return stream;
++}
++
+ Common::SeekableReadStream *systemFontStream(Common::String &face) {
+ 	HDC dc = CreateCompatibleDC(nullptr);
+ 	if (!dc) return nullptr;
+diff --git a/graphics/joto-native-menu-geometry.h b/graphics/joto-native-menu-geometry.h
+new file mode 100644
+index 0000000..0e1ed3d
+--- /dev/null
++++ b/graphics/joto-native-menu-geometry.h
+@@ -0,0 +1,36 @@
++/* JOTOFix native menu geometry. GPL-3.0-or-later. */
++#ifndef GRAPHICS_JOTO_NATIVE_MENU_GEOMETRY_H
++#define GRAPHICS_JOTO_NATIVE_MENU_GEOMETRY_H
++
++namespace Joto {
++
++// JOTOFix uses an aspect-preserving, centred game viewport. The same
++// logical rectangles used for hit testing are mapped to overlay pixels.
++struct NativeMenuViewport {
++	int left = 0, top = 0, width = 0, height = 0, logicalWidth = 0, logicalHeight = 0;
++
++	bool fit(int x, int y, int w, int h, int lw, int lh) {
++		if (w <= 0 || h <= 0 || lw <= 0 || lh <= 0)
++			return false;
++		logicalWidth = lw;
++		logicalHeight = lh;
++		width = w;
++		height = w * lh / lw;
++		if (height > h) {
++			height = h;
++			width = h * lw / lh;
++		}
++		left = x + (w - width) / 2;
++		top = y + (h - height) / 2;
++		return width > 0 && height > 0;
++	}
++
++	int scaledX(int x) const { return (x * width + logicalWidth / 2) / logicalWidth; }
++	int scaledY(int y) const { return (y * height + logicalHeight / 2) / logicalHeight; }
++	int x(int n) const { return left + scaledX(n); }
++	int y(int n) const { return top + scaledY(n); }
++	int logicalTextWidth(int pixels) const { return (pixels * logicalWidth + width - 1) / width; }
++};
++
++} // namespace Joto
++#endif
+diff --git a/graphics/joto-ui-font.h b/graphics/joto-ui-font.h
+index b12279c..c740409 100644
+--- a/graphics/joto-ui-font.h
++++ b/graphics/joto-ui-font.h
+@@ -18,6 +18,11 @@ Common::Path systemFontPath();
+ #ifdef WIN32
+ // GDI can return the system-selected face even when Wine redirects its file.
+ Common::SeekableReadStream *systemFontStream(Common::String &face);
++// Request the installed Tahoma outline, not the current Windows UI face.
++Common::SeekableReadStream *retroMenuFontStream(Common::String &face);
++#elif defined(POSIX)
++// Empty if the requested face is not installed.
++Common::Path retroMenuFontPath();
+ #endif
+ inline Graphics::Font *loadSystemFont(Common::SeekableReadStream *stream, int size) {
+ 	if (!stream) return nullptr;
+diff --git a/graphics/macgui/macmenu.cpp b/graphics/macgui/macmenu.cpp
+index e9e3d23..287211a 100644
+--- a/graphics/macgui/macmenu.cpp
++++ b/graphics/macgui/macmenu.cpp
+@@ -20,6 +20,7 @@
+  */
+ 
+ #include "common/system.h"
++#include "common/config-manager.h"
+ #include "common/stack.h"
+ #include "common/keyboard.h"
+ #include "common/macresman.h"
+@@ -36,6 +37,7 @@
+ #include "graphics/macgui/macmenu.h"
+ #include "graphics/joto-stick.h"
+ #include "graphics/joto-retro-menu-rows.h"
++#include "graphics/joto-ui-font.h"
+ 
+ #define SCROLL_DELAY 100000
+ 
+@@ -154,6 +156,8 @@ MacMenu::MacMenu(int id, const Common::Rect &bounds, MacWindowManager *wm)
+ }
+ 
+ MacMenu::~MacMenu() {
++	endJotoNativeMenu();
++	delete _jotoNativeFont;
+ 	for (uint i = 0; i < _items.size(); i++)
+ 		delete _items[i];
+ 
+@@ -650,7 +654,7 @@ void MacMenu::calcDimensions() {
+ 	const int spacing = compact ? 12 : kMenuSpacing;
+ 
+ 	for (uint i = 0; i < _items.size(); i++) {
+-		int w = _items[i]->unicode ? _font->getStringWidth(_items[i]->unicodeText) : menuTextWidth(_font, getDisplayText(_items[i]->text));
++		int w = _items[i]->unicode ? menuTextWidth(_font, _items[i]->unicodeText) : menuTextWidth(_font, getDisplayText(_items[i]->text));
+ 
+ 		if (_items[i]->bbox.bottom == 0) {
+ 			_items[i]->bbox.left = x - kMenuLeftMargin;
+@@ -1056,8 +1060,14 @@ bool MacMenu::isJotoWindowsFont(const Font *font) const {
+ }
+ 
+ int MacMenu::menuTextWidth(const Font *font, const Common::String &text) const {
+-	if (isJotoWindowsFont(font))
+-		return font->getStringWidth(Common::U32String(text, _utf8Text ? Common::kUtf8 : getMenuEncoding()));
++	if (_jotoNativeActive || isJotoWindowsFont(font))
++		return menuTextWidth(font, Common::U32String(text, _utf8Text ? Common::kUtf8 : getMenuEncoding()));
++	return font->getStringWidth(text);
++}
++
++int MacMenu::menuTextWidth(const Font *font, const Common::U32String &text) const {
++	if (_jotoNativeActive && _jotoNativeFont)
++		return _jotoNativeViewport.logicalTextWidth(_jotoNativeFont->getStringWidth(text));
+ 	return font->getStringWidth(text);
+ }
+ 
+@@ -1200,11 +1210,11 @@ int MacMenu::calcSubMenuWidth(MacMenuSubMenu *submenu) {
+ 			int width = menuTextWidth(font, text);
+ 
+ 			if (!acceleratorText.empty()) {
+-				width += _font->getStringWidth(acceleratorText);
++				width += menuTextWidth(_font, acceleratorText);
+ 			}
+ 
+ 			if (item->submenu != nullptr) { // If we're drawing triangle
+-				width += _font->getStringWidth("  ");
++				width += menuTextWidth(_font, Common::String("  "));
+ 			}
+ 
+ 			if (width > maxWidth) {
+@@ -1216,9 +1226,9 @@ int MacMenu::calcSubMenuWidth(MacMenuSubMenu *submenu) {
+ 			if (item->submenu != nullptr) // If we're drawing triangle
+ 				text += Common::U32String("  ");
+ 
+-			int width = _font->getStringWidth(text);
++			int width = menuTextWidth(_font, text);
+ 			if (jotoRetroMenu() && item->shortcutPos == -1)
+-				width += _font->getStringWidth(getAcceleratorString(item, "  "));
++				width += menuTextWidth(_font, getAcceleratorString(item, "  "));
+ 			if (width > maxWidth) {
+ 				maxWidth = width;
+ 			}
+@@ -1341,19 +1351,312 @@ void MacMenu::jotoMenuFrame(const Common::Rect &r, const Joto::MenuPalette &pale
+ 	}
+ }
+ 
++void MacMenu::invalidateJotoNativeLayout() {
++	for (MacMenuItem *item : _items)
++		item->bbox = Common::Rect();
++	_dimensionsDirty = true;
++	_contentIsDirty = true;
++}
++
++void MacMenu::endJotoNativeMenu() {
++	if (!_jotoNativeActive)
++		return;
++	_jotoNativeActive = false;
++	if (g_system->isOverlayVisible())
++		g_system->hideOverlay();
++	_jotoNativeSurface.free();
++	invalidateJotoNativeLayout();
++}
++
++bool MacMenu::prepareJotoNativeMenu() {
++#ifdef USE_FREETYPE2
++	if (!_active || !_jotoMenuStyleConfigured || _jotoMenuStyle != Joto::Windows95 ||
++			!jotoRetroMenu() || !(_wm->_mode & kWMModalMenuMode) || _align != kTextAlignLeft ||
++			_jotoNativeTried || (ConfMan.hasKey("joto_native_menu") && !ConfMan.getBool("joto_native_menu"))) {
++		endJotoNativeMenu();
++		return false;
++	}
++	if (!_jotoNativeActive && g_system->isOverlayVisible())
++		return false;
++
++	const int w = g_system->getOverlayWidth(), h = g_system->getOverlayHeight();
++	const int lw = _composeSurface->w, lh = _composeSurface->h;
++	if (w <= 0 || h <= 0 || lw <= 0 || lh <= 0) {
++		endJotoNativeMenu();
++		return false;
++	}
++
++	Joto::NativeMenuViewport view;
++	const Common::Rect safe = g_system->getSafeOverlayArea();
++	if (!view.fit(safe.left, safe.top, safe.width(), safe.height(), lw, lh) ||
++			view.width <= lw || view.height <= lh || view.left < 0 || view.top < 0 ||
++			view.left + view.width > w || view.top + view.height > h) {
++		endJotoNativeMenu();
++		return false;
++	}
++
++	const int fontSize = MAX(12, view.scaledY(12));
++	const bool layoutChanged = !_jotoNativeActive || view.width != _jotoNativeViewport.width ||
++			view.height != _jotoNativeViewport.height || view.logicalWidth != _jotoNativeViewport.logicalWidth ||
++			view.logicalHeight != _jotoNativeViewport.logicalHeight;
++	const bool positionChanged = view.left != _jotoNativeViewport.left || view.top != _jotoNativeViewport.top;
++	if (!_jotoNativeFont || _jotoNativeFontSize != fontSize) {
++		delete _jotoNativeFont;
++		_jotoNativeFont = nullptr;
++		Common::String face;
++		Common::SeekableReadStream *stream = nullptr;
++#ifdef WIN32
++		stream = Joto::retroMenuFontStream(face);
++#elif defined(POSIX)
++		const Common::Path path = Joto::retroMenuFontPath();
++		if (!path.empty()) {
++			stream = Common::FSNode(path).createReadStream();
++			face = "Tahoma";
++		}
++#endif
++		if (stream) {
++			_jotoNativeFont = Graphics::loadTTFFont(stream, DisposeAfterUse::YES, fontSize,
++					kTTFSizeModeCharacter, 72, 72, kTTFRenderModeNormal);
++			if (!_jotoNativeFont)
++				delete stream;
++		}
++		if (!_jotoNativeFont) {
++			face = "LiberationSans-Regular.ttf";
++			_jotoNativeFont = Graphics::loadTTFFontFromArchive(face.c_str(), fontSize,
++					kTTFSizeModeCharacter, 72, 72, kTTFRenderModeNormal);
++		}
++		if (!_jotoNativeFont) {
++			endJotoNativeMenu();
++			_jotoNativeTried = true;
++			return false;
++		}
++		_jotoNativeFontSize = fontSize;
++		debug("JOTOFix native menu font: %s size=%d height=%d", face.c_str(), fontSize,
++				_jotoNativeFont->getFontHeight());
++	}
++
++	// Do not clip a font taller than the logical row. The validated
++	// legacy renderer remains available on an unusual font/backend.
++	if (_jotoNativeFont->getFontHeight() + 1 > view.scaledY(_menuDropdownItemHeight)) {
++		endJotoNativeMenu();
++		_jotoNativeTried = true;
++		return false;
++	}
++
++	const PixelFormat format = g_system->getOverlayFormat();
++	if (_jotoNativeSurface.w != w || _jotoNativeSurface.h != h || _jotoNativeSurface.format != format) {
++		_jotoNativeSurface.free();
++		_jotoNativeSurface.create(w, h, format);
++		_contentIsDirty = true;
++	}
++	_jotoNativeViewport = view;
++	if (layoutChanged)
++		invalidateJotoNativeLayout();
++	if (positionChanged)
++		_contentIsDirty = true;
++	if (!_jotoNativeActive || !g_system->isOverlayVisible()) {
++		// In-game overlay mode deliberately retains the game's virtual
++		// mouse coordinates and cursor scale (unlike GUI overlay mode).
++		g_system->showOverlay(false);
++		_jotoNativeActive = true;
++		_contentIsDirty = true;
++		debug("JOTOFix native menu: overlay=%dx%d viewport=%d,%d %dx%d logical=%dx%d", w, h,
++				view.left, view.top, view.width, view.height, lw, lh);
++	}
++	return true;
++#else
++	return false;
++#endif
++}
++
++bool MacMenu::nativeMenuCanRender(const MacMenuSubMenu *menu) const {
++	if (!menu || !menu->jotoCompactRows)
++		return false;
++	if (menu->highlight >= 0 && (uint)menu->highlight < menu->items.size()) {
++		const MacMenuItem *item = menu->items[menu->highlight];
++		if (item->isEnabled() && item->submenu)
++			return nativeMenuCanRender(item->submenu);
++	}
++	return true;
++}
++
++Common::Rect MacMenu::nativeRect(const Common::Rect &r) const {
++	return Common::Rect(_jotoNativeViewport.x(r.left), _jotoNativeViewport.y(r.top),
++			_jotoNativeViewport.x(r.right), _jotoNativeViewport.y(r.bottom));
++}
++
++uint32 MacMenu::nativeColor(uint32 rgb) const {
++	return _jotoNativeSurface.format.ARGBToColor(255, (rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255);
++}
++
++void MacMenu::nativeFill(const Common::Rect &r, uint32 rgb) {
++	Common::Rect dst = nativeRect(r);
++	dst.clip(Common::Rect(_jotoNativeSurface.w, _jotoNativeSurface.h));
++	if (!dst.isEmpty())
++		_jotoNativeSurface.fillRect(dst, nativeColor(rgb));
++}
++
++Common::U32String MacMenu::nativeLabel(const MacMenuItem *item) const {
++	if (item->unicode)
++		return Common::UnicodeBiDiText(item->unicodeText).visual;
++	return Common::U32String(item->text, _utf8Text ? Common::kUtf8 : getMenuEncoding());
++}
++
++void MacMenu::nativeText(const Common::U32String &text, const Common::Rect &rect,
++		uint32 rgb, TextAlign align, bool embossed) {
++	if (text.empty() || rect.isEmpty())
++		return;
++	const int y = rect.top + MAX(0, (rect.height() - _jotoNativeFont->getFontHeight()) / 2);
++	if (embossed)
++		_jotoNativeFont->drawString(&_jotoNativeSurface, text, rect.left + 1, y + 1,
++				rect.width(), nativeColor(Joto::menuPalette(_jotoMenuStyle).light), align, 0, true);
++	_jotoNativeFont->drawString(&_jotoNativeSurface, text, rect.left, y, rect.width(),
++			nativeColor(rgb), align, 0, true);
++}
++
++void MacMenu::drawJotoNativeMenu() {
++	g_system->clearOverlay();
++	const bool alpha = g_system->hasFeature(OSystem::kFeatureOverlaySupportsAlpha) &&
++			_jotoNativeSurface.format.aBits() > 3;
++	if (alpha)
++		_jotoNativeSurface.fillRect(Common::Rect(_jotoNativeSurface.w, _jotoNativeSurface.h), 0);
++	else
++		g_system->grabOverlay(_jotoNativeSurface);
++
++	const Joto::MenuPalette p = Joto::menuPalette(_jotoMenuStyle);
++	const Common::Rect bar = _bbox;
++	nativeFill(bar, p.bar);
++	nativeFill(Common::Rect(bar.left, bar.top, bar.right, bar.top + 1), p.light);
++	nativeFill(Common::Rect(bar.left, bar.bottom - 2, bar.right, bar.bottom - 1), p.shadow);
++	nativeFill(Common::Rect(bar.left, bar.bottom - 1, bar.right, bar.bottom), p.border);
++	for (uint i = 0; i < _items.size(); ++i) {
++		const MacMenuItem *item = _items[i];
++		const bool selected = (int)i == _activeItem;
++		if (selected) {
++			Common::Rect hbox(item->bbox.left - 1, bar.top, item->bbox.right + 3, bar.bottom - 1);
++			hbox.clip(bar);
++			nativeFill(hbox, p.active);
++		}
++		const Common::Rect text(item->bbox.left + kMenuLeftMargin, item->bbox.top,
++				item->bbox.right, item->bbox.bottom);
++		nativeText(nativeLabel(item), nativeRect(text),
++				!item->isEnabled() ? p.disabled : selected ? p.selectedText : p.text);
++	}
++
++	for (uint i = 0; i < _menustack.size(); ++i)
++		renderJotoNativeSubmenu(_menustack[i], i == _menustack.size() - 1);
++
++	g_system->copyRectToOverlay(_jotoNativeSurface.getPixels(), _jotoNativeSurface.pitch,
++			0, 0, _jotoNativeSurface.w, _jotoNativeSurface.h);
++}
++
++void MacMenu::renderJotoNativeSubmenu(MacMenuSubMenu *menu, bool recursive) {
++	const Common::Rect r = menu->bbox;
++	if (r.width() <= 4 || r.height() <= 4)
++		return;
++	const Joto::MenuPalette p = Joto::menuPalette(_jotoMenuStyle);
++	nativeFill(r, p.popup);
++	nativeFill(Common::Rect(r.left, r.top, r.right - 1, r.top + 1), p.light);
++	nativeFill(Common::Rect(r.left, r.top, r.left + 1, r.bottom - 1), p.light);
++	nativeFill(Common::Rect(r.left + 1, r.bottom - 2, r.right - 1, r.bottom - 1), p.shadow);
++	nativeFill(Common::Rect(r.right - 2, r.top + 1, r.right - 1, r.bottom - 1), p.shadow);
++	nativeFill(Common::Rect(r.left, r.bottom - 1, r.right, r.bottom), p.border);
++	nativeFill(Common::Rect(r.right - 1, r.top, r.right, r.bottom), p.border);
++
++	const bool topEnabled = _activeItem < 0 || _items[_activeItem]->isEnabled();
++	int y = r.top + 1;
++	for (uint i = 0; i < menu->items.size(); ++i) {
++		const MacMenuItem *item = menu->items[i];
++		const int rowHeight = menu->rowHeight(i, _menuDropdownItemHeight);
++		if (menu->isSeparator(i)) {
++			const int lineY = y + rowHeight / 2;
++			nativeFill(Common::Rect(r.left + 2, lineY, r.right - 2, lineY + 1), p.shadow);
++			nativeFill(Common::Rect(r.left + 2, lineY + 1, r.right - 2, lineY + 2), p.light);
++		} else {
++			const bool disabled = !topEnabled || !item->isEnabled();
++			const bool selected = (int)i == menu->highlight && !disabled;
++			const uint32 color = disabled ? p.disabled : selected ? p.selectedText : p.text;
++			if (selected)
++				nativeFill(Common::Rect(r.left + 2, MAX(y, (int)r.top + 2), r.right - 2,
++						MIN(y + rowHeight, (int)r.bottom - 2)), p.selected);
++			Common::Rect label = nativeRect(Common::Rect(r.left + _menuLeftDropdownPadding, y,
++					r.right - 7, y + rowHeight));
++			const Common::String shortcut = !disabled && jotoShortcutAvailable(menu->items[i]) ?
++					getAcceleratorString(menu->items[i], "") : Common::String();
++			if (!shortcut.empty() && item->shortcutPos == -1) {
++				const Common::U32String text(shortcut);
++				const int textWidth = _jotoNativeFont->getStringWidth(text);
++				Common::Rect accel(MAX((int)label.left, (int)label.right - textWidth), label.top,
++						label.right, label.bottom);
++				nativeText(text, accel, color, kTextAlignRight);
++				label.right = MAX((int)label.left, (int)accel.left - MAX(2, _jotoNativeViewport.scaledX(3)));
++			}
++			if (item->submenu)
++				label.right = MIN((int)label.right, _jotoNativeViewport.x(r.right - 12));
++			if (!label.isEmpty())
++				nativeText(nativeLabel(item), label, color, kTextAlignLeft, disabled);
++
++			if (item->checked) {
++				const int left = r.left + (_menuLeftDropdownPadding - 7) / 2;
++				const int mid = y + rowHeight / 2;
++				const Joto::NativeMenuViewport &v = _jotoNativeViewport;
++				const uint32 c = nativeColor(color);
++				for (int dy = 0; dy < MAX(1, v.scaledY(1)); ++dy) {
++					_jotoNativeSurface.drawLine(v.x(left), v.y(mid) + dy,
++							v.x(left + 2), v.y(mid + 2) + dy, c);
++					_jotoNativeSurface.drawLine(v.x(left + 2), v.y(mid + 2) + dy,
++							v.x(left + 6), v.y(mid - 3) + dy, c);
++				}
++			}
++			if (item->submenu) {
++				for (int i = 0; i < 4; ++i)
++					nativeFill(Common::Rect(r.right - 9 + i, y + rowHeight / 2 - 3 + i,
++							r.right - 8 + i, y + rowHeight / 2 + 4 - i), color);
++			}
++			if (selected && _selectedItem != (int)i)
++				_wm->sayText(nativeLabel(item));
++		}
++		y += rowHeight;
++	}
++	_selectedItem = menu->highlight;
++	if (recursive && topEnabled && menu->highlight >= 0 && (uint)menu->highlight < menu->items.size()) {
++		MacMenuItem *item = menu->items[menu->highlight];
++		if (item->isEnabled() && item->submenu)
++			renderJotoNativeSubmenu(item->submenu, false);
++	}
++}
++
+ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
+ 	Common::Rect r(_bbox);
+ 
+ 	if (!_isVisible)
+ 		return false;
+ 
++	bool native = prepareJotoNativeMenu();
+ 	if (_dimensionsDirty)
+ 		calcDimensions();
+ 
++	if (native) {
++		for (MacMenuSubMenu *menu : _menustack) {
++			if (!nativeMenuCanRender(menu)) {
++				endJotoNativeMenu();
++				_jotoNativeTried = true;
++				calcDimensions();
++				native = false;
++				break;
++			}
++		}
++	}
++
+ 	if (!_contentIsDirty && !forceRedraw)
+ 		return false;
+ 
+ 	_contentIsDirty = false;
++	if (native) {
++		_overlayDirty = false;
++		drawJotoNativeMenu();
++		return true;
++	}
+ 
+ 	if (_overlayDirty) {
+ 		// Signal that the menu surface has been drawn on by another process;
+@@ -2116,6 +2419,8 @@ bool MacMenu::checkCallback(bool unicode) {
+ }
+ 
+ void MacMenu::closeMenu() {
++	endJotoNativeMenu();
++	_jotoNativeTried = false;
+ 	const bool triggerWasHidden = _jotoTriggerMenu && !_jotoTriggerWasVisible;
+ 	_jotoTriggerMenu = false;
+ 	_jotoClickArmed = false;
+@@ -2155,6 +2460,7 @@ bool MacMenu::mouseRelease(int x, int y) {
+ 		if (_menustack.back()->items[_activeSubItem]->submenu) {
+ 			return false;
+ 		}
++		endJotoNativeMenu();
+ 		if (_menustack.back()->items[_activeSubItem]->unicode) {
+ 			if (checkCallback(true)) {
+ 				(*_unicodeccallback)(_menustack.back()->items[_activeSubItem]->action,
+@@ -2205,6 +2511,7 @@ bool MacMenu::processMenuShortCut(uint16 ascii) {
+ 	getMenuShortCut(ascii, menuItem, submenuItem);
+ 
+ 	if ((menuItem >= 0) && (submenuItem >= 0)) {
++		endJotoNativeMenu();
+ 		if (_items[menuItem]->submenu->items[submenuItem]->unicode) {
+ 			if (checkCallback(true))
+ 				(*_unicodeccallback)(_items[menuItem]->submenu->items[submenuItem]->action, _items[menuItem]->submenu->items[submenuItem]->unicodeText, _cdata);
+@@ -2314,6 +2621,10 @@ void MacMenu::eventLoop(Common::Event *exitEvent) {
+ 		}
+ 
+ 		if (_active) {
++			// A cancelled quit confirmation may have temporarily owned
++			// the overlay while polling. Restore our menu after it closes.
++			if (_jotoNativeActive && !g_system->isOverlayVisible())
++				draw(_wm->_screen, true);
+ 			g_system->updateScreen();
+ 			g_system->delayMillis(10);
+ 		}
+diff --git a/graphics/macgui/macmenu.h b/graphics/macgui/macmenu.h
+index fcb653d..a5e26e1 100644
+--- a/graphics/macgui/macmenu.h
++++ b/graphics/macgui/macmenu.h
+@@ -26,7 +26,9 @@
+ #include "graphics/macgui/macfontmanager.h"
+ #include "graphics/macgui/macwindow.h"
+ #include "graphics/font.h"
++#include "graphics/surface.h"
+ #include "graphics/joto-menu-style.h"
++#include "graphics/joto-native-menu-geometry.h"
+ 
+ namespace Common {
+ class U32String;
+@@ -248,6 +250,19 @@ private:
+ 	Common::String getDisplayText(const Common::String &text) const;
+ 	bool isJotoWindowsFont(const Font *font) const;
+ 	int menuTextWidth(const Font *font, const Common::String &text) const;
++	int menuTextWidth(const Font *font, const Common::U32String &text) const;
++	bool prepareJotoNativeMenu();
++	void endJotoNativeMenu();
++	void invalidateJotoNativeLayout();
++	bool nativeMenuCanRender(const MacMenuSubMenu *menu) const;
++	void drawJotoNativeMenu();
++	void renderJotoNativeSubmenu(MacMenuSubMenu *menu, bool recursive);
++	Common::Rect nativeRect(const Common::Rect &r) const;
++	void nativeFill(const Common::Rect &r, uint32 rgb);
++	uint32 nativeColor(uint32 rgb) const;
++	void nativeText(const Common::U32String &text, const Common::Rect &rect,
++			uint32 rgb, TextAlign align = kTextAlignLeft, bool embossed = false);
++	Common::U32String nativeLabel(const MacMenuItem *item) const;
+ 	void drawMenuText(const Font *font, ManagedSurface *dst, const Common::String &text,
+ 			int x, int y, int width, uint32 color) const;
+ 	const Common::String getAcceleratorString(MacMenuItem *item, const char *prefix);
+@@ -278,6 +293,12 @@ private:
+ 	Font *_loadedFont;
+ 	Font *_jotoSystemFont = nullptr;
+ 	Font *_jotoSansFont = nullptr;
++	Font *_jotoNativeFont = nullptr;
++	Surface _jotoNativeSurface;
++	Joto::NativeMenuViewport _jotoNativeViewport;
++	int _jotoNativeFontSize = 0;
++	bool _jotoNativeActive = false;
++	bool _jotoNativeTried = false;
+ 	bool _jotoSystemFontAttempted = false;
+ 	bool _jotoSansFontAttempted = false;
+ 	bool _utf8Text = false;
