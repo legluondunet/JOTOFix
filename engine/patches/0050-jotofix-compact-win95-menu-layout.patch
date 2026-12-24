@@ -1,0 +1,290 @@
+diff --git a/graphics/joto-retro-menu-rows.h b/graphics/joto-retro-menu-rows.h
+new file mode 100644
+index 0000000..6a67610
+--- /dev/null
++++ b/graphics/joto-retro-menu-rows.h
+@@ -0,0 +1,35 @@
++/* JOTOFix compact retro menu geometry. GPL-3.0-or-later. */
++#ifndef GRAPHICS_JOTO_RETRO_MENU_ROWS_H
++#define GRAPHICS_JOTO_RETRO_MENU_ROWS_H
++
++namespace Joto {
++
++inline int compactMenuRowHeight(bool separator, int regularHeight) {
++	return separator ? 6 : regularHeight;
++}
++
++template <class IsSeparator>
++int compactMenuHeight(int count, int regularHeight, IsSeparator isSeparator) {
++	int height = 2; // one pixel frame above/below the rows
++	for (int i = 0; i < count; ++i)
++		height += compactMenuRowHeight(isSeparator(i), regularHeight);
++	return height;
++}
++
++template <class IsSeparator>
++int compactMenuItemAt(int count, int regularHeight, int offset, IsSeparator isSeparator) {
++	int y = offset - 1; // relative to the popup's top border
++	if (y < 0)
++		return -1;
++	for (int i = 0; i < count; ++i) {
++		const bool separator = isSeparator(i);
++		const int height = compactMenuRowHeight(separator, regularHeight);
++		if (y < height)
++			return separator ? -1 : i;
++		y -= height;
++	}
++	return -1;
++}
++
++} // namespace Joto
++#endif
+diff --git a/graphics/macgui/macmenu.cpp b/graphics/macgui/macmenu.cpp
+index 52e5469..e9e3d23 100644
+--- a/graphics/macgui/macmenu.cpp
++++ b/graphics/macgui/macmenu.cpp
+@@ -35,6 +35,7 @@
+ #include "graphics/macgui/macwindow.h"
+ #include "graphics/macgui/macmenu.h"
+ #include "graphics/joto-stick.h"
++#include "graphics/joto-retro-menu-rows.h"
+ 
+ #define SCROLL_DELAY 100000
+ 
+@@ -76,6 +77,21 @@ MacMenuSubMenu::~MacMenuSubMenu() {
+ 		delete hidden.item;
+ }
+ 
++bool MacMenuSubMenu::isSeparator(int index) const {
++	return items[index]->text.empty() && items[index]->unicodeText.empty();
++}
++
++int MacMenuSubMenu::rowHeight(int index, int regularHeight) const {
++	return jotoCompactRows ? Joto::compactMenuRowHeight(isSeparator(index), regularHeight) : regularHeight;
++}
++
++int MacMenuSubMenu::ytoItem(int y, int itemHeight) {
++	if (jotoCompactRows)
++		return Joto::compactMenuItemAt((int)items.size(), itemHeight, y - bbox.top,
++				[this](int i) { return isSeparator(i); });
++	return MIN<int>((y - bbox.top) / itemHeight, items.size() - 1);
++}
++
+ void MacMenuSubMenu::enableAllItems() {
+ 	for (uint i = 0; i < items.size(); ++i) {
+ 		items[i]->enabled = true;
+@@ -283,7 +299,8 @@ void MacMenu::setJotoMenuStyle(Joto::MenuStyle style) {
+ 		// Styles may use different font metrics. Recalculate both the top
+ 		// item bounds and all dropdowns before the next draw or hit test.
+ 		_font = getMenuFont();
+-		const int normalRow = (_wm->_mode & kWMModeWin95) ? kMenuWin95DropdownItemHeight : kMenuDropdownItemHeight;
++		const int normalRow = style == Joto::Windows95 && jotoRetroMenu() ? kMenuDropdownItemHeight :
++				((_wm->_mode & kWMModeWin95) ? kMenuWin95DropdownItemHeight : kMenuDropdownItemHeight);
+ 		_menuDropdownItemHeight = isJotoWindowsFont(_font) ? MAX(normalRow, _font->getFontHeight() + 2) : normalRow;
+ 		for (MacMenuItem *item : _items)
+ 			item->bbox = Common::Rect();
+@@ -626,7 +643,11 @@ void MacMenu::hideJotoMenuItem(MacMenuSubMenu *submenu, uint pos) {
+ void MacMenu::calcDimensions() {
+ 	// Calculate menu dimensions
+ 	int y = 1;
+-	int x = 18;
++	// Keep the game interface distinct and compact, rather than inheriting
++	// the Macintosh bar's leading indentation and wide title spacing.
++	const bool compact = _jotoMenuStyleConfigured && _jotoMenuStyle == Joto::Windows95 && jotoRetroMenu();
++	int x = compact ? 9 : 18;
++	const int spacing = compact ? 12 : kMenuSpacing;
+ 
+ 	for (uint i = 0; i < _items.size(); i++) {
+ 		int w = _items[i]->unicode ? _font->getStringWidth(_items[i]->unicodeText) : menuTextWidth(_font, getDisplayText(_items[i]->text));
+@@ -634,7 +655,7 @@ void MacMenu::calcDimensions() {
+ 		if (_items[i]->bbox.bottom == 0) {
+ 			_items[i]->bbox.left = x - kMenuLeftMargin;
+ 			_items[i]->bbox.top = y;
+-			_items[i]->bbox.right = x + w + kMenuSpacing - kMenuLeftMargin;
++			_items[i]->bbox.right = x + w + spacing - kMenuLeftMargin;
+ 			_items[i]->bbox.bottom = y + _font->getFontHeight() + (_wm->_fontMan->hasBuiltInFonts() ? 3 : 2);
+ 			if (_jotoMenuStyleConfigured && _jotoMenuStyle == Joto::Windows95 && isJotoWindowsFont(_font))
+ 				_items[i]->bbox.bottom = _bbox.bottom;
+@@ -651,7 +672,7 @@ void MacMenu::calcDimensions() {
+ 			_items[i]->bbox.right = _items[i]->bbox.left + width;
+ 		}
+ 
+-		x += w + kMenuSpacing;
++		x += w + spacing;
+ 	}
+ 
+ 	_dimensionsDirty = false;
+@@ -980,7 +1001,7 @@ const Font *MacMenu::getMenuFont(int slant) {
+ 			// Windows 95-inspired style use a scalable, softly hinted
+ 			// sans-serif face already present in ScummVM's fonts.dat.
+ 			const char *file = win31 ? "system.ttf" : "LiberationSans-Regular.ttf";
+-			font = Graphics::loadTTFFontFromArchive(file, win31 ? 16 : 14,
++			font = Graphics::loadTTFFontFromArchive(file, win31 ? 16 : 12,
+ 					kTTFSizeModeCharacter, 72, 72,
+ 					win31 ? kTTFRenderModeMonochrome : kTTFRenderModeNormalWithGridFitting);
+ 			if (!font && !win31) {
+@@ -1217,6 +1238,16 @@ void MacMenu::calcSubMenuBounds(MacMenuSubMenu *submenu, int x, int y) {
+ 	int x2 = x1 + maxWidth + _menuLeftDropdownPadding + _menuRightDropdownPadding - 4;
+ 	int y2 = y1 + submenu->items.size() * _menuDropdownItemHeight + 2;
+ 	y2 = MIN(y2, y1 + ((_composeSurface->h - y1) / _menuDropdownItemHeight) * _menuDropdownItemHeight + 2);
++	const int compactHeight = Joto::compactMenuHeight((int)submenu->items.size(), _menuDropdownItemHeight,
++			[submenu](int i) { return submenu->isSeparator(i); });
++	// Scrolling uses uniform rows. Only use compact separators when the
++	// full popup fits, so the existing scrolling behavior stays intact.
++	submenu->jotoCompactRows = _jotoMenuStyleConfigured && _jotoMenuStyle == Joto::Windows95 &&
++			jotoRetroMenu() && y1 + compactHeight <= _composeSurface->h;
++	if (submenu->jotoCompactRows) {
++		y2 = y1 + compactHeight;
++		submenu->visStart = submenu->visEnd = submenu->scroll = 0;
++	}
+ 
+ 	if (x2 > (_bbox.width()-_menuRightDropdownPadding)) {
+ 		int dx = x2 - (_bbox.width()-_menuRightDropdownPadding);
+@@ -1234,11 +1265,13 @@ void MacMenu::calcSubMenuBounds(MacMenuSubMenu *submenu, int x, int y) {
+ 		submenu->bbox.right = submenu->bbox.left + x2 - x1;
+ 	}
+ 
++	int rowY = y1 + 1;
+ 	for (uint i = 0; i < submenu->items.size(); i++) {
+ 		MacMenuSubMenu *menu = submenu->items[i]->submenu;
+ 
+ 		if (menu != nullptr)
+-			calcSubMenuBounds(menu, x2 - 4, y1 + i * _menuDropdownItemHeight + 1);
++			calcSubMenuBounds(menu, x2 - 4, rowY);
++		rowY += submenu->rowHeight(i, _menuDropdownItemHeight);
+ 	}
+ }
+ 
+@@ -1478,7 +1511,7 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
+ 	int x = _align == kTextAlignRight ? -_menuRightDropdownPadding: _menuLeftDropdownPadding;
+ 	x += r->left;
+ 
+-	int maxVis = menu->bbox.height() / _menuDropdownItemHeight;
++	int maxVis = menu->jotoCompactRows ? (int)menu->items.size() : menu->bbox.height() / _menuDropdownItemHeight;
+ 	int numVis = menu->items.size() - menu->visStart - menu->visEnd + ABS(menu->scroll);
+ 	numVis = MIN(numVis, maxVis);
+ 
+@@ -1499,6 +1532,7 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
+ 			continue;
+ 		}
+ 
++		const int rowHeight = menu->rowHeight(i, _menuDropdownItemHeight);
+ 		Common::String text(getDisplayText(menu->items[i]->text));
+ 		Common::String acceleratorText(getAcceleratorString(menu->items[i], ""));
+ 		// Keep the column width stable when the game toggles a command, but
+@@ -1539,12 +1573,12 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
+ 				trect.left += 1;
+ 				trect.right -= 1;
+ 				trect.top = MAX<int>(y, r->top + 1);
+-				trect.bottom = MIN<int>(y + _menuDropdownItemHeight, r->bottom - 1);
++				trect.bottom = MIN<int>(y + rowHeight, r->bottom - 1);
+ 			} else if (retro) {
+ 				trect.left += 2;
+ 				trect.right -= 2;
+ 				trect.top = MAX<int>(y, r->top + 2);
+-				trect.bottom = MIN<int>(y + _menuDropdownItemHeight, r->bottom - 2);
++				trect.bottom = MIN<int>(y + rowHeight, r->bottom - 2);
+ 			}
+ 			_composeSurface->fillRect(trect, retro ? jotoMenuColor(palette.selected) : _wm->_colorBlack);
+ 
+@@ -1564,6 +1598,8 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
+ 		if (!text.empty() || !unicodeText.empty()) {
+ 			ManagedSurface *s = _composeSurface;
+ 			int tx = x, ty = y;
++			if (menu->jotoCompactRows)
++				ty += MAX(0, (rowHeight - _font->getFontHeight()) / 2);
+ 
+ 			if ((!topMenuEnabled || !menu->items[i]->isEnabled()) && !retro) {
+ 				s = &_tempSurface;
+@@ -1597,7 +1633,7 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
+ 					const int gutter = _align == kTextAlignRight ? _menuRightDropdownPadding : _menuLeftDropdownPadding;
+ 					const int left = _align == kTextAlignRight ? r->right - gutter + (gutter - 7) / 2 :
+ 							r->left + (gutter - 7) / 2;
+-					const int mid = ty + _menuDropdownItemHeight / 2;
++					const int mid = menu->jotoCompactRows ? y + rowHeight / 2 : ty + _menuDropdownItemHeight / 2;
+ 					s->drawLine(left, mid, left + 2, mid + 2, color);
+ 					s->drawLine(left + 2, mid + 2, left + 6, mid - 3, color);
+ 					s->drawLine(left, mid + 1, left + 2, mid + 3, color);
+@@ -1636,7 +1672,7 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
+ 
+ 		} else { // Delimiter
+ 			if (retro) {
+-				const int lineY = y + _menuDropdownItemHeight / 2;
++				const int lineY = y + rowHeight / 2;
+ 				if (flat) {
+ 					_composeSurface->hLine(r->left + 1, lineY, r->right - 2, jotoMenuColor(palette.border));
+ 				} else {
+@@ -1644,15 +1680,15 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
+ 					_composeSurface->hLine(r->left + 2, lineY + 1, r->right - 3, jotoMenuColor(palette.light));
+ 				}
+ 			} else if (_wm->_pixelformat.bytesPerPixel == 1) {
+-				drawMenuDelimiter<byte>(*_composeSurface, r, y + _menuDropdownItemHeight / 2, _wm->_colorBlack, _wm->_colorWhite);
++				drawMenuDelimiter<byte>(*_composeSurface, r, y + rowHeight / 2, _wm->_colorBlack, _wm->_colorWhite);
+ 			} else if (_wm->_pixelformat.bytesPerPixel == 2) {
+-				drawMenuDelimiter<uint16>(*_composeSurface, r, y + _menuDropdownItemHeight / 2, _wm->_colorBlack, _wm->_colorWhite);
++				drawMenuDelimiter<uint16>(*_composeSurface, r, y + rowHeight / 2, _wm->_colorBlack, _wm->_colorWhite);
+ 			} else {
+-				drawMenuDelimiter<uint32>(*_composeSurface, r, y + _menuDropdownItemHeight / 2, _wm->_colorBlack, _wm->_colorWhite);
++				drawMenuDelimiter<uint32>(*_composeSurface, r, y + rowHeight / 2, _wm->_colorBlack, _wm->_colorWhite);
+ 			}
+ 		}
+ 
+-		y += _menuDropdownItemHeight;
++		y += rowHeight;
+ 	}
+ 
+ 	_selectedItem = menu->highlight;
+@@ -1827,6 +1863,8 @@ bool MacMenu::checkIntersects(Common::Rect &rect) {
+ static void scrollCallback(void *data) {
+ 	MacMenu *menu = (MacMenu *)data;
+ 	MacMenuSubMenu *subMenu = menu->_menustack.back();
++	if (subMenu->jotoCompactRows)
++		return;
+ 
+ 	int maxVis = subMenu->bbox.height() / menu->getDropdownItemHeight();
+ 	int numVis = subMenu->items.size() - subMenu->visStart - subMenu->visEnd + ABS(subMenu->scroll);
+@@ -1892,6 +1930,27 @@ bool MacMenu::mouseClick(int x, int y) {
+ 	if (_menustack.size() > 0 && _menustack.back()->bbox.contains(x, y)) {
+ 		MacMenuSubMenu *menu = _menustack.back();
+ 		int numSubItem = menu->ytoItem(y, _menuDropdownItemHeight);
++		if (menu->jotoCompactRows) {
++			if (x <= menu->bbox.left || x >= menu->bbox.right - 1)
++				numSubItem = -1;
++			// The same variable-height geometry is used for painting and
++			// mouse/controller input. Borders and separators never activate.
++			if (_scrollTimerActive) {
++				_scrollTimerActive = false;
++				g_system->getTimerManager()->removeTimerProc(&scrollCallback);
++			}
++			if (numSubItem != _activeSubItem) {
++				if ((_wm->_mode & kWMModalMenuMode) &&
++						(_activeSubItem == -1 || (topMenuEnabled && menu->items[_activeSubItem]->isEnabled() &&
++								menu->items[_activeSubItem]->submenu != nullptr)))
++					g_system->copyRectToScreen(_wm->_screenCopy->getPixels(), _wm->_screenCopy->pitch, 0, 0,
++							_wm->_screenCopy->w, _wm->_screenCopy->h);
++				_activeSubItem = menu->highlight = numSubItem;
++				_contentIsDirty = true;
++				_wm->setFullRefresh(true);
++			}
++			return true;
++		}
+ 		int selectedOption = numSubItem;
+ 		numSubItem += menu->visStart + menu->scroll;
+ 		numSubItem = MIN((uint)numSubItem, menu->items.size() - 1);
+diff --git a/graphics/macgui/macmenu.h b/graphics/macgui/macmenu.h
+index 39b015a..fcb653d 100644
+--- a/graphics/macgui/macmenu.h
++++ b/graphics/macgui/macmenu.h
+@@ -61,7 +61,11 @@ struct MacMenuSubMenu {
+ 
+ 	void enableAllItems();
+ 
+-	int ytoItem(int y, int itemHeight) { return MIN<int>((y - bbox.top) / itemHeight, items.size() - 1); }
++	// Compact rows are used only when the entire JOTOFix retro popup fits.
++	bool jotoCompactRows = false;
++	bool isSeparator(int index) const;
++	int rowHeight(int index, int regularHeight) const;
++	int ytoItem(int y, int itemHeight);
+ };
+ 
+ struct MacMenuItem {
