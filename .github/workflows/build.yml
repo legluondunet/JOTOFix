@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 98: test the scalable sans-serif font for the Windows 95-inspired menu.
+  # Build 99: test compact retro menu typography and separator geometry.
   push:
     branches: [ui/menu-appearance-options]
     paths: ['.github/workflows/build.yml']
