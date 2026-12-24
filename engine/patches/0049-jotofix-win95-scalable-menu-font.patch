@@ -1,0 +1,48 @@
+diff --git a/graphics/macgui/macmenu.cpp b/graphics/macgui/macmenu.cpp
+index a645515..52e5469 100644
+--- a/graphics/macgui/macmenu.cpp
++++ b/graphics/macgui/macmenu.cpp
+@@ -636,6 +636,8 @@ void MacMenu::calcDimensions() {
+ 			_items[i]->bbox.top = y;
+ 			_items[i]->bbox.right = x + w + kMenuSpacing - kMenuLeftMargin;
+ 			_items[i]->bbox.bottom = y + _font->getFontHeight() + (_wm->_fontMan->hasBuiltInFonts() ? 3 : 2);
++			if (_jotoMenuStyleConfigured && _jotoMenuStyle == Joto::Windows95 && isJotoWindowsFont(_font))
++				_items[i]->bbox.bottom = _bbox.bottom;
+ 		}
+ 
+ 		const int popupTop = _jotoMenuStyleConfigured && _jotoMenuStyle == Joto::Windows31 ?
+@@ -974,13 +976,18 @@ const Font *MacMenu::getMenuFont(int slant) {
+ 		bool &attempted = win31 ? _jotoSystemFontAttempted : _jotoSansFontAttempted;
+ 		if (!attempted) {
+ 			attempted = true;
+-			// These are bitmap strikes in ScummVM's fonts.dat, not
+-			// freely scalable outlines. Request an available pixel size.
+-			const char *file = win31 ? "system.ttf" : "ms_sans_serif.ttf";
+-			// Use the 16-pixel native strike for both styles; this is also
+-			// the size used by ScummVM's regular Win95 menu implementation.
+-			font = Graphics::loadTTFFontFromArchive(file, 16,
+-					kTTFSizeModeCharacter, 72, 72, kTTFRenderModeMonochrome);
++			// Keep the validated Windows 3.1 bitmap face. For the
++			// Windows 95-inspired style use a scalable, softly hinted
++			// sans-serif face already present in ScummVM's fonts.dat.
++			const char *file = win31 ? "system.ttf" : "LiberationSans-Regular.ttf";
++			font = Graphics::loadTTFFontFromArchive(file, win31 ? 16 : 14,
++					kTTFSizeModeCharacter, 72, 72,
++					win31 ? kTTFRenderModeMonochrome : kTTFRenderModeNormalWithGridFitting);
++			if (!font && !win31) {
++				file = "ms_sans_serif.ttf";
++				font = Graphics::loadTTFFontFromArchive(file, 16,
++						kTTFSizeModeCharacter, 72, 72, kTTFRenderModeMonochrome);
++			}
+ 			debug("JOTOFix menu font: %s %s height=%d", file,
+ 					font ? "loaded" : "fallback", font ? font->getFontHeight() : 0);
+ 		}
+@@ -1376,6 +1383,8 @@ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
+ 			if (retro && !it->isEnabled()) color = jotoMenuColor(palette.disabled);
+ 
+ 			int y = it->bbox.top + (_wm->_fontMan->hasBuiltInFonts() ? 2 : 1);
++			if (retro && _jotoMenuStyle == Joto::Windows95 && isJotoWindowsFont(_font))
++				y = it->bbox.top + MAX(0, (it->bbox.height() - _font->getFontHeight()) / 2);
+ 			int x = _align == kTextAlignRight ? -kMenuLeftMargin : kMenuLeftMargin;
+ 			x += it->bbox.left;
+ 
