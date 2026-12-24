@@ -29,6 +29,13 @@ int main() {
 	assert(!a.inflated(-20, -20).ordered());
 	assert(eq(a.inflated(INT_MAX, INT_MAX),
 		{ 10 - INT_MAX, 20 - INT_MAX, INT_MAX, INT_MAX }));
+	// Position a generic movement constraint relative to a new origin:
+	// the source corner must map exactly to the new origin on both axes.
+	assert(eq(a.translated(5, 6), { 15, 26, 45, 56 }));
+	assert(eq(a.translated(-5, -6), { 5, 14, 35, 44 }));
+	assert(eq(a.translated(100 - a.left, 200 - a.top), { 100, 200, 130, 230 }));
+	assert(eq(reversedX.translated(5, 6), { 45, 26, 15, 56 }));
+	assert(eq(a.translated(INT_MAX, INT_MAX), { INT_MAX, INT_MAX, INT_MAX, INT_MAX }));
 	const LingoRectValue large = { -100000, -100000, 100000, 100000 };
 	assert(large.contains(70000, 80000));
 }
