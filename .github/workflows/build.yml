@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 103: guard Lingo rectangle operations and trace remaining assertions.
+  # Build 104: correct Lingo two-point rectangle bounds and vertical offsets.
   push:
     branches: [ui/menu-appearance-options]
     paths: ['.github/workflows/build.yml']
