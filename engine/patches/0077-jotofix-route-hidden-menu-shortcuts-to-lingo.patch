@@ -1,0 +1,67 @@
+diff --git a/engines/director/events.cpp b/engines/director/events.cpp
+index dbb8600..41252f8 100644
+--- a/engines/director/events.cpp
++++ b/engines/director/events.cpp
+@@ -518,6 +518,11 @@ bool Movie::processSysEvent(Common::Event &event) {
+ 		if (Common::String(_vm->getGameId()) == "jewels1" &&
+ 				event.kbd.keycode == Common::KEYCODE_SPACE && !event.kbdRepeat)
+ 			debug("JOTOFix native menu trial: space sent to movie=%s ascii=%d", _macName.c_str(), (int)event.kbd.ascii);
++		if (Common::String(_vm->getGameId()) == "jewels1" && !event.kbdRepeat &&
++				(event.kbd.flags & (Common::KBD_CTRL | Common::KBD_ALT | Common::KBD_META)) &&
++				event.kbd.keycode >= Common::KEYCODE_a && event.kbd.keycode <= Common::KEYCODE_z)
++			debug("JOTOFix native menu trial: shortcut sent to movie=%s keycode=%d ascii=%d flags=%d",
++					_macName.c_str(), (int)event.kbd.keycode, (int)event.kbd.ascii, (int)event.kbd.flags);
+ 		_vm->_keyCode = _vm->_KeyCodes.contains(event.kbd.keycode) ? _vm->_KeyCodes[event.kbd.keycode] : 0;
+ 		_vm->_key = event.kbd.ascii;
+ 		// While most non-letter keys don't affect "the keyPress", there
+diff --git a/engines/director/lingo/lingo-the.cpp b/engines/director/lingo/lingo-the.cpp
+index 59ba1d3..eaec4b1 100644
+--- a/engines/director/lingo/lingo-the.cpp
++++ b/engines/director/lingo/lingo-the.cpp
+@@ -685,6 +685,20 @@ Datum Lingo::getTheEntity(int entity, Datum &id, int field) {
+ 						movie->getMacName().c_str(), frame && frame->sp.name ? frame->sp.name->c_str() : "(none)");
+ 			}
+ 		}
++		// Also trace these menu keys without modifiers: a queued keyDown
++		// must not silently lose Control before Lingo reads the event.
++		if (Common::String(_vm->getGameId()) == "jewels1" &&
++				((_vm->_keyFlags & (Common::KBD_CTRL | Common::KBD_ALT | Common::KBD_META)) ||
++				 (_vm->_key >= 'a' && _vm->_key <= 'z') || (_vm->_key >= 'A' && _vm->_key <= 'Z'))) {
++			static unsigned shortcutTraces = 0;
++			const CFrame *frame = _state && !_state->callstack.empty() ? _state->callstack.back() : nullptr;
++			if (shortcutTraces < 64 && frame && frame->sp.name &&
++					frame->sp.name->equalsIgnoreCase("keyDown")) {
++				++shortcutTraces;
++				debug("JOTOFix native menu trial: Lingo read shortcut movie=%s ascii=%d keycode=%d flags=%d",
++						movie->getMacName().c_str(), (int)_vm->_key, (int)_vm->_keyCode, (int)_vm->_keyFlags);
++			}
++		}
+ 		if (_vm->_key < 0x80) {
+ 			d = Common::String::format("%c", (char)_vm->_key);
+ 		} else {
+diff --git a/graphics/macgui/macwindowmanager.cpp b/graphics/macgui/macwindowmanager.cpp
+index 7e41d89..d74e05f 100644
+--- a/graphics/macgui/macwindowmanager.cpp
++++ b/graphics/macgui/macwindowmanager.cpp
+@@ -549,11 +549,16 @@ bool MacWindowManager::processJotoRetainedMenu(Common::Event &event, const void
+ 	if (_menu || !hasJotoRetainedMenu(owner))
+ 		return false;
+ 
+-	// An uninstalled menubar still owns the same movie's enabled keyboard
+-	// accelerators. Dispatch directly, without exposing a menu to scripts
+-	// or making the bar visible. Unmodified keys continue to the game.
+-	if (event.type == Common::EVENT_KEYDOWN)
+-		return _jotoRetainedMenu->processEvent(event);
++	// The removed menubar must no longer act on keyboard accelerators.
++	// The original movie has its own keyDown handler, including when its
++	// menu is absent. Keep the cached object exclusively for the R2 trial.
++	if (event.type == Common::EVENT_KEYDOWN) {
++		if (!event.kbdRepeat && (event.kbd.flags & (Common::KBD_CTRL | Common::KBD_ALT | Common::KBD_META)) &&
++				event.kbd.keycode >= Common::KEYCODE_a && event.kbd.keycode <= Common::KEYCODE_z)
++			debug("JOTOFix native menu trial: hidden shortcut passed to game keycode=%d ascii=%d flags=%d",
++					(int)event.kbd.keycode, (int)event.kbd.ascii, (int)event.kbd.flags);
++		return false;
++	}
+ 
+ 	// Trial only: let the original Lingo drawCursor handler observe a
+ 	// physical click in the game's menu area. Do not attach the cache

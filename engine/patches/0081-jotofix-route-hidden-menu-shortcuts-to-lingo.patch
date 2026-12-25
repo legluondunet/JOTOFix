@@ -1,0 +1,19 @@
+diff --git a/graphics/macgui/macwindowmanager.cpp b/graphics/macgui/macwindowmanager.cpp
+index 7e41d89..bfc2813 100644
+--- a/graphics/macgui/macwindowmanager.cpp
++++ b/graphics/macgui/macwindowmanager.cpp
+@@ -549,11 +549,10 @@ bool MacWindowManager::processJotoRetainedMenu(Common::Event &event, const void
+ 	if (_menu || !hasJotoRetainedMenu(owner))
+ 		return false;
+ 
+-	// An uninstalled menubar still owns the same movie's enabled keyboard
+-	// accelerators. Dispatch directly, without exposing a menu to scripts
+-	// or making the bar visible. Unmodified keys continue to the game.
++	// The retained menubar is only a controller fallback. Let the original
++	// Lingo keyDown handler process keyboard input while no menu is installed.
+ 	if (event.type == Common::EVENT_KEYDOWN)
+-		return _jotoRetainedMenu->processEvent(event);
++		return false;
+ 
+ 	// Trial only: let the original Lingo drawCursor handler observe a
+ 	// physical click in the game's menu area. Do not attach the cache
