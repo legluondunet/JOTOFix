@@ -1001,7 +1001,8 @@ for patch_name in \
     0060-director-discard-busy-directional-keydowns.patch \
     0061-director-unify-input-action-admission.patch \
     0062-director-honor-indexed-palette-remap-policy.patch \
-    0063-director-anticipate-one-held-input-action.patch; do
+    0063-director-anticipate-one-held-input-action.patch \
+    0064-director-detect-transferred-drag-source.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply

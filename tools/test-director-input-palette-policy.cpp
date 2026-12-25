@@ -2,11 +2,29 @@ namespace Director { enum ExistingCastType { kCastPalette = 4 }; }
 #include "common/input-press-tokens.h"
 #include "director/input-action.h"
 #include "director/mouse-gesture.h"
+#include "director/d4-drag-release.h"
 #include "director/castmember/indexed-palette-policy.h"
 #include <cassert>
 #include <cstdio>
 using namespace Director;
 int main() {
+    // A real script-driven drag is not an ordinary D4 drop on another sprite.
+    D4DragRelease drag;
+    drag.begin(12);
+    assert(drag.finish(10, true, true, 1)==12);
+    assert(drag.pressed()==0);
+    // Keep ownership even when the sprite handler has already restored the tile.
+    assert(drag.target(10)==12);
+    assert(drag.target(11)==0);
+    // No implicit capture for a visible source, missing handler, absent or
+    // ambiguous newly visible copies, or a release without a tracked press.
+    drag.begin(12); assert(!drag.finish(11,false,true,1));
+    drag.begin(12); assert(!drag.finish(12,true,false,1));
+    drag.begin(12); assert(!drag.finish(13,true,true,0));
+    drag.begin(12); assert(!drag.finish(14,true,true,2));
+    assert(!drag.finish(15,true,true,1));
+    drag.begin(99); assert(drag.finish(16,true,true,1)==99);
+    drag.begin(0); assert(!drag.target(16));
     MouseGesture mouse;
     KeyActionEdges<400> keys;
     bool actionRunning = false;
