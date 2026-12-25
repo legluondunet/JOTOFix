@@ -1,0 +1,76 @@
+diff --git a/engines/director/score.cpp b/engines/director/score.cpp
+index a286367..9fd3262 100644
+--- a/engines/director/score.cpp
++++ b/engines/director/score.cpp
+@@ -1475,6 +1475,11 @@ void Score::renderPaletteCycle(RenderMode mode) {
+ }
+ 
+ void Score::renderCursor(Common::Point pos, bool forceUpdate) {
++	// Do not overwrite or remember the menu arrow as a game cursor.
++	// Keep the cached game cursor unchanged so the normal update resumes
++	// after the menu pops its overlay.
++	if (_vm->_wm->ownsJotoMenuCursor())
++		return;
+ 	if (Director::DT::isMouseInputIgnored()) {
+ 		pos = _movie->_lastMousePos;
+ 	}
+diff --git a/graphics/macgui/macmenu.h b/graphics/macgui/macmenu.h
+index ab554e4..14db7ae 100644
+--- a/graphics/macgui/macmenu.h
++++ b/graphics/macgui/macmenu.h
+@@ -162,6 +162,7 @@ public:
+ 	bool draw(ManagedSurface *g, bool forceRedraw = false) override;
+ 	void eventLoop(Common::Event *exitEvent = nullptr);
+ 	bool isMenuActive() const { return _active; }
++	bool ownsJotoMenuCursor() const { return _jotoMenuCursorPushed; }
+ 	bool jotoMenuBarContains(const Common::Point &pos) const { return _jotoMenuStyleConfigured && _bbox.contains(pos); }
+ 	bool mouseClick(int x, int y);
+ 	bool draw(bool forceRedraw = false) override { return false; }
+diff --git a/graphics/macgui/macwindowmanager.cpp b/graphics/macgui/macwindowmanager.cpp
+index 3c62627..994783f 100644
+--- a/graphics/macgui/macwindowmanager.cpp
++++ b/graphics/macgui/macwindowmanager.cpp
+@@ -858,6 +858,11 @@ bool MacWindowManager::isMenuActive() {
+ 	return _menu->isVisible();
+ }
+ 
++bool MacWindowManager::ownsJotoMenuCursor() const {
++	return (_menu && _menu->ownsJotoMenuCursor()) ||
++			(_jotoRetainedMenu && _jotoRetainedMenu->ownsJotoMenuCursor());
++}
++
+ void MacWindowManager::setActiveWindow(int id) {
+ 	if (_activeWindow == id)
+ 		return;
+@@ -1496,6 +1501,10 @@ void MacWindowManager::pushCursor(MacCursorType type, Cursor *cursor) {
+ }
+ 
+ void MacWindowManager::replaceCursor(MacCursorType type, Cursor *cursor) {
++	// The menu has pushed a real cursor/palette overlay. A game update
++	// must not replace the top of that stack (lock() only protects visibility).
++	if (ownsJotoMenuCursor())
++		return;
+ 	switch (type) {
+ 	case kMacCursorOff:
+ 		CursorMan.replaceCursor(nullptr, 0, 0, 0, 0, 0);
+@@ -1590,6 +1599,8 @@ void MacWindowManager::pushCustomCursor(const byte *data, int w, int h, int hx,
+ }
+ 
+ void MacWindowManager::replaceCustomCursor(const byte *data, int w, int h, int hx, int hy, int transcolor) {
++	if (ownsJotoMenuCursor())
++		return;
+ 	CursorMan.replaceCursor(data, w, h, hx, hy, transcolor);
+ 	CursorMan.replaceCursorPalette(cursorPalette, 0, 2);
+ 	replaceCursorType(kMacCursorCustom);
+diff --git a/graphics/macgui/macwindowmanager.h b/graphics/macgui/macwindowmanager.h
+index 811fe5d..f55945b 100644
+--- a/graphics/macgui/macwindowmanager.h
++++ b/graphics/macgui/macwindowmanager.h
+@@ -231,6 +231,7 @@ public:
+ 	void disableScreenCopy();
+ 
+ 	bool isMenuActive();
++	bool ownsJotoMenuCursor() const;
+ 	void setDesktopMode(uint32 mode);
+ 
+ 	/**

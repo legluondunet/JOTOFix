@@ -1,0 +1,41 @@
+diff --git a/engines/director/util.cpp b/engines/director/util.cpp
+index d9e792e..ca1bf74 100644
+--- a/engines/director/util.cpp
++++ b/engines/director/util.cpp
+@@ -669,11 +669,9 @@ Common::Path resolveFSPath(const Common::String &path, const Common::Path &base,
+ 		if (directory_list.empty() && !directory) {
+ 			mode = Common::FSNode::kListAll;
+ 		}
+-		bool hasChildren = filesystem.getChildren(fslist, mode);
+-		if (!hasChildren)
+-			continue;
+-
+ 		exists = false;
++		if (!filesystem.getChildren(fslist, mode))
++			break;
+ 		for (auto &i : fslist) {
+ 			// for each element in the path, choose the first FSNode
+ 			// with a case-insensitive matching name
+@@ -699,6 +697,22 @@ Common::Path resolveFSPath(const Common::String &path, const Common::Path &base,
+ 	}
+ 
+ 	if (exists) {
++		// The initial SearchMan directory cache has a bounded depth.
++		// A resolved file may therefore exist on disk but be inaccessible
++		// to decoders and MacResManager, which open it through SearchMan.
++		// Register only its actual parent, with the full relative prefix;
++		// do not flatten names or index the entire filesystem.
++		if (!directory && !filesystem.isDirectory() && !SearchMan.hasFile(newPath)) {
++			const Common::Path prefix = newPath.getParent();
++			const Common::FSNode parent = filesystem.getParent();
++			const Common::String archiveName = "Director resolved directory: " + prefix.toString();
++			if (!SearchMan.hasArchive(archiveName)) {
++				SearchMan.add(archiveName, new Common::FSDirectory(prefix, parent, 1));
++				debug("Director path: indexed directory=%s resource=%s available=%d",
++						prefix.toString().c_str(), newPath.toString().c_str(),
++						(int)SearchMan.hasFile(newPath));
++			}
++		}
+ 		debugCN(1, kDebugPaths, "%s", recIndent());
+ 		debugC(1, kDebugPaths, "resolveFSPath(): Found filesystem match for %s -> %s", path.c_str(), newPath.toString().c_str());
+ 		return newPath;

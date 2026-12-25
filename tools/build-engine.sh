@@ -1003,7 +1003,9 @@ for patch_name in \
     0062-director-honor-indexed-palette-remap-policy.patch \
     0063-director-anticipate-one-held-input-action.patch \
     0064-director-detect-transferred-drag-source.patch \
-    0065-director-clear-failed-video-playback-rate.patch; do
+    0065-director-clear-failed-video-playback-rate.patch \
+    0066-director-index-resolved-resource-directories.patch \
+    0067-jotofix-protect-menu-cursor-ownership.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply

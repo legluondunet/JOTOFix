@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 115: test failed digital-video playback state and Lingo loop diagnostics.
+  # Build 116: test on-demand media directory indexing and menu cursor ownership.
   push:
     branches: [ui/menu-appearance-options]
     paths: ['.github/workflows/build.yml']
