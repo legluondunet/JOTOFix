@@ -1,0 +1,45 @@
+diff --git a/engines/director/channel.cpp b/engines/director/channel.cpp
+index acf04ba..d02fa0a 100644
+--- a/engines/director/channel.cpp
++++ b/engines/director/channel.cpp
+@@ -469,6 +469,7 @@ bool Channel::isVideoDirectToStage() {
+ }
+ 
+ void Channel::setCast(CastMemberID memberID) {
++	const int previousType = _sprite->_cast ? (int)_sprite->_cast->_type : -1;
+ 	// release previous widget
+ 	if (_sprite->_cast)
+ 		_sprite->_cast->releaseWidget();
+@@ -483,6 +484,17 @@ void Channel::setCast(CastMemberID memberID) {
+ 	// those custom dimensions to stick around.
+ 	_sprite->setCast(memberID, !_sprite->_stretch);
+ 
++	// Director 4 compatibility trial: a cast replacement of a different
++	// type can end the previous sprite's constrained movement. Preserve
++	// constraints on ordinary same-type image / animation substitutions.
++	if (hasChanged && _constraint > 0 && previousType >= 0 && _sprite->_cast &&
++			previousType != (int)_sprite->_cast->_type &&
++			g_director->getVersion() >= 400 && g_director->getVersion() < 500) {
++		debug("Director sprite constraint released: channel=%d previous_type=%d next_type=%d constraint=%d",
++				_priority, previousType, (int)_sprite->_cast->_type, (int)_constraint);
++		_constraint = 0;
++	}
++
+ 	// Duplicate of the special cases in setClean.
+ 	// Maybe it makes sense to force setClean to use setCast instead?
+ 	if (hasChanged && _sprite->_cast) {
+@@ -695,6 +707,14 @@ void Channel::setPosition(int x, int y, bool force) {
+ 		newPos.y = MIN(constraintBbox.bottom, MAX(constraintBbox.top, newPos.y));
+ 	}
+ 	_sprite->setPosition(newPos.x, newPos.y);
++	if (_score && _score->getMovie() && _sprite->_cast && _sprite->_cast->_type == kCastShape &&
++			g_director->getVersion() >= 400 && g_director->getVersion() < 500) {
++		const Common::Rect &movieRect = _score->getMovie()->_movieRect;
++		if (newPos.x < 0 || newPos.y < 0 || newPos.x >= movieRect.width() || newPos.y >= movieRect.height())
++			debug("Director shape offstage: movie=%s channel=%d cast=%s constraint=%d requested=(%d,%d) actual=(%d,%d)",
++					_score->getMovie()->getMacName().c_str(), _priority, _sprite->_castId.asString().c_str(),
++					(int)_constraint, x, y, newPos.x, newPos.y);
++	}
+ 	// Update the dimensons on the widget
+ 	if (_widget) {
+ 		Common::Rect dims = _widget->getDimensions();
