@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 119: lock fixed JOTOFix movie layers and diagnose D4 pointer dispatch.
+  # Build 120: preserve native Lingo key cadence; discard expired queued repeats; retain compass diagnostics.
   push:
     branches: [ui/menu-appearance-options]
     paths: ['.github/workflows/build.yml']
