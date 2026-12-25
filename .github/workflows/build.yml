@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 108: discard directional input while Lingo cannot dispatch it.
+  # Build 109: shared input-action admission and native indexed-palette policy.
   push:
     branches: [ui/menu-appearance-options]
     paths: ['.github/workflows/build.yml']

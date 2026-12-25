@@ -998,7 +998,9 @@ for patch_name in \
     0057-jotofix-retro-cursor-for-all-ui-panels.patch \
     0058-jotofix-sdl3-controller-hotplug.patch \
     0059-jotofix-isolate-legacy-compatibility-trials.patch \
-    0060-director-discard-busy-directional-keydowns.patch; do
+    0060-director-discard-busy-directional-keydowns.patch \
+    0061-director-unify-input-action-admission.patch \
+    0062-director-honor-indexed-palette-remap-policy.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply
