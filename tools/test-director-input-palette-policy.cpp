@@ -1,4 +1,5 @@
 namespace Director { enum ExistingCastType { kCastPalette = 4 }; }
+#include "common/input-press-tokens.h"
 #include "director/input-action.h"
 #include "director/mouse-gesture.h"
 #include "director/castmember/indexed-palette-policy.h"
@@ -81,6 +82,45 @@ int main() {
         assert(mouse.release(MouseGesture::kLeft)==MouseGesture::kAccepted);
         assert(ready()); // no fabricated delay between independent clicks
     }
+    // A held physical down may reserve just one slot while busy. Repeats
+    // never renew it; a release, another press or backend reset invalidates it.
+    Common::InputPressTokens<402> tokens;
+    AnticipatedInput anticipated;
+    assert(!anticipated.offer(AnticipatedInput::Keyboard, 11, false, false, false));
+    assert(!anticipated.offer(AnticipatedInput::Keyboard, 11, true, true, false));
+    assert(!anticipated.offer(AnticipatedInput::Pointer, 1, false, true, true));
+    tokens.press(11, false);
+    const unsigned initialToken = tokens.token(11);
+    assert(initialToken && anticipated.offer(AnticipatedInput::Keyboard, 11, false, true, false));
+    for (int i=0;i<100;++i) {
+        tokens.press(11,true);
+        assert(tokens.token(11)==initialToken);
+        assert(!anticipated.offer(AnticipatedInput::Keyboard,11,true,true,false));
+        assert(!anticipated.offer(AnticipatedInput::Pointer,1,false,true,false));
+    }
+    assert(!anticipated.release(AnticipatedInput::Keyboard,12));
+    tokens.release(11); // release may be consumed by a modal window
+    assert(tokens.token(11)==0 && anticipated.pending());
+    assert(anticipated.release(AnticipatedInput::Keyboard,11) && !anticipated.pending());
+    tokens.press(11,false);
+    assert(tokens.token(11)!=initialToken);
+    assert(anticipated.offer(AnticipatedInput::Keyboard,11,false,true,false));
+    anticipated.clear(); // take exactly one press before invoking the handler
+    assert(!anticipated.pending());
+    tokens.press(400,false); // mapped pointer
+    const unsigned mouseToken=tokens.token(400);
+    assert(anticipated.offer(AnticipatedInput::Pointer,1,false,true,false));
+    tokens.release(400);
+    tokens.press(400,false); // release and fresh press while a modal owns input
+    assert(tokens.token(400)!=mouseToken);
+    anticipated.clear();
+    tokens.clear(); // focus loss, input changed, or purge
+    assert(!tokens.token(11) && !tokens.token(400));
+    tokens.press(11,true);
+    assert(!tokens.token(11)); // repeat cannot recreate a purged physical press
+    tokens.press(400,false);
+    assert(tokens.token(400) && tokens.token(400)!=mouseToken);
+    assert(!tokens.token(-1) && !tokens.token(402));
     using R = IndexedPaletteRoute;
     // Regression fixtures: palette IDs are intentionally not part of this policy.
     // Loading bitmap: default system source, custom palette selected by local score.
@@ -114,5 +154,5 @@ int main() {
         else if (!remap && defaultSystem && localScore) assert(route==R::Score);
         else assert(route==R::Cast);
     }
-    puts("PASS: mixed input admission, busy repeats/clicks, bounded pending action chain, 100 independent clicks, paired releases, 14 palette regressions and 512 palette flag combinations");
+    puts("PASS: mixed input admission, busy repeats/clicks, bounded pending action chain, held-press tokens, single anticipation, 100 independent clicks, paired releases, 14 palette regressions and 512 palette flag combinations");
 }
