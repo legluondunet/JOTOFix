@@ -1,0 +1,499 @@
+diff --git a/backends/events/default/default-events.cpp b/backends/events/default/default-events.cpp
+index dd8fbc7..8d49754 100644
+--- a/backends/events/default/default-events.cpp
++++ b/backends/events/default/default-events.cpp
+@@ -154,6 +154,19 @@ bool DefaultEventManager::notifyEvent(const Common::Event &ev) {
+ 	return true;
+ }
+ 
++uint32 DefaultEventManager::getInputPressToken(const Common::Event &press) const {
++	switch (press.type) {
++	case Common::EVENT_KEYDOWN:
++		return press.kbd.keycode < Common::KEYCODE_LAST ? _pressTokens.token((int)press.kbd.keycode) : 0;
++	case Common::EVENT_LBUTTONDOWN:
++		return _pressTokens.token(kLeftPress);
++	case Common::EVENT_RBUTTONDOWN:
++		return _pressTokens.token(kRightPress);
++	default:
++		return 0;
++	}
++}
++
+ bool DefaultEventManager::pollEvent(Common::Event &event) {
+ 	_dispatcher.dispatch();
+ 
+@@ -187,6 +200,40 @@ bool DefaultEventManager::pollEvent(Common::Event &event) {
+ 	}
+ 
+ 	event = _eventQueue.pop();
++	// Record the actual delivered edge, including synthesized controller
++	// keys and edges consumed by a modal dialog rather than by an engine.
++	switch (event.type) {
++	case Common::EVENT_KEYDOWN:
++		if (event.kbd.keycode < Common::KEYCODE_LAST)
++			_pressTokens.press((int)event.kbd.keycode, event.kbdRepeat);
++		break;
++	case Common::EVENT_KEYUP:
++		if (event.kbd.keycode < Common::KEYCODE_LAST)
++			_pressTokens.release((int)event.kbd.keycode);
++		break;
++	case Common::EVENT_LBUTTONDOWN:
++		_pressTokens.press(kLeftPress, false);
++		break;
++	case Common::EVENT_LBUTTONUP:
++		_pressTokens.release(kLeftPress);
++		break;
++	case Common::EVENT_RBUTTONDOWN:
++		_pressTokens.press(kRightPress, false);
++		break;
++	case Common::EVENT_RBUTTONUP:
++		_pressTokens.release(kRightPress);
++		break;
++	case Common::EVENT_FOCUS_LOST:
++	case Common::EVENT_INPUT_CHANGED:
++	case Common::EVENT_MAINMENU:
++	case Common::EVENT_SCREEN_CHANGED:
++	case Common::EVENT_RETURN_TO_LAUNCHER:
++	case Common::EVENT_QUIT:
++		_pressTokens.clear();
++		break;
++	default:
++		break;
++	}
+ 	bool forwardEvent = true;
+ 
+ 	// If the backend has the kFeatureNoQuit or the "Return to Launcher at Exit" option is enabled,
+@@ -396,6 +443,9 @@ void DefaultEventManager::syncMousePosition(const Common::Point &pos) {
+ }
+ 
+ void DefaultEventManager::purgeQueuedMouseEvents() {
++	// A queued press may be discarded, or the coordinate space may change.
++	_pressTokens.release(kLeftPress);
++	_pressTokens.release(kRightPress);
+ 	Common::Queue<Common::Event> filteredQueue;
+ 	while (!_eventQueue.empty()) {
+ 		Common::Event event = _eventQueue.pop();
+@@ -442,6 +492,8 @@ void DefaultEventManager::purgeQueuedMouseEvents() {
+ 
+ void DefaultEventManager::purgeKeyboardEvents() {
+ 	_dispatcher.dispatch();
++	// Never deliver an anticipated press after ownership was purged.
++	_pressTokens.clear();
+ 
+ 	Common::Queue<Common::Event> filteredQueue;
+ 	while (!_eventQueue.empty()) {
+diff --git a/backends/events/default/default-events.h b/backends/events/default/default-events.h
+index f8592ec..7b431bd 100644
+--- a/backends/events/default/default-events.h
++++ b/backends/events/default/default-events.h
+@@ -23,6 +23,7 @@
+ #define BACKEND_EVENTS_DEFAULT_H
+ 
+ #include "common/events.h"
++#include "common/input-press-tokens.h"
+ #include "common/queue.h"
+ #include "graphics/joto-stick.h"
+ 
+@@ -57,6 +58,8 @@ class DefaultEventManager : public Common::EventManager, Common::EventObserver {
+ 	Common::Point _mousePos;
+ 	int _buttonState;
+ 	int _modifierState;
++	enum { kLeftPress = Common::KEYCODE_LAST, kRightPress, kPressCount };
++	Common::InputPressTokens<kPressCount> _pressTokens;
+ 	bool _shouldQuit;
+ 	bool _shouldReturnToLauncher;
+ 	bool _confirmExitDialogActive;
+@@ -75,6 +78,7 @@ public:
+ 	void syncMousePosition(const Common::Point &pos) override;
+ 	int getButtonState() const override { return _buttonState; }
+ 	int getModifierState() const override { return _modifierState; }
++	uint32 getInputPressToken(const Common::Event &press) const override;
+ 	int shouldQuit() const override { return _shouldQuit; }
+ 	int shouldReturnToLauncher() const override { return _shouldReturnToLauncher; }
+ 	void resetReturnToLauncher() override { _shouldReturnToLauncher = false; }
+diff --git a/common/events.h b/common/events.h
+index 48affc4..9590e28 100644
+--- a/common/events.h
++++ b/common/events.h
+@@ -559,8 +559,12 @@ public:
+ 	 */
+ 	virtual void resetReturnToLauncher() = 0;
+ 	virtual void resetQuit() = 0;
+-	// Optional: check whether a given key is currently pressed ????
+-	//virtual bool isKeyPressed(int keycode) = 0;
++	/** Return a nonzero token for the current press represented by this down
++	 *  event. A release, fresh press or input reset invalidates that token.
++	 *  Backends without press tracking return zero. Mouse coordinates are
++	 *  irrelevant; supported edges are key and left/right button down.
++	 */
++	virtual uint32 getInputPressToken(const Event &) const { return 0; }
+ 
+ 	// TODO: Keyboard repeat support?
+ 
+diff --git a/common/input-press-tokens.h b/common/input-press-tokens.h
+new file mode 100644
+index 0000000..b2ebae9
+--- /dev/null
++++ b/common/input-press-tokens.h
+@@ -0,0 +1,42 @@
++/* ScummVM - Graphic Adventure Engine
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation, either version 3 of the License, or
++ * (at your option) any later version.
++ */
++#ifndef COMMON_INPUT_PRESS_TOKENS_H
++#define COMMON_INPUT_PRESS_TOKENS_H
++
++namespace Common {
++
++// A token identifies a single held press, not an event handler or a repeat.
++// Resetting the state never reuses a token for the next physical press.
++template <int Count>
++class InputPressTokens {
++public:
++	void press(int code, bool repeat) {
++		if (code < 0 || code >= Count || repeat)
++			return;
++		if (++_serial == 0)
++			++_serial;
++		_tokens[code] = _serial;
++	}
++	void release(int code) {
++		if (code >= 0 && code < Count)
++			_tokens[code] = 0;
++	}
++	unsigned token(int code) const {
++		return code >= 0 && code < Count ? _tokens[code] : 0;
++	}
++	void clear() {
++		for (int i = 0; i < Count; ++i)
++			_tokens[i] = 0;
++	}
++
++private:
++	unsigned _serial = 0;
++	unsigned _tokens[Count] = {};
++};
++
++} // namespace Common
++#endif
+diff --git a/engines/director/events.cpp b/engines/director/events.cpp
+index 1e402d3..e702099 100644
+--- a/engines/director/events.cpp
++++ b/engines/director/events.cpp
+@@ -99,6 +99,17 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
+ 			debug("JOTOFix R2: retry pending menu open");
+ 		}
+ 
++		// A reservation belongs to a still-held physical press, not to the
++		// Lingo input queue. Observe raw release/focus/menu events even when
++		// the window manager consumes them or changes the active movie.
++		const bool unavailable = skipWindowManager || _wm->isMenuActive() ||
++				!g_system->getEventManager()->getKeymapper()->isEnabled();
++		if (_stage && _stage->getCurrentMovie())
++			_stage->getCurrentMovie()->observeAnticipatedInput(event, unavailable);
++		for (Window *window : _windowList)
++			if (window && window->getCurrentMovie())
++				window->getCurrentMovie()->observeAnticipatedInput(event, unavailable);
++
+ 		if (event.type == Common::EVENT_CUSTOM_ENGINE_ACTION_START &&
+ 			event.customType == Joto::kMenuTriggerAction &&
+ 			(skipWindowManager || (!_wm->getMenu() && !_wm->hasJotoRetainedMenu(menuOwner))))
+@@ -237,14 +248,36 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
+ 		case Common::EVENT_LBUTTONDOWN:
+ 		case Common::EVENT_RBUTTONDOWN:
+ 		case Common::EVENT_KEYDOWN:
+-			if (captureClick)
++			if (captureClick) {
++				if (_stage && _stage->getCurrentMovie())
++					_stage->getCurrentMovie()->cancelAnticipatedInput("capture");
++				for (Window *window : _windowList)
++					if (window && window->getCurrentMovie())
++						window->getCurrentMovie()->cancelAnticipatedInput("capture");
+ 				return true;
++			}
+ 			break;
+ 		default:
+ 			break;
+ 		}
+ 	}
+ 
++	// Only deliver after polling the physical event queue. A genuine release
++	// already waiting in that queue cancels the reservation first.
++	if (!captureClick && !skipWindowManager && !_wm->isMenuActive() &&
++			g_system->getEventManager()->getKeymapper()->isEnabled() &&
++			g_lingo && g_lingo->_executionDepth == 0) {
++		bool dispatched = _stage && _stage->getCurrentMovie() &&
++				_stage->getCurrentMovie()->dispatchAnticipatedInput();
++		if (!dispatched) {
++			for (Window *window : _windowList) {
++				if (window && window->getCurrentMovie() &&
++						window->getCurrentMovie()->dispatchAnticipatedInput())
++					break; // callbacks can change the window list
++			}
++		}
++	}
++
+ 	return false;
+ }
+ 
+@@ -322,6 +355,133 @@ bool Movie::inputActionReady(bool completesScoreWait) {
+ 			_mouseGesture.hasAcceptedPress(), completesScoreWait);
+ }
+ 
++void Movie::cancelAnticipatedInput(const char *reason) {
++	if (!_anticipatedInput.pending())
++		return;
++	debug("Director input anticipation: movie=%s action=cancel source=%d code=%d reason=%s",
++			_macName.c_str(), (int)_anticipatedInput.source(), _anticipatedInput.code(), reason);
++	_anticipatedInput.clear();
++}
++
++void Movie::observeAnticipatedInput(const Common::Event &event, bool unavailable) {
++	if (!_anticipatedInput.pending())
++		return;
++	if (unavailable || event.type == Common::EVENT_FOCUS_LOST ||
++			event.type == Common::EVENT_QUIT || event.type == Common::EVENT_RETURN_TO_LAUNCHER ||
++			event.type == Common::EVENT_INPUT_CHANGED || event.type == Common::EVENT_MAINMENU ||
++			event.type == Common::EVENT_SCREEN_CHANGED || event.type == Common::EVENT_CUSTOM_ENGINE_ACTION_START) {
++		cancelAnticipatedInput("context");
++		return;
++	}
++	switch (event.type) {
++	case Common::EVENT_KEYUP:
++		if (_anticipatedInput.matches(AnticipatedInput::Keyboard, (int)event.kbd.keycode))
++			cancelAnticipatedInput("released");
++		break;
++	case Common::EVENT_LBUTTONUP:
++	case Common::EVENT_RBUTTONUP:
++		if (_anticipatedInput.matches(AnticipatedInput::Pointer,
++				event.type == Common::EVENT_LBUTTONUP ? MouseGesture::kLeft : MouseGesture::kRight))
++			cancelAnticipatedInput("released");
++		break;
++	case Common::EVENT_MOUSEMOVE:
++		if (_anticipatedInput.source() == AnticipatedInput::Pointer)
++			cancelAnticipatedInput("pointer-moved");
++		break;
++	case Common::EVENT_KEYDOWN:
++		if (!event.kbdRepeat)
++			cancelAnticipatedInput("new-intent");
++		break;
++	case Common::EVENT_LBUTTONDOWN:
++	case Common::EVENT_RBUTTONDOWN:
++		cancelAnticipatedInput("new-intent");
++		break;
++	default:
++		break;
++	}
++}
++
++bool Movie::reserveAnticipatedInput(const Common::Event &event, AnticipatedInput::Source source, int code) {
++	if ((ConfMan.hasKey("director_input_anticipation") && !ConfMan.getBool("director_input_anticipation")) ||
++			_anticipatedInput.pending() || _mouseGesture.hasAcceptedPress() ||
++			_score->_waitForClick || _score->_playState != kPlayStarted)
++		return false;
++	uint16 sprite = 0;
++	CastMemberID cast;
++	if (source == AnticipatedInput::Pointer) {
++		// Never reserve a drag, text widget or untargeted movie click.
++		sprite = _score->getMouseSpriteIDFromPos(event.mouse);
++		Channel *channel = sprite ? _score->getChannelById(sprite) : nullptr;
++		if (!channel || !channel->_sprite || channel->_sprite->_moveable || channel->getEditable())
++			return false;
++		cast = channel->_sprite->_castId;
++	}
++	const bool repeat = source == AnticipatedInput::Keyboard && event.kbdRepeat;
++	// Only reserve a press with a backend-confirmed, still-held identity.
++	const uint32 token = g_system->getEventManager()->getInputPressToken(event);
++	if (!token || !_anticipatedInput.offer(source, code, repeat, !inputActionReady(), false))
++		return false;
++	_anticipatedPress = event;
++	_anticipatedPressToken = token;
++	_anticipatedScreenPos = g_system->getEventManager()->getMousePos();
++	_anticipatedFrame = _score->getCurrentFrameNum();
++	_anticipatedSprite = sprite;
++	_anticipatedCast = cast;
++	debug("Director input anticipation: movie=%s action=reserve source=%d code=%d",
++			_macName.c_str(), (int)source, code);
++	return true;
++}
++
++bool Movie::dispatchAnticipatedInput() {
++	if (!_anticipatedInput.pending())
++		return false;
++	if (_inGuiMessageBox || !_window->getMacWindow()->isVisible() ||
++			_vm->_wm->getActiveWindow() != _window->getId() ||
++			!_window->_nextMovie.movie.empty() || _score->_playState != kPlayStarted || _score->_waitForClick) {
++		cancelAnticipatedInput("context");
++		return false;
++	}
++	if (g_system->getEventManager()->getInputPressToken(_anticipatedPress) != _anticipatedPressToken) {
++		cancelAnticipatedInput("press-token-lost");
++		return false;
++	}
++	const bool pointer = _anticipatedInput.source() == AnticipatedInput::Pointer;
++	const MouseGesture::Button button = pointer ? (MouseGesture::Button)_anticipatedInput.code() : MouseGesture::kLeft;
++	if (pointer) {
++		const int mask = button == MouseGesture::kLeft ? Common::EventManager::LBUTTON : Common::EventManager::RBUTTON;
++		const uint16 sprite = _score->getMouseSpriteIDFromPos(_anticipatedPress.mouse);
++		Channel *channel = sprite ? _score->getChannelById(sprite) : nullptr;
++		if (!(g_system->getEventManager()->getButtonState() & mask) || !_mouseGesture.suppressed(button) ||
++				g_system->getEventManager()->getMousePos() != _anticipatedScreenPos ||
++				_anticipatedFrame != _score->getCurrentFrameNum() || sprite != _anticipatedSprite ||
++				!channel || !channel->_sprite || channel->_sprite->_castId != _anticipatedCast) {
++			cancelAnticipatedInput("target-or-release");
++			return false;
++		}
++	} else {
++		const uint16 widget = _score->getSpriteIDOfActiveWidget();
++		Channel *channel = widget ? _score->getChannelById(widget) : nullptr;
++		if (channel && channel->getEditable()) {
++			cancelAnticipatedInput("editing");
++			return false;
++		}
++	}
++	if (!inputActionReady() || _lingo->_executionDepth != 0 ||
++			!_window->getLingoState()->callstack.empty() || _window->frozenLingoStateCount() ||
++			_lingo->_currentInputEvent.type != VOIDSYM)
++		return false;
++
++	// Take the reservation before invoking Lingo; it is not replayable.
++	Common::Event press = _anticipatedPress;
++	debug("Director input anticipation: movie=%s action=deliver source=%d code=%d",
++			_macName.c_str(), (int)_anticipatedInput.source(), _anticipatedInput.code());
++	_anticipatedInput.clear();
++	if (pointer)
++		_mouseGesture.release(button); // discard the suppressed original down's ownership
++	_window->processSysEvent(press); // ordinary Lingo path, with the real release still to come
++	return true;
++}
++
+ bool Movie::processSysEvent(Common::Event &event) {
+ 	// When in GUI message box is being shown, movie may record clicking on the message box as a movie event
+ 	// Make sure that these events (mouseUp, mouseDown) are not recorded in the movie
+@@ -352,9 +512,14 @@ bool Movie::processSysEvent(Common::Event &event) {
+ 					(int)(_lingo->_executionDepth != 0 || !_lingo->_state->callstack.empty()),
+ 					(int)(_lingo->_currentInputEvent.type != VOIDSYM),
+ 					(unsigned)_window->frozenLingoStateCount(), (int)sc->_waitForClick);
+-			if (!accepted)
++			if (!accepted) {
++				if (!held && !suppressed)
++					reserveAnticipatedInput(event, AnticipatedInput::Pointer, (int)button);
+ 				return true;
++			}
+ 		} else if (up) {
++			if (_anticipatedInput.matches(AnticipatedInput::Pointer, (int)button))
++				cancelAnticipatedInput("released");
+ 			const MouseGesture::Release result = _mouseGesture.release(button);
+ 			debug("Director input release: movie=%s source=pointer code=%d result=%d",
+ 					_macName.c_str(), (int)button, (int)result);
+@@ -548,7 +713,7 @@ bool Movie::processSysEvent(Common::Event &event) {
+ 		if (usesSerializedInputActions() && !modifier) {
+ 			// Editing text is not a gameplay action: retain ordinary typing
+ 			// and cursor movement. Other keys use the same gate as clicks.
+-			const bool accepted = editable || inputActionReady();
++			const bool accepted = editable || (!_anticipatedInput.pending() && inputActionReady());
+ 			_keyActionEdges.press((int)event.kbd.keycode, event.kbdRepeat, accepted);
+ 			debug("Director input action: movie=%s source=keyboard code=%d repeat=%d accepted=%d queued=%d pending=%d handler=%d held=%d executing=%d inflight=%d frozen=%u editable=%d",
+ 					_macName.c_str(), (int)event.kbd.keycode, (int)event.kbdRepeat, (int)accepted,
+@@ -557,8 +722,11 @@ bool Movie::processSysEvent(Common::Event &event) {
+ 					(int)(_lingo->_executionDepth != 0 || !_lingo->_state->callstack.empty()),
+ 					(int)(_lingo->_currentInputEvent.type != VOIDSYM),
+ 					(unsigned)_window->frozenLingoStateCount(), (int)editable);
+-			if (!accepted)
++			if (!accepted) {
++				if (!event.kbdRepeat)
++					reserveAnticipatedInput(event, AnticipatedInput::Keyboard, (int)event.kbd.keycode);
+ 				return true; // do not overwrite the executing action's key globals
++			}
+ 		}
+ 		_vm->_keyCode = _vm->_KeyCodes.contains(event.kbd.keycode) ? _vm->_KeyCodes[event.kbd.keycode] : 0;
+ 		_vm->_key = event.kbd.ascii;
+@@ -600,6 +768,8 @@ bool Movie::processSysEvent(Common::Event &event) {
+ 	}
+ 
+ 	case Common::EVENT_KEYUP:
++		if (_anticipatedInput.matches(AnticipatedInput::Keyboard, (int)event.kbd.keycode))
++			cancelAnticipatedInput("released");
+ 		if (usesSerializedInputActions() && !_keyActionEdges.release((int)event.kbd.keycode)) {
+ 			_vm->_keyFlags = event.kbd.flags;
+ 			return true;
+diff --git a/engines/director/input-action.h b/engines/director/input-action.h
+index b18d94b..3d33df5 100644
+--- a/engines/director/input-action.h
++++ b/engines/director/input-action.h
+@@ -18,6 +18,36 @@ inline bool canStartInputAction(bool activeAction, int pendingActionHandlers,
+ 	return !pointerHeld && (completesScoreWait || (!activeAction && pendingActionHandlers == 0));
+ }
+ 
++// A single reservation of a genuine physical press. No repeats, no
++// completed taps, no FIFO: release or a new intent discards the reservation.
++class AnticipatedInput {
++public:
++	enum Source { None, Pointer, Keyboard };
++
++	bool offer(Source source, int code, bool repeat, bool busy, bool pointerHeld) {
++		if (pending() || source == None || repeat || !busy || pointerHeld)
++			return false;
++		_source = source;
++		_code = code;
++		return true;
++	}
++	bool matches(Source source, int code) const { return _source == source && _code == code; }
++	bool pending() const { return _source != None; }
++	Source source() const { return _source; }
++	int code() const { return _code; }
++	bool release(Source source, int code) {
++		if (!matches(source, code))
++			return false;
++		clear();
++		return true;
++	}
++	void clear() { _source = None; _code = 0; }
++
++private:
++	Source _source = None;
++	int _code = 0;
++};
++
+ // The Lingo queue contains one entry per handler, not one per physical edge.
+ // Count only input-action handlers, including the accepted paired releases.
+ class PendingInputActions {
+diff --git a/engines/director/movie.h b/engines/director/movie.h
+index dbc515d..067950f 100644
+--- a/engines/director/movie.h
++++ b/engines/director/movie.h
+@@ -22,6 +22,7 @@
+ #ifndef DIRECTOR_MOVIE_H
+ #define DIRECTOR_MOVIE_H
+ 
++#include "common/events.h"
+ #include "common/keyboard.h"
+ #include "director/input-action.h"
+ #include "director/mouse-gesture.h"
+@@ -143,6 +144,10 @@ public:
+ 	bool processSysEvent(Common::Event &event);
+ 	bool usesSerializedInputActions() const;
+ 	bool inputActionReady(bool completesScoreWait = false);
++	void observeAnticipatedInput(const Common::Event &event, bool unavailable);
++	void cancelAnticipatedInput(const char *reason);
++	bool dispatchAnticipatedInput();
++	bool reserveAnticipatedInput(const Common::Event &event, AnticipatedInput::Source source, int code);
+ 	void broadcastEvent(LEvent event);
+ 
+ 	// lingo/lingo-events.cpp
+@@ -168,6 +173,13 @@ public:
+ 	uint16 _lastClickedSpriteId;
+ 	MouseGesture _mouseGesture;
+ 	PendingInputActions _pendingInputActions;
++	AnticipatedInput _anticipatedInput;
++	Common::Event _anticipatedPress;
++	uint32 _anticipatedPressToken = 0;
++	Common::Point _anticipatedScreenPos;
++	uint16 _anticipatedFrame = 0;
++	uint16 _anticipatedSprite = 0;
++	CastMemberID _anticipatedCast;
+ 	KeyActionEdges<Common::KEYCODE_LAST> _keyActionEdges;
+ 	uint16 _currentHoveredSpriteId;
+ 	uint _currentSpriteNum;
