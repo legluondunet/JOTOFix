@@ -1,0 +1,70 @@
+diff --git a/engines/director/lingo/lingo-builtins.cpp b/engines/director/lingo/lingo-builtins.cpp
+index b637e3b..720081d 100644
+--- a/engines/director/lingo/lingo-builtins.cpp
++++ b/engines/director/lingo/lingo-builtins.cpp
+@@ -2979,6 +2979,9 @@ void LB::b_installMenu(int nargs) {
+ 	// int linenum = -1; // We increment it before processing
+ 
+ 	Graphics::MacMenu *menu = g_director->_wm->addMenu();
++	// Lingo installMenu requests a visible menubar, not just a modal menu
++	// that can be activated by the mouse. Apply this also in fullscreen.
++	menu->setDrawInFullscreen(true);
+ 	menu->setUTF8Text(utf8Menu);
+ 	const bool jotoMenu = Common::String(g_director->getGameId()) == "jewels1";
+ 	if (jotoMenu)
+diff --git a/graphics/macgui/macmenu.h b/graphics/macgui/macmenu.h
+index 03aeb77..f8bbdf9 100644
+--- a/graphics/macgui/macmenu.h
++++ b/graphics/macgui/macmenu.h
+@@ -178,6 +178,9 @@ public:
+ 
+ 	bool isVisible() { return _isVisible; }
+ 	void setVisible(bool visible, bool silent = false) override;
++	// Explicitly installed menus may be visible even over a fullscreen stage.
++	void setDrawInFullscreen(bool enabled) { _drawInFullscreen = enabled; }
++	bool drawInFullscreen() const { return _drawInFullscreen; }
+ 
+ 	void setFont(uint16 fontID, uint16 fontSize);
+ 
+@@ -218,6 +221,7 @@ protected:
+ 	Common::Rect _bbox;
+ 	ItemArray _items;
+ 	bool _isVisible;
++	bool _drawInFullscreen = false;
+ 	bool _jotoTriggerMenu = false;
+ 	bool _jotoTriggerWasVisible = false;
+ 	bool _jotoClickArmed = false;
+diff --git a/graphics/macgui/macwindowmanager.cpp b/graphics/macgui/macwindowmanager.cpp
+index 79606cc..7e41d89 100644
+--- a/graphics/macgui/macwindowmanager.cpp
++++ b/graphics/macgui/macwindowmanager.cpp
+@@ -462,6 +462,8 @@ MacMenu *MacWindowManager::addMenu() {
+ 	clearJotoRetainedMenu();
+ 	_jotoInstalledMenuOwner = nullptr;
+ 	if (_menu) {
++		if (_menu->drawInFullscreen())
++			setFullRefresh(true); // Erase the previous script-installed bar.
+ 		_windows[_menu->getId()] = nullptr;
+ 		delete _menu;
+ 	}
+@@ -494,6 +496,8 @@ void MacWindowManager::removeMenu() {
+ 	clearJotoRetainedMenu();
+ 	_jotoInstalledMenuOwner = nullptr;
+ 	if (_menu) {
++		if (_menu->drawInFullscreen())
++			setFullRefresh(true); // Erase the previous script-installed bar.
+ 		_windows[_menu->getId()] = nullptr;
+ 		delete _menu;
+ 		_menu = nullptr;
+@@ -1192,8 +1196,9 @@ void MacWindowManager::draw() {
+ 		}
+ 	}
+ 
+-	// Menu is drawn on top of everything and always
+-	if (_menu && !(_mode & kWMModeFullscreen)) {
++	// Fullscreen normally suppresses idle desktop menus, but scripts can
++	// explicitly install a visible menu over the stage.
++	if (_menu && (!(_mode & kWMModeFullscreen) || _menu->drawInFullscreen())) {
+ 		if (_fullRefresh)
+ 			_menu->draw(_screen, _fullRefresh);
+ 		else {

@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 123: native Lingo mouse menu trial; trace Space and menu-area input; R2 cache fallback retained.
+  # Build 124: render explicitly installed Director menus over fullscreen stages; retain native menu diagnostics.
   push:
     branches: [ui/menu-appearance-options]
     paths: ['.github/workflows/build.yml']
