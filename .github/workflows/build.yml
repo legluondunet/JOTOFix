@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 110: scope the palette route enum to avoid collision with CastType.
+  # Build 111: preserve explicit bitmap palettes and resolve local score defaults.
   push:
     branches: [ui/menu-appearance-options]
     paths: ['.github/workflows/build.yml']

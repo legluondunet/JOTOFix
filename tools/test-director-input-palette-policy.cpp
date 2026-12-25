@@ -1,5 +1,3 @@
-// Standalone policy regression harness. Compile after applying the engine patches:
-// c++ -std=c++11 -I <patched-scummvm>/engines tools/test-director-input-palette-policy.cpp -o test-director-policies
 namespace Director { enum ExistingCastType { kCastPalette = 4 }; }
 #include "director/input-action.h"
 #include "director/mouse-gesture.h"
@@ -42,18 +40,38 @@ int main() {
     assert(mouse.reconcile(false,false)==MouseGesture::kLeft);
     assert(ready());
     assert(keys.release(16)); // untracked edge at a scene change
-    // All possible combinations of source flags; no cast ID or movie name.
-    for (int bits=0;bits<32;++bits) {
-        bool external=bits&1, remap=bits&2, cycling=bits&4, puppet=bits&8, valid=bits&16;
-        auto expected=external ? IndexedPaletteRoute::Embedded : ((!remap || cycling || puppet || !valid) ? IndexedPaletteRoute::Score : IndexedPaletteRoute::Cast);
-        assert(indexedPaletteRoute(external,remap,cycling,puppet,valid)==expected);
+    using R = IndexedPaletteRoute;
+    // Regression fixtures: palette IDs are intentionally not part of this policy.
+    // Loading bitmap: default system source, custom palette selected by local score.
+    assert(indexedPaletteRoute(false,false,false,false,false,true,false,true,true)==R::Score);
+    // Navigation: valid custom source, system score; preserve artwork.
+    assert(indexedPaletteRoute(false,false,false,false,false,true,false,false,false)==R::Cast);
+    // Shared UI: custom source with a different custom score; preserve artwork.
+    assert(indexedPaletteRoute(false,false,false,false,false,true,false,false,true)==R::Cast);
+    // Shared bitmap using default system palette does not inherit foreign score.
+    assert(indexedPaletteRoute(false,false,false,false,false,true,false,true,false)==R::Cast);
+    // Default system source with remapping allowed is interpreted using its source.
+    assert(indexedPaletteRoute(false,false,true,false,false,true,false,true,true)==R::Cast);
+    // Missing source (including puzzle tiles), puppet and external cases.
+    assert(indexedPaletteRoute(false,false,false,false,false,false,false,false,true)==R::Score);
+    assert(indexedPaletteRoute(false,false,true,false,false,false,false,false,true)==R::Score);
+    assert(indexedPaletteRoute(false,false,true,false,true,true,false,false,false)==R::Score);
+    assert(indexedPaletteRoute(false,true,false,true,true,false,false,true,true)==R::Embedded);
+    // Restore native indexed remapping exactly: no-remap/cycling/matching palette.
+    assert(indexedPaletteRoute(true,false,false,false,false,true,false,false,false)==R::NativeIndices);
+    assert(indexedPaletteRoute(true,false,true,true,false,true,false,false,false)==R::NativeIndices);
+    assert(indexedPaletteRoute(true,false,true,false,false,true,true,false,false)==R::NativeIndices);
+    assert(indexedPaletteRoute(true,false,true,false,false,false,false,false,false)==R::Cast);
+    assert(indexedPaletteRoute(true,true,false,false,false,false,false,true,true)==R::Embedded);
+    for (int bits=0;bits<512;++bits) {
+        bool indexed=bits&1, external=bits&2, remap=bits&4, cycling=bits&8, puppet=bits&16,
+             valid=bits&32, same=bits&64, defaultSystem=bits&128, localScore=bits&256;
+        auto route=indexedPaletteRoute(indexed,external,remap,cycling,puppet,valid,same,defaultSystem,localScore);
+        if (external) assert(route==R::Embedded);
+        else if (indexed) assert(route==((!remap || cycling || same) ? R::NativeIndices : R::Cast));
+        else if (puppet || !valid) assert(route==R::Score);
+        else if (!remap && defaultSystem && localScore) assert(route==R::Score);
+        else assert(route==R::Cast);
     }
-    // A valid but different source CLUT must be interpreted using the score when remap is disabled.
-    assert(indexedPaletteRoute(false,false,false,false,true)==IndexedPaletteRoute::Score);
-    // Original missing-source fallback still works even if remapping is enabled.
-    assert(indexedPaletteRoute(false,true,false,false,false)==IndexedPaletteRoute::Score);
-    // True remap with a valid source and an external bitmap retain their original colors.
-    assert(indexedPaletteRoute(false,true,false,false,true)==IndexedPaletteRoute::Cast);
-    assert(indexedPaletteRoute(true,false,true,true,false)==IndexedPaletteRoute::Embedded);
-    puts("PASS: mixed input admission, 100 busy repeats/clicks, paired releases, and 32 palette flag combinations");
+    puts("PASS: mixed input admission, 100 busy repeats/clicks, paired releases, 14 palette regressions and 512 palette flag combinations");
 }
