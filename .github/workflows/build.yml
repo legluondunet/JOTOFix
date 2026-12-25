@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 105: classic cursor throughout menus and modal panels.
+  # Build 106: SDL3 controller hotplug and instance-ID routing.
   push:
     branches: [ui/menu-appearance-options]
     paths: ['.github/workflows/build.yml']
