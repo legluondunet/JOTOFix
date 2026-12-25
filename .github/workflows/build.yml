@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 112: admit one user action during background Lingo processing.
+  # Build 113: test one still-held anticipated input action.
   push:
     branches: [ui/menu-appearance-options]
     paths: ['.github/workflows/build.yml']
