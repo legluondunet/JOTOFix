@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 120: preserve native Lingo key cadence; discard expired queued repeats; retain compass diagnostics.
+  # Build 121: restore native Director input queue; retain release routing and compatibility fixes.
   push:
     branches: [ui/menu-appearance-options]
     paths: ['.github/workflows/build.yml']
