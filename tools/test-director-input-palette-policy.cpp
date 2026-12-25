@@ -139,6 +139,42 @@ int main() {
     tokens.press(400,false);
     assert(tokens.token(400) && tokens.token(400)!=mouseToken);
     assert(!tokens.token(-1) && !tokens.token(402));
+    // A held repeat may be admitted behind a background script, but must
+    // not start a gameplay action after that particular press has ended.
+    QueuedKeyRepeat repeat;
+    tokens.press(11,false);
+    unsigned heldToken = tokens.token(11);
+    repeat.begin(20,11,heldToken);
+    assert(repeat.allow(19,0)); // unrelated event
+    repeat.cancelKey(12); // unrelated release
+    assert(repeat.waiting());
+    tokens.release(11);
+    assert(!repeat.allow(20,tokens.token(11)));
+    assert(!repeat.allow(20,heldToken)); // skip every handler of the cancelled chain
+    assert(repeat.allow(21,0)); // independent key-up or pointer event
+    tokens.press(11,false);
+    repeat.begin(22,11,tokens.token(11));
+    tokens.release(11);
+    tokens.press(11,false);
+    assert(!repeat.allow(22,tokens.token(11))); // new hold is not old hold
+    repeat.begin(23,11,tokens.token(11));
+    assert(repeat.allow(23,tokens.token(11)));
+    assert(!repeat.waiting());
+    repeat.cancelKey(11);
+    tokens.release(11);
+    assert(repeat.allow(23,0)); // already started: preserve chain/continuation
+    repeat.begin(24,11,0); // backend without physical tokens
+    repeat.cancelKey(11);
+    assert(!repeat.allow(24,0));
+    repeat.begin(25,11,0);
+    assert(repeat.allow(25,0));
+    tokens.press(11,false);
+    repeat.begin(26,11,tokens.token(11));
+    repeat.cancel(); // focus, input device or modal transition
+    assert(!repeat.allow(26,tokens.token(11)));
+    repeat.begin(27,11,tokens.token(11));
+    tokens.clear(); // reset consumed without a key-up
+    assert(!repeat.allow(27,tokens.token(11)));
     using R = IndexedPaletteRoute;
     // Regression fixtures: palette IDs are intentionally not part of this policy.
     // Loading bitmap: default system source, custom palette selected by local score.
