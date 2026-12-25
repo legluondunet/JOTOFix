@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 114: test generic D4 drag-copy release ownership.
+  # Build 115: test failed digital-video playback state and Lingo loop diagnostics.
   push:
     branches: [ui/menu-appearance-options]
     paths: ['.github/workflows/build.yml']
