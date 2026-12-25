@@ -937,6 +937,28 @@ elif ! sed 's/\r$//' "$about_credits_patch" | git apply --reverse --check; then
     exit 1
 fi
 echo "JOTOFix project credits, GPL license and cursor-only GitHub link active"
+# Validated Director compatibility fixes, independent of the menu appearance.
+for patch_name in \
+    0036-director-use-score-palette-for-missing-bitmap-palettes.patch \
+    0037-director-resolve-initial-score-palette.patch \
+    0038-director-d4-hidden-drag-source-mouseup.patch \
+    0041-director-d4-real-named-mouse-events.patch \
+    0043-director-capture-correspondences-tile-release.patch \
+    0044-director-normalize-right-click-and-guard-unpaired-tile-release.patch \
+    0046-director-matte-palette-and-serialize-tile-gestures.patch \
+    0048-director-serialize-mouse-actions.patch \
+    0054-director-safe-lingo-rectangles-and-diagnostics.patch \
+    0055-director-correct-rectangle-offset.patch \
+    0056-director-enclose-two-point-lingo-rectangles.patch; do
+    patch_path="$root/engine/patches/$patch_name"
+    if sed 's/\r$//' "$patch_path" | git apply --check; then
+        sed 's/\r$//' "$patch_path" | git apply
+    elif ! sed 's/\r$//' "$patch_path" | git apply --reverse --check; then
+        echo "JOTOFix Director patch $patch_name does not match pinned source" >&2
+        exit 1
+    fi
+    echo "Applied $patch_name"
+done
 hotplug_patch="$root/engine/patches/0058-jotofix-sdl3-controller-hotplug.patch"
 if sed 's/\r$//' "$hotplug_patch" | git apply --check; then
     sed 's/\r$//' "$hotplug_patch" | git apply

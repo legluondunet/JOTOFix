@@ -1,0 +1,151 @@
+diff --git a/engines/director/events.cpp b/engines/director/events.cpp
+index 9f8e79b..c3f6e0a 100644
+--- a/engines/director/events.cpp
++++ b/engines/director/events.cpp
+@@ -34,6 +34,7 @@
+ #include "graphics/macgui/macwindowmanager.h"
+ 
+ #include "director/director.h"
++#include "director/joto-stone-drag.h"
+ #include "director/archive.h"
+ #include "director/movie.h"
+ #include "director/score.h"
+@@ -105,8 +106,42 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
+ 			}
+ 		}
+ 
+-		if (skipWindowManager ||
+-			(!_wm->processJotoRetainedMenu(event, menuOwner) && !_wm->processEvent(event))) {
++		// The puzzle is played in a separate Director window. A release
++		// can land outside it (or be routed to a different overlapping
++		// window). Deliver the genuine release to the hidden tile's owner.
++		// Do not synthesize another click and do not intercept a modal menu.
++		bool stoneReleaseCaptured = false;
++		const bool buttonDown = event.type == Common::EVENT_LBUTTONDOWN || event.type == Common::EVENT_RBUTTONDOWN;
++		const bool buttonUp = event.type == Common::EVENT_LBUTTONUP || event.type == Common::EVENT_RBUTTONUP;
++		if ((buttonDown || buttonUp) && !strcmp(getGameId(), "jewels1")) {
++			for (Window *window : _windowList) {
++				if (!window || !window->getMacWindow()->isVisible())
++					continue;
++				Movie *movie = window->getCurrentMovie();
++				if (!JotoStoneDrag::isPuzzle(movie))
++					continue;
++				const uint16 held = JotoStoneDrag::heldTile(movie);
++				const Common::Rect inner = window->getMacWindow()->getInnerDimensions();
++				debug("JOTOFix stone25: raw button=%s edge=%s pos=%d,%d inside=%d held=%d skip_wm=%d",
++						(event.type == Common::EVENT_RBUTTONDOWN || event.type == Common::EVENT_RBUTTONUP) ? "right" : "left",
++						buttonDown ? "down" : "up", event.mouse.x, event.mouse.y, (int)inner.contains(event.mouse),
++						held, (int)skipWindowManager);
++				if (buttonUp && held && !_wm->isMenuActive()) {
++					Common::Event release = event;
++					release.mouse -= Common::Point(inner.left, inner.top);
++					if (event.type == Common::EVENT_LBUTTONUP)
++						_wm->_mouseDown = false;
++					debug("JOTOFix stone25: deliver captured physical release tile=%d local=%d,%d",
++							held, release.mouse.x, release.mouse.y);
++					window->processSysEvent(release);
++					stoneReleaseCaptured = true;
++				}
++				break;
++			}
++		}
++
++		if (!stoneReleaseCaptured && (skipWindowManager ||
++			(!_wm->processJotoRetainedMenu(event, menuOwner) && !_wm->processEvent(event)))) {
+ 			// We only want to handle these events if the event
+ 			// wasn't handled by the window manager.
+ 			switch (event.type) {
+diff --git a/engines/director/joto-stone-drag.h b/engines/director/joto-stone-drag.h
+new file mode 100644
+index 0000000..40860c0
+--- /dev/null
++++ b/engines/director/joto-stone-drag.h
+@@ -0,0 +1,39 @@
++/* JOTOFix compatibility for the Correspondences drag sequence. GPL-3.0-or-later. */
++#ifndef DIRECTOR_JOTO_STONE_DRAG_H
++#define DIRECTOR_JOTO_STONE_DRAG_H
++
++#include "director/director.h"
++#include "director/movie.h"
++#include "director/score.h"
++#include "director/channel.h"
++#include "director/sprite.h"
++
++namespace Director {
++namespace JotoStoneDrag {
++
++inline bool isPuzzle(Movie *movie) {
++	return movie && g_director->getVersion() >= 400 && g_director->getVersion() < 500 &&
++			!strcmp(g_director->getGameId(), "jewels1") &&
++			movie->getMacName().equalsIgnoreCase("stone_25.dxr");
++}
++
++// This original script transfers the pressed tile to drag channel 45,
++// hides the source, and restores it in mouseUp. The cursor or another
++// interactive channel may cover the copy; a hit test is not ownership.
++inline uint16 heldTile(Movie *movie) {
++	if (!isPuzzle(movie))
++		return 0;
++	Score *score = movie->getScore();
++	const uint16 pressedId = movie->_lastClickedSpriteId;
++	if (!score || pressedId < 3 || pressedId > 12 || score->_channels.size() <= 45 ||
++			!movie->_currentMouseDownSpriteScriptID.member)
++		return 0;
++	Channel *pressed = score->_channels[pressedId];
++	Channel *proxy = score->_channels[45];
++	return pressed && pressed->_sprite && !pressed->_visible && proxy && proxy->_sprite &&
++			proxy->_visible ? pressedId : 0;
++}
++
++} // namespace JotoStoneDrag
++} // namespace Director
++#endif
+diff --git a/engines/director/lingo/lingo-events.cpp b/engines/director/lingo/lingo-events.cpp
+index f019c68..11e25ef 100644
+--- a/engines/director/lingo/lingo-events.cpp
++++ b/engines/director/lingo/lingo-events.cpp
+@@ -30,6 +30,7 @@
+ #include "director/channel.h"
+ #include "director/frame.h"
+ #include "director/movie.h"
++#include "director/joto-stone-drag.h"
+ #include "director/score.h"
+ #include "director/sprite.h"
+ #include "director/castmember/movie.h"
+@@ -155,7 +156,13 @@ void Movie::resolveScriptEvent(LingoEvent &event) {
+ 			// normal release-target dispatch unless the press script owns
+ 			// an explicit mouseUp and the original is now hidden, with
+ 			// either no interactive target or its drag copy under the mouse.
+-			if (director4 && !event.channelId && _lastClickedSpriteId &&
++			const uint16 heldTile = JotoStoneDrag::heldTile(this);
++			if (heldTile && !event.channelId) {
++				if (event.eventHandlerSourceType == kPrimaryHandler)
++					debug("JOTOFix stone25: captured release id=%d tile=%d hit=%d",
++							event.eventId, heldTile, spriteId);
++				spriteId = heldTile;
++			} else if (director4 && !event.channelId && _lastClickedSpriteId &&
+ 					(uint)_lastClickedSpriteId < _score->_channels.size()) {
+ 				Channel *pressed = _score->_channels[_lastClickedSpriteId];
+ 				if (pressed && pressed->_sprite && !pressed->_visible && _currentMouseDownSpriteScriptID.member) {
+@@ -482,6 +489,9 @@ void Movie::queueEvent(Common::Queue<LingoEvent> &queue, LEvent event, int targe
+ 	int eventId = _nextEventId;
+ 
+ 	int oldQueueSize = queue.size();
++	if (JotoStoneDrag::isPuzzle(this) && (event == kEventMouseDown || event == kEventMouseUp))
++		debug("JOTOFix stone25: queue event=%s id=%d pos=%d,%d held=%d",
++				_lingo->_eventHandlerTypes[event], eventId, pos.x, pos.y, JotoStoneDrag::heldTile(this));
+ 
+ 	uint16 channelId = 0;
+ 	uint16 pointedSpriteId = 0;
+@@ -615,6 +625,11 @@ void Movie::queueEvent(Common::Queue<LingoEvent> &queue, LEvent event, int targe
+ 		uint16 spriteId = _score->getMouseSpriteIDFromPos(pos);
+ 		Sprite *sprite = _score->getSpriteById(spriteId);
+ 		bool synthesizeImmediate = sprite && sprite->_immediate;
++		// In Correspondences the actual mouseUp belongs to the source even
++		// when the immediate cursor/proxy/another sprite is under the pointer.
++		// Also keep queued releases that arrive before mouseDown is dispatched.
++		if (event == kEventMouseUp && JotoStoneDrag::isPuzzle(this))
++			synthesizeImmediate = false;
+ 		if (synthesizeImmediate && _vm->getVersion() < 500) {
+ 			// Immediate mode controls the execution of legacy, scopeless
+ 			// sprite scripts. D4 named mouseDown/mouseUp handlers need the

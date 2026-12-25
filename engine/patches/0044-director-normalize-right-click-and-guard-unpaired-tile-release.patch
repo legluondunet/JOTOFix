@@ -1,0 +1,106 @@
+diff --git a/engines/director/events.cpp b/engines/director/events.cpp
+index 8fd9a5f..c8c8a82 100644
+--- a/engines/director/events.cpp
++++ b/engines/director/events.cpp
+@@ -161,7 +161,10 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
+ 						held, (int)skipWindowManager);
+ 				if (buttonUp && held && !_wm->isMenuActive()) {
+ 					Common::Event release = event;
+-					release.mouse -= Common::Point(inner.left, inner.top);
++					// Match the normal MacWindow callback coordinate space
++					// for either button, including the window border offset.
++					const Common::Rect outer = window->getMacWindow()->getDimensions();
++					release.mouse -= Common::Point(outer.left, outer.top);
+ 					if (event.type == Common::EVENT_LBUTTONUP)
+ 						_wm->_mouseDown = false;
+ 					debug("JOTOFix stone25: deliver captured physical release tile=%d local=%d,%d",
+diff --git a/engines/director/joto-stone-drag.h b/engines/director/joto-stone-drag.h
+index 40860c0..f2f1c10 100644
+--- a/engines/director/joto-stone-drag.h
++++ b/engines/director/joto-stone-drag.h
+@@ -17,6 +17,10 @@ inline bool isPuzzle(Movie *movie) {
+ 			movie->getMacName().equalsIgnoreCase("stone_25.dxr");
+ }
+ 
++inline bool isTileChannel(uint16 channel) {
++	return channel >= 3 && channel <= 12;
++}
++
+ // This original script transfers the pressed tile to drag channel 45,
+ // hides the source, and restores it in mouseUp. The cursor or another
+ // interactive channel may cover the copy; a hit test is not ownership.
+@@ -25,7 +29,7 @@ inline uint16 heldTile(Movie *movie) {
+ 		return 0;
+ 	Score *score = movie->getScore();
+ 	const uint16 pressedId = movie->_lastClickedSpriteId;
+-	if (!score || pressedId < 3 || pressedId > 12 || score->_channels.size() <= 45 ||
++	if (!score || !isTileChannel(pressedId) || score->_channels.size() <= 45 ||
+ 			!movie->_currentMouseDownSpriteScriptID.member)
+ 		return 0;
+ 	Channel *pressed = score->_channels[pressedId];
+diff --git a/engines/director/lingo/lingo-events.cpp b/engines/director/lingo/lingo-events.cpp
+index 6ef606c..e06d41d 100644
+--- a/engines/director/lingo/lingo-events.cpp
++++ b/engines/director/lingo/lingo-events.cpp
+@@ -156,12 +156,31 @@ void Movie::resolveScriptEvent(LingoEvent &event) {
+ 			// normal release-target dispatch unless the press script owns
+ 			// an explicit mouseUp and the original is now hidden, with
+ 			// either no interactive target or its drag copy under the mouse.
+-			const uint16 heldTile = JotoStoneDrag::heldTile(this);
+-			if (heldTile && !event.channelId) {
+-				if (event.eventHandlerSourceType == kPrimaryHandler)
+-					debug("JOTOFix stone25: captured release id=%d tile=%d hit=%d",
+-							event.eventId, heldTile, spriteId);
+-				spriteId = heldTile;
++			if (JotoStoneDrag::isPuzzle(this)) {
++				const uint16 heldTile = JotoStoneDrag::heldTile(this);
++				const uint16 target = event.channelId ? event.channelId : spriteId;
++				if (heldTile) {
++					if (event.eventHandlerSourceType == kPrimaryHandler)
++						debug("JOTOFix stone25: captured release id=%d tile=%d hit=%d",
++								event.eventId, heldTile, target);
++					spriteId = heldTile;
++					event.channelId = heldTile;
++				} else if (JotoStoneDrag::isTileChannel(target)) {
++					// The original mouseUp unconditionally transfers the
++					// drag channel back into clickOn. Without mouseDown
++					// it contains the empty score member (123), which
++					// destroys an otherwise valid tile. Leave the primary,
++					// frame and movie handlers eligible, but do not give
++					// an unpaired release to the tile's sprite/cast scripts.
++					if (event.eventHandlerSourceType == kPrimaryHandler)
++						debug("JOTOFix stone25: ignored unpaired tile release id=%d hit=%d",
++								event.eventId, target);
++					spriteId = 0;
++					event.channelId = 0;
++					if (event.eventHandlerSourceType == kSpriteHandler ||
++							event.eventHandlerSourceType == kCastHandler)
++						return;
++				}
+ 			} else if (director4 && !event.channelId && _lastClickedSpriteId &&
+ 					(uint)_lastClickedSpriteId < _score->_channels.size()) {
+ 				Channel *pressed = _score->_channels[_lastClickedSpriteId];
+diff --git a/graphics/macgui/macwindow.cpp b/graphics/macgui/macwindow.cpp
+index 70f4a2e..01a51d8 100644
+--- a/graphics/macgui/macwindow.cpp
++++ b/graphics/macgui/macwindow.cpp
+@@ -610,6 +610,19 @@ bool MacWindow::processEvent(Common::Event &event) {
+ 		setHighlight(kBorderNone);
+ 		break;
+ 
++	case Common::EVENT_RBUTTONDOWN:
++	case Common::EVENT_RBUTTONUP:
++		// The callback receives window-relative coordinates for left clicks.
++		// Right clicks used to fall through the default branch with desktop
++		// coordinates instead, making Director's hit test depend on the
++		// location of the window. Keep right clicks free of left-button
++		// border dragging/resize/highlight behaviour.
++		event.mouse.x -= _dims.left;
++		event.mouse.y -= _dims.top;
++		if (_callback)
++			return _callback(kBorderNone, event, _dataPtr);
++		return false;
++
+ 	case Common::EVENT_KEYDOWN:
+ 		if (_callback)
+ 			result = _callback(kBorderNone, event, _dataPtr);

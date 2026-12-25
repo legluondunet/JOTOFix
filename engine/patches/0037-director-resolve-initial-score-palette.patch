@@ -1,0 +1,30 @@
+diff --git a/engines/director/score.cpp b/engines/director/score.cpp
+index 6e97a7e..cf9cad1 100644
+--- a/engines/director/score.cpp
++++ b/engines/director/score.cpp
+@@ -127,7 +127,24 @@ void Score::setPuppetTempo(int16 puppetTempo) {
+ }
+ 
+ CastMemberID Score::getCurrentPalette() {
+-	return _puppetPalette ? _vm->_lastPuppetPalette : _vm->_lastPalette;
++	if (_puppetPalette)
++		return _vm->_lastPuppetPalette;
++	if (!_vm->_lastPalette.isNull())
++		return _vm->_lastPalette;
++
++	// At movie start, widgets may be created (and StartMovie may call
++	// updateStage) before renderFrame calls setLastPalette. Consult the
++	// selected frame's palette rather than temporarily using the system
++	// palette. Do not advance palette fades or change the global palette.
++	if (_currentFrame) {
++		const CastMemberID framePalette = _currentFrame->_mainChannels.palette.paletteId;
++		if (!framePalette.isNull() && _vm->hasPalette(framePalette))
++			return framePalette;
++		const CastMemberID cachedPalette = _currentFrame->_mainChannels.scoreCachedPaletteId;
++		if (!cachedPalette.isNull() && _vm->hasPalette(cachedPalette))
++			return cachedPalette;
++	}
++	return _vm->_lastPalette;
+ }
+ 
+ bool Score::processImmediateFrameScript(Common::String s, int id) {

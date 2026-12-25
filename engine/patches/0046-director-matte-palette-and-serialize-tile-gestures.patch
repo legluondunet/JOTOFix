@@ -1,0 +1,91 @@
+diff --git a/engines/director/castmember/bitmap.cpp b/engines/director/castmember/bitmap.cpp
+index 306f13a..9fe71c1 100644
+--- a/engines/director/castmember/bitmap.cpp
++++ b/engines/director/castmember/bitmap.cpp
+@@ -586,7 +586,23 @@ void BitmapCastMember::createMatte(const Common::Rect &bbox) {
+ 	Graphics::Surface tmp;
+ 	tmp.create(bbox.width(), bbox.height(), g_director->_pixelformat);
+ 
+-	copyStretchImg(&_picture->_surface, &tmp, _initialRect, bbox);
++	// A missing source palette is expanded using the score palette when
++	// displaying the bitmap. The matte must use that very same colour
++	// interpretation, not the window manager's unrelated palette. In
++	// particular, white pixels surrounding D4 sprites must be transparent
++	// both for rendering and hit testing.
++	Graphics::Surface *converted = nullptr;
++	if (!tmp.format.isCLUT8() && !_external && _bitsPerPixel == 8 &&
++			_picture->_surface.format.isCLUT8() && !g_director->getLoadedPalettes().contains(_clut)) {
++		const CastMemberID savedTarget = _ditheredTargetClut;
++		converted = getDitherImg();
++		_ditheredTargetClut = savedTarget;
++	}
++	copyStretchImg(converted ? converted : &_picture->_surface, &tmp, _initialRect, bbox);
++	if (converted) {
++		converted->free();
++		delete converted;
++	}
+ 
+ 	_noMatte = true;
+ 
+diff --git a/engines/director/events.cpp b/engines/director/events.cpp
+index c8c8a82..258b9aa 100644
+--- a/engines/director/events.cpp
++++ b/engines/director/events.cpp
+@@ -159,7 +159,11 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
+ 						(event.type == Common::EVENT_RBUTTONDOWN || event.type == Common::EVENT_RBUTTONUP) ? "right" : "left",
+ 						buttonDown ? "down" : "up", event.mouse.x, event.mouse.y, (int)inner.contains(event.mouse),
+ 						held, (int)skipWindowManager);
+-				if (buttonUp && held && !_wm->isMenuActive()) {
++				const uint8 button = (event.type == Common::EVENT_RBUTTONDOWN || event.type == Common::EVENT_RBUTTONUP) ? 2 : 1;
++				// A genuine accepted game press owns its release even if
++				// the pointer left the movie or R2 opened the menu meanwhile.
++				if (buttonUp && (movie->_jotoStonePressButton == button ||
++						(held && !_wm->isMenuActive()))) {
+ 					Common::Event release = event;
+ 					// Match the normal MacWindow callback coordinate space
+ 					// for either button, including the window border offset.
+@@ -302,6 +306,30 @@ bool Movie::processSysEvent(Common::Event &event) {
+ 		warning("Movie::processSysEvent: request to access frame %d of %d", sc->getCurrentFrameNum(), sc->getFramesNum());
+ 		return false;
+ 	}
++	// The D4 tile script shares clickLoc, clickOn, startPt and drag1Ch
++	// between mouseDown and mouseUp. Do not accumulate more gestures
++	// while a previous one is queued or animating: later presses would
++	// overwrite these globals before the previous release can finish.
++	if (JotoStoneDrag::isPuzzle(this)) {
++		const bool down = event.type == Common::EVENT_LBUTTONDOWN || event.type == Common::EVENT_RBUTTONDOWN;
++		const bool up = event.type == Common::EVENT_LBUTTONUP || event.type == Common::EVENT_RBUTTONUP;
++		const uint8 button = (event.type == Common::EVENT_RBUTTONDOWN || event.type == Common::EVENT_RBUTTONUP) ? 2 : 1;
++		if (down) {
++			if (_jotoStonePressButton || JotoStoneDrag::heldTile(this) ||
++					!_inputEventQueue.empty() || _lingo->_currentInputEvent.type != VOIDSYM) {
++				debug("JOTOFix stone25: ignored busy press button=%d queued=%u", button, (uint)_inputEventQueue.size());
++				return true;
++			}
++			_jotoStonePressButton = button;
++		} else if (up) {
++			if (_jotoStonePressButton != button) {
++				debug("JOTOFix stone25: ignored unmatched physical release button=%d", button);
++				return true;
++			}
++			_jotoStonePressButton = 0;
++		}
++	}
++
+ 	uint16 spriteId = 0;
+ 	bool result = true;
+ 
+diff --git a/engines/director/movie.h b/engines/director/movie.h
+index a4d13e9..ef99425 100644
+--- a/engines/director/movie.h
++++ b/engines/director/movie.h
+@@ -160,6 +160,9 @@ public:
+ 	Common::Platform _platform;
+ 	Common::Rect _movieRect;
+ 	uint16 _lastClickedSpriteId;
++	// D4 Correspondences runs one physical gesture through its shared
++	// drag channel at a time; track the accepted button across callbacks.
++	uint8 _jotoStonePressButton = 0;
+ 	uint16 _currentHoveredSpriteId;
+ 	uint _currentSpriteNum;
+ 	CastMemberID _currentMouseDownCastID;

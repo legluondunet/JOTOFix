@@ -1,0 +1,58 @@
+diff --git a/engines/director/lingo/lingo-builtins.cpp b/engines/director/lingo/lingo-builtins.cpp
+index 92cbbec..d1505ff 100644
+--- a/engines/director/lingo/lingo-builtins.cpp
++++ b/engines/director/lingo/lingo-builtins.cpp
+@@ -4081,21 +4081,23 @@ void LB::b_offsetRect(int nargs) {
+ 	Datum hori = g_lingo->pop();
+ 	Datum rect = g_lingo->pop();
+ 
+-	if (vert.type != INT ||
+-		hori.type != INT ||
+-		!(rect.type == RECT || (rect.type == ARRAY && rect.u.farr->arr.size() >= 4))) {
+-		warning(" LB::b_offsetRect(): Invalid DatumType of inputs");
++	if (vert.type != INT || hori.type != INT ||
++			(rect.type != RECT && rect.type != ARRAY) ||
++			!rect.u.farr || rect.u.farr->arr.size() < 4) {
++		warning("LB::b_offsetRect(): Invalid DatumType of inputs");
+ 		g_lingo->push(rect);
++		return;
+ 	}
+ 
+-	//When vert is positive, rect moves higher
+-	//When hori is positive, rect moves towards right
+-
+-	rect.u.farr->arr[0].u.i += hori.u.i;
+-	rect.u.farr->arr[2].u.i += hori.u.i;
+-	rect.u.farr->arr[1].u.i -= vert.u.i;
+-	rect.u.farr->arr[3].u.i -= vert.u.i;
+-
++	// Like Lingo's point arithmetic, offsets use stage coordinates.
++	// Positive vertical motion must increase top and bottom, not
++	// subtract from them. Preserve the existing type and alias behavior.
++	const LingoRectValue r = readLingoRectValue(rect, "offset");
++	const LingoRectValue offset = r.translated(hori.asInt(), vert.asInt());
++	rect.u.farr->arr[0] = Datum(offset.left);
++	rect.u.farr->arr[1] = Datum(offset.top);
++	rect.u.farr->arr[2] = Datum(offset.right);
++	rect.u.farr->arr[3] = Datum(offset.bottom);
+ 
+ 	g_lingo->push(rect);
+ }
+diff --git a/engines/director/lingo/rect-ops.h b/engines/director/lingo/rect-ops.h
+index b611cd8..6c944cd 100644
+--- a/engines/director/lingo/rect-ops.h
++++ b/engines/director/lingo/rect-ops.h
+@@ -29,6 +29,13 @@ struct LingoRectValue {
+ 			bounded((long long)right + x), bounded((long long)bottom + y) };
+ 	}
+ 
++	// Stage coordinates grow to the right and down. An offset is a
++	// translation, not a change to the coordinate system of the rect.
++	LingoRectValue translated(int x, int y) const {
++		return { bounded((long long)left + x), bounded((long long)top + y),
++			bounded((long long)right + x), bounded((long long)bottom + y) };
++	}
++
+ 	LingoRectValue intersection(const LingoRectValue &r) const {
+ 		const LingoRectValue result = {
+ 			left > r.left ? left : r.left,
