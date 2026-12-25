@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 124: render explicitly installed Director menus over fullscreen stages; retain native menu diagnostics.
+  # Build 125: native Lingo handles hidden menu keyboard shortcuts; leave R2 cache fallback intact.
   push:
     branches: [ui/menu-appearance-options]
     paths: ['.github/workflows/build.yml']
