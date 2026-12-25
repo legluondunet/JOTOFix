@@ -1,0 +1,48 @@
+diff --git a/engines/director/channel.cpp b/engines/director/channel.cpp
+index acf04ba..cae4a36 100644
+--- a/engines/director/channel.cpp
++++ b/engines/director/channel.cpp
+@@ -474,6 +474,8 @@ void Channel::setCast(CastMemberID memberID) {
+ 		_sprite->_cast->releaseWidget();
+ 
+ 	bool hasChanged = _sprite->_castId != memberID;
++	const CastMemberID previousMember = _sprite->_castId;
++	const int previousType = _sprite->_cast ? (int)_sprite->_cast->_type : -1;
+ 
+ 	// Replace the cast member in the sprite.
+ 	// Only change the dimensions if the "stretch" flag is set,
+@@ -483,6 +485,17 @@ void Channel::setCast(CastMemberID memberID) {
+ 	// those custom dimensions to stick around.
+ 	_sprite->setCast(memberID, !_sprite->_stretch);
+ 
++	// Trace constrained cast replacements in pre-D5 movies without changing
++	// sprite lifetime, position or constraint semantics.
++	if (hasChanged && _score && _score->getMovie() && g_director->getVersion() < 500 &&
++			(_constraint || (previousType == kCastBitmap && _sprite->_cast && _sprite->_cast->_type == kCastShape))) {
++		const Common::Point pos = getPosition();
++		debug("Director sprite constraint: movie=%s channel=%d previous=%s type=%d next=%s type=%d constraint=%d pos=(%d,%d)",
++				_score->getMovie()->getMacName().c_str(), _priority, previousMember.asString().c_str(),
++				previousType, memberID.asString().c_str(), _sprite->_cast ? (int)_sprite->_cast->_type : -1,
++				(int)_constraint, pos.x, pos.y);
++	}
++
+ 	// Duplicate of the special cases in setClean.
+ 	// Maybe it makes sense to force setClean to use setCast instead?
+ 	if (hasChanged && _sprite->_cast) {
+@@ -693,6 +706,16 @@ void Channel::setPosition(int x, int y, bool force) {
+ 		Common::Rect constraintBbox = _score->_channels[_constraint]->getRollOverBbox();
+ 		newPos.x = MIN(constraintBbox.right, MAX(constraintBbox.left, newPos.x));
+ 		newPos.y = MIN(constraintBbox.bottom, MAX(constraintBbox.top, newPos.y));
++		// Diagnostic only: a changed cast can leave a sprite constrained to
++		// a previous drag region, even when Lingo tries to move it away.
++		// Avoid tracing every bitmap drag step.
++		if (_score->getMovie() && g_director->getVersion() < 500 && _sprite->_cast &&
++				_sprite->_cast->_type == kCastShape && (newPos.x != x || newPos.y != y)) {
++			debug("Director sprite constraint: movie=%s channel=%d cast=%s constraint=%d requested=(%d,%d) actual=(%d,%d) bounds=(%d,%d,%d,%d)",
++					_score->getMovie()->getMacName().c_str(), _priority, _sprite->_castId.asString().c_str(),
++					(int)_constraint, x, y, newPos.x, newPos.y,
++					constraintBbox.left, constraintBbox.top, constraintBbox.right, constraintBbox.bottom);
++		}
+ 	}
+ 	_sprite->setPosition(newPos.x, newPos.y);
+ 	// Update the dimensons on the widget
