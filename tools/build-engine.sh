@@ -995,7 +995,8 @@ for patch_name in \
     0054-director-safe-lingo-rectangles-and-diagnostics.patch \
     0055-director-correct-rectangle-offset.patch \
     0056-director-enclose-two-point-lingo-rectangles.patch \
-    0057-jotofix-retro-cursor-for-all-ui-panels.patch; do
+    0057-jotofix-retro-cursor-for-all-ui-panels.patch \
+    0058-jotofix-sdl3-controller-hotplug.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply
