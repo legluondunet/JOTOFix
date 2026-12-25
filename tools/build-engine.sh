@@ -1016,7 +1016,7 @@ for patch_name in \
     0075-jotofix-trace-native-menu-requests.patch \
     0076-director-render-installed-menubar-in-fullscreen.patch \
     0077-jotofix-route-hidden-menu-shortcuts-to-lingo.patch \
-    0079-director-trial-release-constraint-on-cast-type-change.patch; do
+    0080-director-release-constraint-on-cast-type-change.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply

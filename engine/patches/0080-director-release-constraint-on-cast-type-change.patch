@@ -1,0 +1,29 @@
+diff --git a/engines/director/channel.cpp b/engines/director/channel.cpp
+index acf04ba..b83a919 100644
+--- a/engines/director/channel.cpp
++++ b/engines/director/channel.cpp
+@@ -469,6 +469,7 @@ bool Channel::isVideoDirectToStage() {
+ }
+ 
+ void Channel::setCast(CastMemberID memberID) {
++	const int previousType = _sprite->_cast ? (int)_sprite->_cast->_type : -1;
+ 	// release previous widget
+ 	if (_sprite->_cast)
+ 		_sprite->_cast->releaseWidget();
+@@ -483,6 +484,16 @@ void Channel::setCast(CastMemberID memberID) {
+ 	// those custom dimensions to stick around.
+ 	_sprite->setCast(memberID, !_sprite->_stretch);
+ 
++	// In Director 4 movies, a cast replacement of a different type may
++	// end a constrained drag. Retaining the old constraint can prevent
++	// subsequent Lingo position assignments from hiding the replacement.
++	// Keep constraints during ordinary same-type animation substitutions.
++	if (hasChanged && _constraint > 0 && previousType >= 0 && _sprite->_cast &&
++			previousType != (int)_sprite->_cast->_type &&
++			g_director->getVersion() >= 400 && g_director->getVersion() < 500) {
++		_constraint = 0;
++	}
++
+ 	// Duplicate of the special cases in setClean.
+ 	// Maybe it makes sense to force setClean to use setCast instead?
+ 	if (hasChanged && _sprite->_cast) {
