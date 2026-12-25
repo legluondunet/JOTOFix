@@ -937,6 +937,14 @@ elif ! sed 's/\r$//' "$about_credits_patch" | git apply --reverse --check; then
     exit 1
 fi
 echo "JOTOFix project credits, GPL license and cursor-only GitHub link active"
+hotplug_patch="$root/engine/patches/0058-jotofix-sdl3-controller-hotplug.patch"
+if sed 's/\r$//' "$hotplug_patch" | git apply --check; then
+    sed 's/\r$//' "$hotplug_patch" | git apply
+elif ! sed 's/\r$//' "$hotplug_patch" | git apply --reverse --check; then
+    echo "SDL3 controller hotplug patch does not match pinned source" >&2
+    exit 1
+fi
+echo "SDL3 controller hotplug and instance-ID routing active"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-3}"
