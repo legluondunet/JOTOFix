@@ -1,0 +1,189 @@
+diff --git a/engines/director/castmember/bitmap.cpp b/engines/director/castmember/bitmap.cpp
+index 04f7662..6f8e4d7 100644
+--- a/engines/director/castmember/bitmap.cpp
++++ b/engines/director/castmember/bitmap.cpp
+@@ -42,6 +42,7 @@
+ #include "director/types.h"
+ #include "director/window.h"
+ #include "director/castmember/bitmap.h"
++#include "director/castmember/indexed-palette-policy.h"
+ #include "director/lingo/lingo-the.h"
+ 
+ namespace Director {
+@@ -466,64 +467,52 @@ Graphics::Surface *BitmapCastMember::getDitherImg() {
+ 			dither = _picture->_surface.convertTo(g_director->_wm->_pixelformat, srcPal.palette, srcPal.length, dstPalette, dstPaletteCount, Graphics::kDitherNaive);
+ 		}
+ 		break;
+-	// 8bpp - if using a different palette, and we're not doing a color cycling operation, convert using nearest colour matching
+-	case 8:
+-		// "break" means falling back to the default of rendering the image with
+-		// the current 8-bit palette. The below is only about -redithering colours-;
+-		// i.e. redrawing the picture to use the current palette.
+-		// Only redither 8-bit images in 8-bit mode if we have the remap palette flag set, or it is external
+-		if (targetBpp == 1 && !movie->_remapPalettesWhenNeeded && !_external)
++	// 8bpp - select the source of the RGB colors, or keep the native indices.
++	case 8: {
++		const auto &pals = g_director->getLoadedPalettes();
++		const bool castPaletteAvailable = pals.contains(castPaletteId);
++		const bool usesDefaultSystemPalette = castPaletteId.member < 0 &&
++				castPaletteId == movie->_defaultPalette;
++		// A custom palette selected by the score can replace the default
++		// system palette of a bitmap in that same cast. Do not reinterpret
++		// shared-library artwork using an unrelated movie's palette.
++		const bool localScorePalette = currentPaletteId.member > 0 &&
++				currentPalette->length == 256 && movie->getCast(currentPaletteId) == _cast;
++		const IndexedPaletteRoute route = indexedPaletteRoute(targetBpp == 1, _external,
++				movie->_remapPalettesWhenNeeded, isColorCycling, score->_puppetPalette,
++				castPaletteAvailable, castPaletteId == currentPaletteId,
++				usesDefaultSystemPalette, localScorePalette);
++
++		if (route == IndexedPaletteRoute::NativeIndices)
+ 			break;
+-		// Jewels of the Oracle's loading bitmaps use the thermo palette in
+-		// NAVLOAD.DXR, but their cast metadata references the system palette.
+-		// In true color mode they must be expanded using the loading palette.
+-		if (targetBpp != 1 && !_external && _castId >= 92 && _castId <= 111 &&
+-				castPaletteId == CastMemberID(kClutSystemMac, -1) &&
+-				!strcmp(g_director->getGameId(), "jewels1") && _cast->getArchive() &&
+-				_cast->getArchive()->getFileName().equalsIgnoreCase("navload.dxr")) {
+-			const PaletteV4 *thermoPalette = g_director->getPalette(CastMemberID(91, 1));
+-			if (thermoPalette && thermoPalette->length == 256) {
+-				dither = _picture->_surface.convertTo(g_director->_wm->_pixelformat,
+-						thermoPalette->palette, thermoPalette->length, nullptr, 0, Graphics::kDitherNaive);
+-				debugC(3, kDebugImages, "Jewels: loading bitmap %d uses thermoPalette", _castId);
+-				break;
+-			}
+-		}
+-		if (targetBpp != 1 && score->_puppetPalette && !_external) {
+-			// we're in true colour mode, rendering a paletted image, and the puppet palette has been set
+-			// use the score palette
+-			const byte *palPtr = currentPalette->palette;
+-			int palCount = currentPalette->length;
+-			dither = _picture->_surface.convertTo(g_director->_wm->_pixelformat, palPtr, palCount, dstPalette, dstPaletteCount, Graphics::kDitherNaive);
+-			break;
+-		}
+-		if (_external || (targetBpp != 1) || (castPaletteId != currentPaletteId && !isColorCycling)) {
+-			const auto pals = g_director->getLoadedPalettes();
+-			// On an indexed display Director shows the indices using the
+-			// current score palette if the bitmap's source palette is missing.
+-			// When expanding to RGB, preserve that behavior rather than
+-			// interpreting the same indices through an unrelated system palette.
+-			if (targetBpp != 1 && !_external && !pals.contains(castPaletteId)) {
+-				dither = _picture->_surface.convertTo(g_director->_wm->_pixelformat,
+-						currentPalette->palette, currentPalette->length, nullptr, 0, Graphics::kDitherNaive);
+-				debugC(3, kDebugImages, "BitmapCastMember::getDitherImg(): Missing source palette %s for cast %d; using score palette %s",
+-						castPaletteId.asString().c_str(), _castId, currentPaletteId.asString().c_str());
+-				if (!strcmp(g_director->getGameId(), "jewels1") && _picture->_surface.w >= 320 && _picture->_surface.h >= 200)
+-					debug("JOTOFix palette: bitmap=%d movie=%s missing=%s score=%s",
+-							_castId, movie->getMacName().c_str(), castPaletteId.asString().c_str(), currentPaletteId.asString().c_str());
+-				break;
+-			}
+-			CastMemberID palIndex = pals.contains(castPaletteId) ? castPaletteId : CastMemberID(kClutSystemMac, -1);
+-			const PaletteV4 &srcPal = pals.getVal(palIndex);
+ 
+-			// If it is an external image, use the included palette.
+-			// For BMP images especially, they'll often have the right colors
+-			// but in the wrong palette order.
+-			const byte *palPtr = _external ? _picture->_palette : srcPal.palette;
+-			int palCount = _external ? _picture->getPaletteCount() : srcPal.length;
+-			dither = _picture->_surface.convertTo(g_director->_wm->_pixelformat, palPtr, palCount, dstPalette, dstPaletteCount, Graphics::kDitherNaive);
++		const byte *palPtr;
++		int palCount;
++		if (route == IndexedPaletteRoute::Embedded) {
++			// External images carry their own palette, including BMPs with
++			// arbitrary palette ordering. Never reinterpret their indices.
++			palPtr = _picture->_palette;
++			palCount = _picture->getPaletteCount();
++		} else if (route == IndexedPaletteRoute::Score) {
++			palPtr = currentPalette->palette;
++			palCount = currentPalette->length;
++		} else {
++			// Preserve the original fallback for native indexed remapping.
++			const CastMemberID palIndex = castPaletteAvailable ? castPaletteId : CastMemberID(kClutSystemMac, -1);
++			const PaletteV4 &srcPal = pals.getVal(palIndex);
++			palPtr = srcPal.palette;
++			palCount = srcPal.length;
+ 		}
++		if (targetBpp != 1 && !_external && castPaletteId != currentPaletteId &&
++				_ditheredTargetClut != currentPaletteId)
++			debug("Director indexed palette: movie=%s cast=%d source=%s score=%s route=%s remap=%d source_valid=%d default_system=%d local_score=%d puppet=%d",
++					movie->getMacName().c_str(), _castId, castPaletteId.asString().c_str(), currentPaletteId.asString().c_str(),
++					route == IndexedPaletteRoute::Score ? "score" : "cast", (int)movie->_remapPalettesWhenNeeded,
++					(int)castPaletteAvailable, (int)usesDefaultSystemPalette, (int)localScorePalette, (int)score->_puppetPalette);
++		dither = _picture->_surface.convertTo(g_director->_wm->_pixelformat, palPtr, palCount, dstPalette, dstPaletteCount, Graphics::kDitherNaive);
+ 		break;
++	}
++
+ 	default:
+ 		break;
+ 	}
+@@ -560,7 +549,7 @@ bool BitmapCastMember::isModified() {
+ 	// will dither the image so that it fits within the current palette.
+ 	// When the score palette changes, we need to flag that the widget needs
+ 	// to be recreated.
+-	if (!_clut.isNull()) {
++	if (_bitsPerPixel == 8 || !_clut.isNull()) {
+ 		Movie *movie = g_director->getCurrentMovie();
+ 		Score *score = movie->getScore();
+ 		CastMemberID currentPaletteId = score->getCurrentPalette();
+@@ -586,14 +575,11 @@ void BitmapCastMember::createMatte(const Common::Rect &bbox) {
+ 	Graphics::Surface tmp;
+ 	tmp.create(bbox.width(), bbox.height(), g_director->_pixelformat);
+ 
+-	// A missing source palette is expanded using the score palette when
+-	// displaying the bitmap. The matte must use that very same colour
+-	// interpretation, not the window manager's unrelated palette. In
+-	// particular, white pixels surrounding D4 sprites must be transparent
+-	// both for rendering and hit testing.
++	// Derive the matte from the same colour interpretation as the sprite.
++	// Rendering and hit testing must agree regardless of how its palette
++	// was selected (score, cast, or embedded source palette).
+ 	Graphics::Surface *converted = nullptr;
+-	if (!tmp.format.isCLUT8() && !_external && _bitsPerPixel == 8 &&
+-			_picture->_surface.format.isCLUT8() && !g_director->getLoadedPalettes().contains(_clut)) {
++	if (!tmp.format.isCLUT8() && _bitsPerPixel == 8 && _picture->_surface.format.isCLUT8()) {
+ 		const CastMemberID savedTarget = _ditheredTargetClut;
+ 		converted = getDitherImg();
+ 		_ditheredTargetClut = savedTarget;
+diff --git a/engines/director/castmember/indexed-palette-policy.h b/engines/director/castmember/indexed-palette-policy.h
+new file mode 100644
+index 0000000..5337e06
+--- /dev/null
++++ b/engines/director/castmember/indexed-palette-policy.h
+@@ -0,0 +1,36 @@
++/* ScummVM - Graphic Adventure Engine
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation, either version 3 of the License, or
++ * (at your option) any later version.
++ */
++#ifndef DIRECTOR_INDEXED_PALETTE_POLICY_H
++#define DIRECTOR_INDEXED_PALETTE_POLICY_H
++
++namespace Director {
++
++enum class IndexedPaletteRoute { NativeIndices, Embedded, Score, Cast };
++
++// The native indexed path keeps Director's remapping and cycling rules.
++// For RGB output, a valid, explicitly assigned bitmap palette normally
++// supplies the colors. A bitmap using the movie's default system palette,
++// however, can contain indices intended for a custom palette selected by
++// that movie's score when "remap palettes when needed" is disabled.
++inline IndexedPaletteRoute indexedPaletteRoute(bool indexedOutput, bool external,
++		bool remap, bool cycling, bool puppet, bool castPaletteAvailable,
++		bool samePalette, bool usesDefaultSystemPalette, bool localScorePalette) {
++	if (external)
++		return IndexedPaletteRoute::Embedded;
++	if (indexedOutput) {
++		if (!remap || cycling || samePalette)
++			return IndexedPaletteRoute::NativeIndices;
++		return IndexedPaletteRoute::Cast;
++	}
++	if (puppet || !castPaletteAvailable ||
++			(!remap && usesDefaultSystemPalette && localScorePalette))
++		return IndexedPaletteRoute::Score;
++	return IndexedPaletteRoute::Cast;
++}
++
++} // namespace Director
++#endif
