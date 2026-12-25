@@ -1,0 +1,51 @@
+diff --git a/engines/director/lingo/lingo-builtins.cpp b/engines/director/lingo/lingo-builtins.cpp
+index d1505ff..655ff3c 100644
+--- a/engines/director/lingo/lingo-builtins.cpp
++++ b/engines/director/lingo/lingo-builtins.cpp
+@@ -3952,12 +3952,16 @@ void LB::b_rect(int nargs) {
+ 		Datum p2 = g_lingo->pop();
+ 		Datum p1 = g_lingo->pop();
+ 
+-		if (p2.type == POINT && p1.type == POINT) {
++		if (p2.type == POINT && p1.type == POINT &&
++				p1.u.farr && p2.u.farr && p1.u.farr->arr.size() >= 2 && p2.u.farr->arr.size() >= 2) {
++			const LingoRectValue bounds = LingoRectValue::enclosingPoints(
++				p1.u.farr->arr[0].asInt(), p1.u.farr->arr[1].asInt(),
++				p2.u.farr->arr[0].asInt(), p2.u.farr->arr[1].asInt());
+ 			d.u.farr = new FArray;
+-			d.u.farr->arr.push_back(p1.u.farr->arr[0]);
+-			d.u.farr->arr.push_back(p1.u.farr->arr[1]);
+-			d.u.farr->arr.push_back(p2.u.farr->arr[0]);
+-			d.u.farr->arr.push_back(p2.u.farr->arr[1]);
++			d.u.farr->arr.push_back(Datum(bounds.left));
++			d.u.farr->arr.push_back(Datum(bounds.top));
++			d.u.farr->arr.push_back(Datum(bounds.right));
++			d.u.farr->arr.push_back(Datum(bounds.bottom));
+ 			d.type = RECT;
+ 		} else
+ 			warning("LB::b_rect: Rect need 2 Point variable as argument");
+diff --git a/engines/director/lingo/rect-ops.h b/engines/director/lingo/rect-ops.h
+index 6c944cd..34c7eba 100644
+--- a/engines/director/lingo/rect-ops.h
++++ b/engines/director/lingo/rect-ops.h
+@@ -9,11 +9,18 @@
+ 
+ namespace Director {
+ 
+-// Lingo rect() stores four signed coordinates, even if they are reversed.
+-// Unlike Common::Rect, such a script value must not assert on construction.
++// Lingo rectangles store signed coordinates without Common::Rect assertions.
++// Explicit edges can be reversed; the two-point constructor encloses both points.
+ struct LingoRectValue {
+ 	int left, top, right, bottom;
+ 
++	// rect(point1, point2) describes the bounds enclosing both points,
++	// regardless of their order (unlike rect(left, top, right, bottom)).
++	static LingoRectValue enclosingPoints(int x1, int y1, int x2, int y2) {
++		return { x1 < x2 ? x1 : x2, y1 < y2 ? y1 : y2,
++			x1 > x2 ? x1 : x2, y1 > y2 ? y1 : y2 };
++	}
++
+ 	bool ordered() const { return left <= right && top <= bottom; }
+ 
+ 	bool contains(int x, int y) const {
