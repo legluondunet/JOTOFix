@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 106: SDL3 controller hotplug and instance-ID routing.
+  # Build 107: independent legacy loading palette and Stone 25 guard trials.
   push:
     branches: [ui/menu-appearance-options]
     paths: ['.github/workflows/build.yml']
