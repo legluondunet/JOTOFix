@@ -949,7 +949,9 @@ for patch_name in \
     0048-director-serialize-mouse-actions.patch \
     0054-director-safe-lingo-rectangles-and-diagnostics.patch \
     0055-director-correct-rectangle-offset.patch \
-    0056-director-enclose-two-point-lingo-rectangles.patch; do
+    0056-director-enclose-two-point-lingo-rectangles.patch \
+    0061-director-unify-input-action-admission.patch \
+    0062-director-honor-indexed-palette-remap-policy.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply
