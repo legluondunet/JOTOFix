@@ -1,0 +1,50 @@
+diff --git a/engines/director/lingo/lingo-events.cpp b/engines/director/lingo/lingo-events.cpp
+index 537c24b..7584dd7 100644
+--- a/engines/director/lingo/lingo-events.cpp
++++ b/engines/director/lingo/lingo-events.cpp
+@@ -139,10 +139,41 @@ void Movie::resolveScriptEvent(LingoEvent &event) {
+ 			leventType2str(event.event), event.eventId, scriptType2str(event.scriptType),
+ 			eventHandlerSourceType2str(event.eventHandlerSourceType), event.mousePos.x, event.mousePos.y, spriteId);
+ 
+-		if (event.event == kEventMouseDown || event.event == kEventRightMouseDown) {
+-			_lastClickedSpriteId = spriteId; // the clickOn
+-		} else 	if (event.event == kEventMouseUp || event.event == kEventRightMouseUp) {
+-			// Do not override when clicked on Score
++		const bool director4 = _vm->getVersion() >= 400 && _vm->getVersion() < 500;
++		const bool mouseDown = event.event == kEventMouseDown || event.event == kEventRightMouseDown;
++		const bool mouseUp = event.event == kEventMouseUp || event.event == kEventRightMouseUp;
++		if (mouseDown) {
++			// A mouseDown handler can hide its own sprite. Do not lose the
++			// pressed channel when resolving later (possibly skipped)
++			// handlers in the same event chain.
++			if (!director4 || event.eventHandlerSourceType == kPrimaryHandler)
++				_lastClickedSpriteId = spriteId;
++		} else if (mouseUp) {
++			// D4 drag scripts can hide the clicked sprite and display a
++			// non-interactive copy until their mouseUp handler restores it.
++			// A hit test alone cannot find the hidden original. Preserve
++			// normal release-target dispatch unless the press script owns
++			// an explicit mouseUp and the original is now hidden, with
++			// either no interactive target or its drag copy under the mouse.
++			if (director4 && !event.channelId && _lastClickedSpriteId &&
++					(uint)_lastClickedSpriteId < _score->_channels.size()) {
++				Channel *pressed = _score->_channels[_lastClickedSpriteId];
++				if (pressed && pressed->_sprite && !pressed->_visible && _currentMouseDownSpriteScriptID.member) {
++					ScriptContext *script = getScriptContext(kScoreScript, _currentMouseDownSpriteScriptID);
++					if (script && script->_eventHandlers.contains(event.event)) {
++						const uint16 proxyId = _score->getSpriteIDFromPos(event.mousePos);
++						Channel *proxy = proxyId ? _score->getChannelById(proxyId) : nullptr;
++						const bool dragCopy = proxy && proxy != pressed && proxy->_sprite &&
++								proxy->_sprite->_castId == _currentMouseDownCastID && !proxy->_sprite->respondsToMouse();
++						if (!spriteId || dragCopy) {
++							if (!strcmp(g_director->getGameId(), "jewels1") && event.eventHandlerSourceType == kPrimaryHandler)
++								debug("JOTOFix D4 drag release: movie=%s pressed=%d hit=%d proxy=%d",
++										_macName.c_str(), _lastClickedSpriteId, spriteId, proxyId);
++							spriteId = _lastClickedSpriteId;
++						}
++					}
++				}
++			}
+ 			if (spriteId)
+ 				_lastClickedSpriteId = spriteId;
+ 		}
