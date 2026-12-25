@@ -1,0 +1,88 @@
+diff --git a/engines/director/lingo/lingo-events.cpp b/engines/director/lingo/lingo-events.cpp
+index 7584dd7..fd810c1 100644
+--- a/engines/director/lingo/lingo-events.cpp
++++ b/engines/director/lingo/lingo-events.cpp
+@@ -614,17 +614,39 @@ void Movie::queueEvent(Common::Queue<LingoEvent> &queue, LEvent event, int targe
+ 
+ 		uint16 spriteId = _score->getMouseSpriteIDFromPos(pos);
+ 		Sprite *sprite = _score->getSpriteById(spriteId);
++		bool synthesizeImmediate = sprite && sprite->_immediate;
++		if (synthesizeImmediate && _vm->getVersion() < 500) {
++			// Immediate mode controls the execution of legacy, scopeless
++			// sprite scripts. D4 named mouseDown/mouseUp handlers need the
++			// real press and release even when immediate is set. Generating
++			// an additional mouseUp at press time is especially harmful
++			// when mouseDown hides its channel and waits for the real button
++			// release; the physical mouseUp can then run the handler again.
++			ScriptContext *scoreScript = getScriptContext(kScoreScript, sprite->_scriptId);
++			ScriptContext *castScript = getScriptContext(kCastScript, sprite->_castId);
++			const bool namedMouseHandler =
++					(scoreScript && (scoreScript->_eventHandlers.contains(kEventMouseDown) ||
++							scoreScript->_eventHandlers.contains(kEventMouseUp))) ||
++					(castScript && (castScript->_eventHandlers.contains(kEventMouseDown) ||
++							castScript->_eventHandlers.contains(kEventMouseUp)));
++			if (namedMouseHandler) {
++				synthesizeImmediate = false;
++				if (event == kEventMouseDown && !strcmp(g_director->getGameId(), "jewels1") &&
++						_macName.equalsIgnoreCase("stone_25.dxr"))
++					debug("JOTOFix stone25: named immediate sprite=%d, real press/release", spriteId);
++			}
++		}
+ 
+ 		switch (event) {
+ 		case kEventKeyUp:
+ 		case kEventKeyDown:
+ 		case kEventMouseUp:
+-			if (sprite && sprite->_immediate) {
++			if (synthesizeImmediate) {
+ 				break;
+ 			}
+ 			// fall through
+ 		case kEventMouseDown:
+-			if (sprite && sprite->_immediate) {
++			if (synthesizeImmediate) {
+ 				queue.push(LingoEvent(kEventMouseDown, eventId, kSpriteHandler, false, pos, spriteId));
+ 				queue.push(LingoEvent(kEventMouseDown, eventId, kCastHandler, false, pos, spriteId));
+ 				_nextEventId++;
+@@ -821,7 +843,23 @@ void Lingo::processEvents(Common::Queue<LingoEvent> &queue, bool isInputEvent) {
+ 		debugC(5, kDebugEvents, "Lingo::processEvents: starting event script (%s, %s, %s, %d)",
+ 			_eventHandlerTypes[el.event], scriptType2str(el.scriptType), el.scriptId.asString().c_str(), el.channelId
+ 		);
++		const bool traceStone = !strcmp(g_director->getGameId(), "jewels1") &&
++				movie->getMacName().equalsIgnoreCase("stone_25.dxr") &&
++				(el.channelId >= 3 && el.channelId <= 12) &&
++				(el.event == kEventMouseDown || el.event == kEventMouseUp);
++		if (traceStone)
++			debug("JOTOFix stone25: handler start event=%s id=%d source=%s channel=%d script=%s pos=%d,%d",
++					_eventHandlerTypes[el.event], el.eventId, eventHandlerSourceType2str(el.eventHandlerSourceType),
++					el.channelId, el.scriptId.asString().c_str(), el.mousePos.x, el.mousePos.y);
+ 		bool completed = processEvent(el.event, el.scriptType, el.scriptId, el.channelId, el.scriptInstance);
++		if (traceStone && completed) {
++			Channel *tile = sc->getChannelById(el.channelId);
++			Channel *proxy = sc->getChannelById(45);
++			if (tile && tile->_sprite && proxy && proxy->_sprite)
++				debug("JOTOFix stone25: handler end event=%s id=%d channel=%d cast=%d visible=%d proxy_cast=%d proxy_visible=%d",
++						_eventHandlerTypes[el.event], el.eventId, el.channelId, tile->_sprite->_castId.member,
++						(int)tile->_visible, proxy->_sprite->_castId.member, (int)proxy->_visible);
++		}
+ 		movie->_lastEventId[el.event] = el.eventId;
+ 
+ 		if (_vm->getVersion() >= 600) {
+diff --git a/engines/director/lingo/lingo-the.cpp b/engines/director/lingo/lingo-the.cpp
+index fbfb48b..56dad8f 100644
+--- a/engines/director/lingo/lingo-the.cpp
++++ b/engines/director/lingo/lingo-the.cpp
+@@ -1849,6 +1849,13 @@ void Lingo::setTheSprite(Datum &id1, int field, Datum &d) {
+ 	if (!sprite->_enabled)
+ 		sprite->_enabled = true;
+ 
++	const bool traceStone = !strcmp(g_director->getGameId(), "jewels1") &&
++			movie->getMacName().equalsIgnoreCase("stone_25.dxr") &&
++			((id >= 3 && id <= 12) || id == 45);
++	if (traceStone && (field == kTheCastNum || field == kTheVisible))
++		debug("JOTOFix stone25: sprite=%d field=%s value=%s previous_cast=%d visible=%d",
++				id, field2str(field), d.asString().c_str(), sprite->_castId.member, (int)channel->_visible);
++
+ 	switch (field) {
+ 	case kTheBackColor:
+ 		{
