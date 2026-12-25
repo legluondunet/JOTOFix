@@ -1005,7 +1005,8 @@ for patch_name in \
     0064-director-detect-transferred-drag-source.patch \
     0065-director-clear-failed-video-playback-rate.patch \
     0066-director-index-resolved-resource-directories.patch \
-    0067-jotofix-protect-menu-cursor-ownership.patch; do
+    0067-jotofix-protect-menu-cursor-ownership.patch \
+    0068-director-correct-video-playback-time-and-stop-state.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply

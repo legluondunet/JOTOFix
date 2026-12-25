@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 116: test on-demand media directory indexing and menu cursor ownership.
+  # Build 117: test video clock units, stopped playback and bounded transition diagnostics.
   push:
     branches: [ui/menu-appearance-options]
     paths: ['.github/workflows/build.yml']

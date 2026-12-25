@@ -1,0 +1,168 @@
+diff --git a/engines/director/castmember/digitalvideo.cpp b/engines/director/castmember/digitalvideo.cpp
+index 7183a1c..200dd25 100644
+--- a/engines/director/castmember/digitalvideo.cpp
++++ b/engines/director/castmember/digitalvideo.cpp
+@@ -385,11 +385,27 @@ bool DigitalVideoCastMember::loadVideo(Common::String path) {
+ 		// Setting the initial rect to the actual movie dimensions
+ 		_initialRect.setWidth(_video->getWidth());
+ 		_initialRect.setHeight(_video->getHeight());
++		debug("Director video: loaded cast=%d file=%s duration_ms=%u loop=%d paused=%d",
++				_castId, _filename.c_str(), getMovieTotalTimeMillis(), (int)_looping, (int)_pausedAtStart);
+ 	}
+ 
+ 	return result;
+ }
+ 
++void DigitalVideoCastMember::tracePlayback(const char *action, double requested) {
++	// Bounded diagnostics: never emit a line per decoded frame or a
++	// repeated polling query. Preserve enough transitions for a full clip.
++	if (!_video || !_channel || !g_director->getCurrentMovie() || _playbackTraceCount >= 100)
++		return;
++	++_playbackTraceCount;
++	debug("Director video: movie=%s cast=%d action=%s requested=%g rate=%g time_ms=%u duration_ms=%u time=%u duration=%u start=%d stop=%d scale=%u loop=%d paused_at_start=%d decoder_playing=%d decoder_end=%d file=%s",
++			g_director->getCurrentMovie()->getMacName().c_str(), _castId, action, requested,
++			_channel->_movieRate, getMovieCurrentTimeMillis(), getMovieTotalTimeMillis(), getMovieCurrentTime(),
++			getMovieTotalTime(), _channel->_startTime, _channel->_stopTime, getTimeScale(),
++			(int)_looping, (int)_pausedAtStart, (int)_video->isPlaying(), (int)_video->endOfVideo(),
++			_filename.c_str());
++}
++
+ void DigitalVideoCastMember::clearFailedPlayback() {
+ 	// A Lingo movieRate assignment is written to the channel before the
+ 	// decoder is opened. Do not leave a phantom playing video on failure:
+@@ -416,7 +432,8 @@ bool DigitalVideoCastMember::isModified() {
+ 	// Inelegant, but necessary. isModified will get called on
+ 	// every screen update, so use it to keep the playback
+ 	// status up to date.
+-	if (endOfVideo()) {
++	if (_channel && _channel->_movieRate != 0.0 && !_getFirstFrame && endOfVideo()) {
++		tracePlayback(_looping ? "loop-boundary" : "stop-boundary");
+ 		if (_looping) {
+ 			rewindVideo();
+ 		} else {
+@@ -456,6 +473,7 @@ void DigitalVideoCastMember::startVideo() {
+ 
+ 	if (_channel && _channel->_stopTime == 0)
+ 		_channel->_stopTime = getMovieTotalTime();
++	tracePlayback("start");
+ }
+ 
+ void DigitalVideoCastMember::stopVideo() {
+@@ -466,11 +484,14 @@ void DigitalVideoCastMember::stopVideo() {
+ 		return;
+ 	}
+ 
++	const bool wasPlaying = _video->isPlaying() || (_channel && _channel->_movieRate != 0.0);
+ 	_video->stop();
+ 
+ 	if (_channel) {
+ 		_channel->_movieRate = 0.0;
+ 	}
++	if (wasPlaying)
++		tracePlayback("stop");
+ 
+ 	debugC(2, kDebugImages, "STOPPING VIDEO %s", _filename.c_str());
+ }
+@@ -496,7 +517,7 @@ bool DigitalVideoCastMember::endOfVideo() {
+ 	// honour the decoder's own end-of-stream in that case.
+ 	return (_video->endOfVideo() ||
+ 			(_channel->_stopTime > 0 &&
+-			 getMovieCurrentTimeMillis() >= (uint)(_channel->_stopTime*1000/getTimeScale())));
++			 getMovieCurrentTimeMillis() >= (uint64)_channel->_stopTime * 1000 / getTimeScale()));
+ }
+ 
+ Graphics::MacWidget *DigitalVideoCastMember::createWidget(Common::Rect &bbox, Channel *channel, SpriteType spriteType) {
+@@ -566,7 +587,11 @@ Graphics::MacWidget *DigitalVideoCastMember::createWidget(Common::Rect &bbox, Ch
+ 
+ 	if (_getFirstFrame) {
+ 		_video->stop();
++		// Paused-at-start and seek previews stop the actual decoder.
++		// Keep the Lingo movieRate consistent with that stopped state.
++		_channel->_movieRate = 0.0;
+ 		_getFirstFrame = false;
++		tracePlayback("preview-stopped");
+ 	}
+ 
+ 	return widget;
+@@ -602,10 +627,9 @@ uint DigitalVideoCastMember::getMovieCurrentTime() {
+ uint DigitalVideoCastMember::getMovieCurrentTimeMillis() {
+ 	if (!_video)
+ 		return 0;
+-	int ticks = _video->getTime();
+-	int stamp = MIN<int>(ticks, getMovieTotalTime());
+-
+-	return stamp;
++	// Both values must be milliseconds, not a mix of milliseconds and
++	// Director's current digitalVideoTimeScale units.
++	return MIN<uint>(_video->getTime(), getMovieTotalTimeMillis());
+ }
+ 
+ 
+@@ -639,6 +663,7 @@ void DigitalVideoCastMember::seekMovie(int stamp) {
+ 	Audio::Timestamp dur = _video->getDuration();
+ 
+ 	_video->seek(Audio::Timestamp(_channel->_startTime * 1000 / getTimeScale(), dur.framerate()));
++	tracePlayback("seek-start", stamp);
+ 
+ 	if (_channel->_movieRate == 0.0) {
+ 		_getFirstFrame = true;
+@@ -669,6 +694,7 @@ void DigitalVideoCastMember::setStopTime(int stamp) {
+ 	Audio::Timestamp dur = _video->getDuration();
+ 
+ 	_video->setEndTime(Audio::Timestamp(_channel->_stopTime * 1000 / getTimeScale(), dur.framerate()));
++	tracePlayback("set-stop-time", stamp);
+ }
+ 
+ void DigitalVideoCastMember::setMovieTime(int units) {
+@@ -680,6 +706,7 @@ void DigitalVideoCastMember::setMovieTime(int units) {
+ 
+ 	Audio::Timestamp dur = _video->getDuration();
+ 	_video->seek(Audio::Timestamp(units * 1000 / getTimeScale(), dur.framerate()));
++	tracePlayback("set-movie-time", units);
+ 
+ 	if (_channel->_movieRate == 0.0) {
+ 		_getFirstFrame = true;
+@@ -721,9 +748,14 @@ void DigitalVideoCastMember::setMovieRate(double rate) {
+ 	}
+ 
+ 	_channel->_movieRate = rate;
++	tracePlayback("set-movie-rate", rate);
+ 
+-	if (endOfVideo())
++	// Explicitly stopping at the end must not seek back to the beginning.
++	// A nonzero rate is a playback request and may restart an ended clip.
++	if (rate != 0.0 && endOfVideo()) {
++		tracePlayback("restart-request");
+ 		rewindVideo();
++	}
+ }
+ 
+ void DigitalVideoCastMember::setFrameRate(int rate) {
+@@ -914,6 +946,7 @@ void DigitalVideoCastMember::setField(int field, const Datum &d) {
+ 		return;
+ 	case kTheLoop:
+ 		_looping = (bool)d.asInt();
++		tracePlayback("set-loop", _looping ? 1 : 0);
+ 		if (_looping && _channel && _channel->_movieRate == 0.0) {
+ 			setMovieRate(1.0);
+ 		}
+diff --git a/engines/director/castmember/digitalvideo.h b/engines/director/castmember/digitalvideo.h
+index 7436c04..d831e1b 100644
+--- a/engines/director/castmember/digitalvideo.h
++++ b/engines/director/castmember/digitalvideo.h
+@@ -61,6 +61,7 @@ public:
+ 	bool endOfVideo();
+ 	void reloadVideo();
+ 	void clearFailedPlayback();
++	void tracePlayback(const char *action, double requested = 0.0);
+ 
+ 	uint getTimeScale();
+ 	uint getMovieCurrentTime();
+@@ -115,6 +116,7 @@ public:
+ 
+ 	uint16 _frameRate;
+ 	bool _getFirstFrame;
++	uint _playbackTraceCount = 0;
+ 
+ 	Video::VideoDecoder *_video;
+ 	Graphics::Surface *_lastFrame;
