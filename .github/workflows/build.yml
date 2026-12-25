@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 117: test video clock units, stopped playback and bounded transition diagnostics.
+  # Build 118: preserve recursive score frame self-jumps and trace short scores.
   push:
     branches: [ui/menu-appearance-options]
     paths: ['.github/workflows/build.yml']
