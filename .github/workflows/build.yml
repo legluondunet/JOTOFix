@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 109: shared input-action admission and native indexed-palette policy.
+  # Build 110: scope the palette route enum to avoid collision with CastType.
   push:
     branches: [ui/menu-appearance-options]
     paths: ['.github/workflows/build.yml']

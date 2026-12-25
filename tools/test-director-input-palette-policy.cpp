@@ -1,5 +1,6 @@
 // Standalone policy regression harness. Compile after applying the engine patches:
 // c++ -std=c++11 -I <patched-scummvm>/engines tools/test-director-input-palette-policy.cpp -o test-director-policies
+namespace Director { enum ExistingCastType { kCastPalette = 4 }; }
 #include "director/input-action.h"
 #include "director/mouse-gesture.h"
 #include "director/castmember/indexed-palette-policy.h"
@@ -44,15 +45,15 @@ int main() {
     // All possible combinations of source flags; no cast ID or movie name.
     for (int bits=0;bits<32;++bits) {
         bool external=bits&1, remap=bits&2, cycling=bits&4, puppet=bits&8, valid=bits&16;
-        auto expected=external ? kEmbeddedPalette : ((!remap || cycling || puppet || !valid) ? kScorePalette : kCastPalette);
+        auto expected=external ? IndexedPaletteRoute::Embedded : ((!remap || cycling || puppet || !valid) ? IndexedPaletteRoute::Score : IndexedPaletteRoute::Cast);
         assert(indexedPaletteRoute(external,remap,cycling,puppet,valid)==expected);
     }
     // A valid but different source CLUT must be interpreted using the score when remap is disabled.
-    assert(indexedPaletteRoute(false,false,false,false,true)==kScorePalette);
+    assert(indexedPaletteRoute(false,false,false,false,true)==IndexedPaletteRoute::Score);
     // Original missing-source fallback still works even if remapping is enabled.
-    assert(indexedPaletteRoute(false,true,false,false,false)==kScorePalette);
+    assert(indexedPaletteRoute(false,true,false,false,false)==IndexedPaletteRoute::Score);
     // True remap with a valid source and an external bitmap retain their original colors.
-    assert(indexedPaletteRoute(false,true,false,false,true)==kCastPalette);
-    assert(indexedPaletteRoute(true,false,true,true,false)==kEmbeddedPalette);
+    assert(indexedPaletteRoute(false,true,false,false,true)==IndexedPaletteRoute::Cast);
+    assert(indexedPaletteRoute(true,false,true,true,false)==IndexedPaletteRoute::Embedded);
     puts("PASS: mixed input admission, 100 busy repeats/clicks, paired releases, and 32 palette flag combinations");
 }

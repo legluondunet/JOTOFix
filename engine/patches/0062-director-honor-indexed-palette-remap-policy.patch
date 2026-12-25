@@ -1,5 +1,5 @@
 diff --git a/engines/director/castmember/bitmap.cpp b/engines/director/castmember/bitmap.cpp
-index 8b11781..a5f288b 100644
+index 8b11781..f35a6fb 100644
 --- a/engines/director/castmember/bitmap.cpp
 +++ b/engines/director/castmember/bitmap.cpp
 @@ -42,6 +42,7 @@
@@ -31,8 +31,8 @@ index 8b11781..a5f288b 100644
 +
 +		// No remapping is necessary when the pixels are already the score
 +		// indices, or when their cast palette is the destination palette.
-+		if (targetBpp == 1 && (route == kScorePalette ||
-+				(route == kCastPalette && castPaletteId == currentPaletteId)))
++		if (targetBpp == 1 && (route == IndexedPaletteRoute::Score ||
++				(route == IndexedPaletteRoute::Cast && castPaletteId == currentPaletteId)))
  			break;
 -		// Jewels of the Oracle's loading bitmaps use the thermo palette in
 -		// NAVLOAD.DXR, but their cast metadata references the system palette.
@@ -101,12 +101,12 @@ index 8b11781..a5f288b 100644
 -			dither = _picture->_surface.convertTo(g_director->_wm->_pixelformat, palPtr, palCount, dstPalette, dstPaletteCount, Graphics::kDitherNaive);
 +		const byte *palPtr;
 +		int palCount;
-+		if (route == kEmbeddedPalette) {
++		if (route == IndexedPaletteRoute::Embedded) {
 +			// External images carry their own palette, including BMPs with
 +			// arbitrary palette ordering. Never reinterpret their indices.
 +			palPtr = _picture->_palette;
 +			palCount = _picture->getPaletteCount();
-+		} else if (route == kScorePalette) {
++		} else if (route == IndexedPaletteRoute::Score) {
 +			palPtr = currentPalette->palette;
 +			palCount = currentPalette->length;
 +			if (castPaletteId != currentPaletteId && _ditheredTargetClut != currentPaletteId)
@@ -154,7 +154,7 @@ index 8b11781..a5f288b 100644
  		_ditheredTargetClut = savedTarget;
 diff --git a/engines/director/castmember/indexed-palette-policy.h b/engines/director/castmember/indexed-palette-policy.h
 new file mode 100644
-index 0000000..dff71ca
+index 0000000..ef2a735
 --- /dev/null
 +++ b/engines/director/castmember/indexed-palette-policy.h
 @@ -0,0 +1,27 @@
@@ -169,7 +169,7 @@ index 0000000..dff71ca
 +
 +namespace Director {
 +
-+enum IndexedPaletteRoute { kEmbeddedPalette, kScorePalette, kCastPalette };
++enum class IndexedPaletteRoute { Embedded, Score, Cast };
 +
 +// A Director score that disables remapping displays its indexed pixels as
 +// they are. RGB expansion must interpret those same indices with the score
@@ -177,10 +177,10 @@ index 0000000..dff71ca
 +inline IndexedPaletteRoute indexedPaletteRoute(bool external, bool remap, bool cycling,
 +		bool puppet, bool castPaletteAvailable) {
 +	if (external)
-+		return kEmbeddedPalette;
++		return IndexedPaletteRoute::Embedded;
 +	if (!remap || cycling || puppet || !castPaletteAvailable)
-+		return kScorePalette;
-+	return kCastPalette;
++		return IndexedPaletteRoute::Score;
++	return IndexedPaletteRoute::Cast;
 +}
 +
 +} // namespace Director
