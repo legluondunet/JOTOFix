@@ -1,0 +1,48 @@
+diff --git a/engines/director/events.cpp b/engines/director/events.cpp
+index 81b0089..e83777d 100644
+--- a/engines/director/events.cpp
++++ b/engines/director/events.cpp
+@@ -605,7 +605,30 @@ bool Movie::processSysEvent(Common::Event &event) {
+ 		}
+ 		return result;
+ 
+-	case Common::EVENT_KEYDOWN:
++	case Common::EVENT_KEYDOWN: {
++		const uint16 widget = sc->getSpriteIDOfActiveWidget();
++		const bool directional = event.kbd.keycode == Common::KEYCODE_LEFT ||
++				event.kbd.keycode == Common::KEYCODE_RIGHT ||
++				event.kbd.keycode == Common::KEYCODE_UP ||
++				event.kbd.keycode == Common::KEYCODE_DOWN;
++		// Directional gameplay actions are not buffered: a held key may
++		// repeat as soon as the previous action is finished, but input
++		// arriving while Lingo cannot dispatch it is stale. Keep normal
++		// typing and editable widgets out of this experimental D4 policy.
++		if (directional && _vm->getVersion() >= 400 && _vm->getVersion() < 500 &&
++				(!ConfMan.hasKey("director_serialize_direction_keys") || ConfMan.getBool("director_serialize_direction_keys"))) {
++			const bool executing = _lingo->_executionDepth != 0 || !_lingo->_state->callstack.empty();
++			const bool inFlight = _lingo->_currentInputEvent.type != VOIDSYM;
++			const unsigned frozen = _window->frozenLingoStateCount();
++			const int queued = _inputEventQueue.size();
++			const bool busy = !widget && (executing || inFlight || frozen != 0 || queued != 0);
++			debug("Director direction action: movie=%s key=%d repeat=%d accepted=%d executing=%d inflight=%d frozen=%u queued=%d widget=%u",
++					_macName.c_str(), (int)event.kbd.keycode, (int)event.kbdRepeat,
++					(int)!busy, (int)executing, (int)inFlight, frozen, queued, (unsigned)widget);
++			// Do not change the Lingo key globals for a rejected press.
++			if (busy)
++				return true;
++		}
+ 		_vm->_keyCode = _vm->_KeyCodes.contains(event.kbd.keycode) ? _vm->_KeyCodes[event.kbd.keycode] : 0;
+ 		_vm->_key = event.kbd.ascii;
+ 		// While most non-letter keys don't affect "the keyPress", there
+@@ -643,9 +666,10 @@ bool Movie::processSysEvent(Common::Event &event) {
+ 		if (_timeOutKeyDown)
+ 			_lastTimeOut = _lastEventTime;
+ 
+-		result = processInputEvent(kEventKeyDown, sc->getSpriteIDOfActiveWidget());
++		result = processInputEvent(kEventKeyDown, widget);
+ 		g_director->loadSlowdownCooloff();
+ 		return result;
++	}
+ 
+ 	case Common::EVENT_KEYUP:
+ 		result = processInputEvent(kEventKeyUp, sc->getSpriteIDOfActiveWidget());

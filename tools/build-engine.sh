@@ -997,7 +997,8 @@ for patch_name in \
     0056-director-enclose-two-point-lingo-rectangles.patch \
     0057-jotofix-retro-cursor-for-all-ui-panels.patch \
     0058-jotofix-sdl3-controller-hotplug.patch \
-    0059-jotofix-isolate-legacy-compatibility-trials.patch; do
+    0059-jotofix-isolate-legacy-compatibility-trials.patch \
+    0060-director-discard-busy-directional-keydowns.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply

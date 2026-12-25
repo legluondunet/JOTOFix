@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 107: independent legacy loading palette and Stone 25 guard trials.
+  # Build 108: discard directional input while Lingo cannot dispatch it.
   push:
     branches: [ui/menu-appearance-options]
     paths: ['.github/workflows/build.yml']
