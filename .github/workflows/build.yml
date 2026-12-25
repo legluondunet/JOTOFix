@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 111: preserve explicit bitmap palettes and resolve local score defaults.
+  # Build 112: admit one user action during background Lingo processing.
   push:
     branches: [ui/menu-appearance-options]
     paths: ['.github/workflows/build.yml']

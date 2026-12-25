@@ -1,5 +1,5 @@
 diff --git a/engines/director/events.cpp b/engines/director/events.cpp
-index e83777d..feb02b0 100644
+index e83777d..437cc8b 100644
 --- a/engines/director/events.cpp
 +++ b/engines/director/events.cpp
 @@ -88,7 +88,7 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
@@ -75,17 +75,17 @@ index e83777d..feb02b0 100644
 +}
 +
 +bool Movie::inputActionReady(bool completesScoreWait) {
-+	// Match the Lingo dispatch preconditions. Never enqueue another user
-+	// action while one cannot be processed, regardless of its device.
-+	const bool dispatchUnavailable = _lingo->_executionDepth != 0 ||
-+			!_lingo->_state->callstack.empty() || _lingo->_currentInputEvent.type != VOIDSYM ||
-+			_window->frozenLingoStateCount() != 0 || _window->hasBlockingInputAction() ||
-+			!_inputEventQueue.empty();
-+	return canStartInputAction(dispatchUnavailable, _mouseGesture.hasAcceptedPress(), completesScoreWait);
++	// Dispatch readiness and admission are different: processInputEvent()
++	// still defers delivery while Lingo runs a background handler. Allow the
++	// first user action to enter that queue, but never a second one while an
++	// action is pending or one of its handlers is still executing/frozen.
++	_pendingInputActions.sync(_inputEventQueue.size());
++	return canStartInputAction(_window->hasBlockingInputAction(), _pendingInputActions.count(),
++			_mouseGesture.hasAcceptedPress(), completesScoreWait);
  }
  
  bool Movie::processSysEvent(Common::Event &event) {
-@@ -374,65 +383,32 @@ bool Movie::processSysEvent(Common::Event &event) {
+@@ -374,65 +383,37 @@ bool Movie::processSysEvent(Common::Event &event) {
  		warning("Movie::processSysEvent: request to access frame %d of %d", sc->getCurrentFrameNum(), sc->getFramesNum());
  		return false;
  	}
@@ -121,9 +121,14 @@ index e83777d..feb02b0 100644
 -						(int)legacyGuard, (int)heldTile, (int)busy, (int)accepted);
 -			debug("Director mouse action: movie=%s press=%d accepted=%d pending=%d handler=%d wait=%d",
 -					_macName.c_str(), (int)button, (int)accepted, pending, (int)dispatching, (int)sc->_waitForClick);
++			const bool held = _mouseGesture.hasAcceptedPress();
++			const bool suppressed = _mouseGesture.suppressed(button);
 +			const bool accepted = _mouseGesture.press(button, !inputActionReady(sc->_waitForClick));
-+			debug("Director input action: movie=%s source=pointer code=%d accepted=%d queued=%d frozen=%u wait=%d",
-+					_macName.c_str(), (int)button, (int)accepted, _inputEventQueue.size(),
++			debug("Director input action: movie=%s source=pointer code=%d accepted=%d queued=%d pending=%d handler=%d held=%d suppressed=%d executing=%d inflight=%d frozen=%u wait=%d",
++					_macName.c_str(), (int)button, (int)accepted, _inputEventQueue.size(), _pendingInputActions.count(),
++					(int)_window->hasBlockingInputAction(), (int)held, (int)suppressed,
++					(int)(_lingo->_executionDepth != 0 || !_lingo->_state->callstack.empty()),
++					(int)(_lingo->_currentInputEvent.type != VOIDSYM),
 +					(unsigned)_window->frozenLingoStateCount(), (int)sc->_waitForClick);
  			if (!accepted)
  				return true;
@@ -163,7 +168,7 @@ index e83777d..feb02b0 100644
  	}
  
  	uint16 spriteId = 0;
-@@ -607,27 +583,22 @@ bool Movie::processSysEvent(Common::Event &event) {
+@@ -607,27 +588,26 @@ bool Movie::processSysEvent(Common::Event &event) {
  
  	case Common::EVENT_KEYDOWN: {
  		const uint16 widget = sc->getSpriteIDOfActiveWidget();
@@ -199,15 +204,19 @@ index e83777d..feb02b0 100644
 +			// and cursor movement. Other keys use the same gate as clicks.
 +			const bool accepted = editable || inputActionReady();
 +			_keyActionEdges.press((int)event.kbd.keycode, event.kbdRepeat, accepted);
-+			debug("Director input action: movie=%s source=keyboard code=%d repeat=%d accepted=%d queued=%d frozen=%u editable=%d",
++			debug("Director input action: movie=%s source=keyboard code=%d repeat=%d accepted=%d queued=%d pending=%d handler=%d held=%d executing=%d inflight=%d frozen=%u editable=%d",
 +					_macName.c_str(), (int)event.kbd.keycode, (int)event.kbdRepeat, (int)accepted,
-+					_inputEventQueue.size(), (unsigned)_window->frozenLingoStateCount(), (int)editable);
++					_inputEventQueue.size(), _pendingInputActions.count(), (int)_window->hasBlockingInputAction(),
++					(int)_mouseGesture.hasAcceptedPress(),
++					(int)(_lingo->_executionDepth != 0 || !_lingo->_state->callstack.empty()),
++					(int)(_lingo->_currentInputEvent.type != VOIDSYM),
++					(unsigned)_window->frozenLingoStateCount(), (int)editable);
 +			if (!accepted)
 +				return true; // do not overwrite the executing action's key globals
  		}
  		_vm->_keyCode = _vm->_KeyCodes.contains(event.kbd.keycode) ? _vm->_KeyCodes[event.kbd.keycode] : 0;
  		_vm->_key = event.kbd.ascii;
-@@ -651,10 +622,7 @@ bool Movie::processSysEvent(Common::Event &event) {
+@@ -651,10 +631,7 @@ bool Movie::processSysEvent(Common::Event &event) {
  		}
  		_vm->_keyFlags = event.kbd.flags;
  
@@ -219,7 +228,7 @@ index e83777d..feb02b0 100644
  			// modifier keys don't trigger a KEYDOWN event
  			return true;
  		}
-@@ -672,6 +640,10 @@ bool Movie::processSysEvent(Common::Event &event) {
+@@ -672,6 +649,10 @@ bool Movie::processSysEvent(Common::Event &event) {
  	}
  
  	case Common::EVENT_KEYUP:
@@ -232,10 +241,10 @@ index e83777d..feb02b0 100644
  		return result;
 diff --git a/engines/director/input-action.h b/engines/director/input-action.h
 new file mode 100644
-index 0000000..b3bd39c
+index 0000000..b18d94b
 --- /dev/null
 +++ b/engines/director/input-action.h
-@@ -0,0 +1,48 @@
+@@ -0,0 +1,66 @@
 +/* ScummVM - Graphic Adventure Engine
 + * This program is free software: you can redistribute it and/or modify
 + * it under the terms of the GNU General Public License as published by
@@ -247,12 +256,30 @@ index 0000000..b3bd39c
 +
 +namespace Director {
 +
-+// One admission policy for physical presses and synthesized controller input.
-+// A Score tempo waiting for a click is an explicit continuation, not a new
-+// script action, but it still cannot take ownership of an existing drag.
-+inline bool canStartInputAction(bool dispatchUnavailable, bool pointerHeld, bool completesScoreWait) {
-+	return !pointerHeld && (completesScoreWait || !dispatchUnavailable);
++// A background/idle/frame script is not itself a player action. The normal
++// Lingo dispatch guard still prevents reentry into such a script, but one
++// input action may wait for its completion. Never accumulate a backlog of
++// user actions. A Score tempo waiting for a click is an explicit continuation.
++inline bool canStartInputAction(bool activeAction, int pendingActionHandlers,
++		bool pointerHeld, bool completesScoreWait) {
++	return !pointerHeld && (completesScoreWait || (!activeAction && pendingActionHandlers == 0));
 +}
++
++// The Lingo queue contains one entry per handler, not one per physical edge.
++// Count only input-action handlers, including the accepted paired releases.
++class PendingInputActions {
++public:
++	void sync(int queueSize) {
++		if (_count > queueSize)
++			_count = queueSize;
++	}
++	void queued(int count) { if (count > 0) _count += count; }
++	void popped() { if (_count > 0) --_count; }
++	int count() const { return _count; }
++
++private:
++	int _count = 0;
++};
 +
 +// Accepted keys always retain their release, even if an auto-repeat was
 +// rejected halfway through holding the key. An initially rejected key may
@@ -285,10 +312,10 @@ index 0000000..b3bd39c
 +} // namespace Director
 +#endif
 diff --git a/engines/director/lingo/lingo-events.cpp b/engines/director/lingo/lingo-events.cpp
-index 5559149..a436435 100644
+index 5559149..be4e8dc 100644
 --- a/engines/director/lingo/lingo-events.cpp
 +++ b/engines/director/lingo/lingo-events.cpp
-@@ -759,17 +759,14 @@ void Movie::queueEvent(Common::Queue<LingoEvent> &queue, LEvent event, int targe
+@@ -759,17 +759,18 @@ void Movie::queueEvent(Common::Queue<LingoEvent> &queue, LEvent event, int targe
  	}
  }
  
@@ -301,15 +328,18 @@ index 5559149..a436435 100644
  }
  
  void Movie::queueInputEvent(LEvent event, int targetId, Common::Point pos) {
--	const int oldCount = _inputEventQueue.size();
+ 	const int oldCount = _inputEventQueue.size();
 -	_mouseGesture.sync(oldCount);
++	_pendingInputActions.sync(oldCount);
  	queueEvent(_inputEventQueue, event, targetId, pos);
 -	if (isMouseButtonEvent(event))
 -		_mouseGesture.queued(_inputEventQueue.size() - oldCount);
++	if (isInputActionEvent(event))
++		_pendingInputActions.queued(_inputEventQueue.size() - oldCount);
  }
  
  
-@@ -875,9 +872,7 @@ void Lingo::processEvents(Common::Queue<LingoEvent> &queue, bool isInputEvent) {
+@@ -875,9 +876,9 @@ void Lingo::processEvents(Common::Queue<LingoEvent> &queue, bool isInputEvent) {
  
  	while (!queue.empty()) {
  		LingoEvent el = queue.pop();
@@ -317,10 +347,12 @@ index 5559149..a436435 100644
 -		if (mouseInput)
 -			movie->_mouseGesture.popped();
 +		const bool inputAction = isInputEvent && isInputActionEvent(el.event);
++		if (inputAction)
++			movie->_pendingInputActions.popped();
  
  		if (sc->_playState == kPlayStopped && el.event != kEventStopMovie)
  			continue;
-@@ -920,7 +915,7 @@ void Lingo::processEvents(Common::Queue<LingoEvent> &queue, bool isInputEvent) {
+@@ -920,7 +921,7 @@ void Lingo::processEvents(Common::Queue<LingoEvent> &queue, bool isInputEvent) {
  					_eventHandlerTypes[el.event], el.eventId, eventHandlerSourceType2str(el.eventHandlerSourceType),
  					el.channelId, el.scriptId.asString().c_str(), el.mousePos.x, el.mousePos.y);
  		bool completed = processEvent(el.event, el.scriptType, el.scriptId, el.channelId, el.scriptInstance,
@@ -329,7 +361,7 @@ index 5559149..a436435 100644
  		if (traceStone && completed) {
  			Channel *tile = sc->getChannelById(el.channelId);
  			Channel *proxy = sc->getChannelById(45);
-@@ -957,7 +952,7 @@ void Lingo::processEvents(Common::Queue<LingoEvent> &queue, bool isInputEvent) {
+@@ -957,7 +958,7 @@ void Lingo::processEvents(Common::Queue<LingoEvent> &queue, bool isInputEvent) {
  	}
  }
  
@@ -338,7 +370,7 @@ index 5559149..a436435 100644
  	if (!_eventHandlerTypes.contains(event))
  		error("processEvent: Unknown event %d", event);
  
-@@ -1007,8 +1002,8 @@ bool Lingo::processEvent(LEvent event, ScriptType st, CastMemberID scriptId, int
+@@ -1007,8 +1008,8 @@ bool Lingo::processEvent(LEvent event, ScriptType st, CastMemberID scriptId, int
  
  		const uint previousDepth = state->callstack.size();
  		LC::call(script->_eventHandlers[event], nargs, false);
@@ -402,7 +434,7 @@ index edf58cb..691bfc7 100644
  
  } // namespace Director
 diff --git a/engines/director/movie.h b/engines/director/movie.h
-index ea71fa1..2ac21a2 100644
+index ea71fa1..dbc515d 100644
 --- a/engines/director/movie.h
 +++ b/engines/director/movie.h
 @@ -22,6 +22,8 @@
@@ -424,7 +456,7 @@ index ea71fa1..2ac21a2 100644
  	void broadcastEvent(LEvent event);
  
  	// lingo/lingo-events.cpp
-@@ -163,10 +166,8 @@ public:
+@@ -163,10 +166,9 @@ public:
  	Common::Platform _platform;
  	Common::Rect _movieRect;
  	uint16 _lastClickedSpriteId;
@@ -432,6 +464,7 @@ index ea71fa1..2ac21a2 100644
 -	// drag channel at a time; track the accepted button across callbacks.
 -	uint8 _jotoStonePressButton = 0;
  	MouseGesture _mouseGesture;
++	PendingInputActions _pendingInputActions;
 +	KeyActionEdges<Common::KEYCODE_LAST> _keyActionEdges;
  	uint16 _currentHoveredSpriteId;
  	uint _currentSpriteNum;
