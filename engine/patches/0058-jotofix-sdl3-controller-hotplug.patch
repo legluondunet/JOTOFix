@@ -1,0 +1,156 @@
+diff --git a/backends/events/sdl/sdl-events.h b/backends/events/sdl/sdl-events.h
+index 7e96e47..e5787fc 100644
+--- a/backends/events/sdl/sdl-events.h
++++ b/backends/events/sdl/sdl-events.h
+@@ -76,6 +76,8 @@ protected:
+ #if SDL_VERSION_ATLEAST(3, 0, 0)
+ 	/** Game controller */
+ 	SDL_Gamepad *_controller;
++	// SDL3 instance IDs are not enumeration indices and change on reconnect.
++	SDL_JoystickID _activeJoystickId = 0;
+ #elif SDL_VERSION_ATLEAST(2, 0, 0)
+ 	/** Game controller */
+ 	SDL_GameController *_controller;
+diff --git a/backends/events/sdl/sdl3-events.cpp b/backends/events/sdl/sdl3-events.cpp
+index 41a4f16..ac4861f 100644
+--- a/backends/events/sdl/sdl3-events.cpp
++++ b/backends/events/sdl/sdl3-events.cpp
+@@ -825,13 +825,13 @@ bool SdlEventSource::dispatchSDLEvent(SDL_Event &ev, Common::Event &event) {
+ 	if (_joystick) {
+ 		switch (ev.type) {
+ 		case SDL_EVENT_JOYSTICK_BUTTON_DOWN:
+-			return handleJoyButtonDown(ev, event);
++			return ev.jbutton.which == _activeJoystickId && handleJoyButtonDown(ev, event);
+ 		case SDL_EVENT_JOYSTICK_BUTTON_UP:
+-			return handleJoyButtonUp(ev, event);
++			return ev.jbutton.which == _activeJoystickId && handleJoyButtonUp(ev, event);
+ 		case SDL_EVENT_JOYSTICK_AXIS_MOTION:
+-			return handleJoyAxisMotion(ev, event);
++			return ev.jaxis.which == _activeJoystickId && handleJoyAxisMotion(ev, event);
+ 		case SDL_EVENT_JOYSTICK_HAT_MOTION:
+-			return handleJoyHatMotion(ev, event);
++			return ev.jhat.which == _activeJoystickId && handleJoyHatMotion(ev, event);
+ 		default:
+ 			break;
+ 		}
+@@ -840,11 +840,11 @@ bool SdlEventSource::dispatchSDLEvent(SDL_Event &ev, Common::Event &event) {
+ 	if (_controller) {
+ 		switch (ev.type) {
+ 		case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+-			return handleControllerButton(ev, event, false);
++			return ev.gbutton.which == _activeJoystickId && handleControllerButton(ev, event, false);
+ 		case SDL_EVENT_GAMEPAD_BUTTON_UP:
+-			return handleControllerButton(ev, event, true);
++			return ev.gbutton.which == _activeJoystickId && handleControllerButton(ev, event, true);
+ 		case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+-			return handleControllerAxisMotion(ev, event);
++			return ev.gaxis.which == _activeJoystickId && handleControllerAxisMotion(ev, event);
+ 		default:
+ 			break;
+ 		}
+@@ -920,21 +920,36 @@ bool SdlEventSource::handleKeyUp(SDL_Event &ev, Common::Event &event) {
+ }
+ 
+ void SdlEventSource::openJoystick(int joystickIndex) {
++	if (joystickIndex < 0 || _activeJoystickId)
++		return;
++
+ 	int numJoysticks = 0;
+ 	auto joystickIds = SDL_GetJoysticks(&numJoysticks);
+ 	if (!joystickIds) {
+ 		warning("Failed to get connected joysticks: %s", SDL_GetError());
+ 	} else if (numJoysticks > joystickIndex) {
+-		auto joystickId = joystickIds[joystickIndex];
++		const SDL_JoystickID joystickId = joystickIds[joystickIndex];
+ 		if (SDL_IsGamepad(joystickId)) {
+ 			_controller = SDL_OpenGamepad(joystickId);
+-			debug("Using game controller: %s", SDL_GetGamepadName(_controller));
++			if (_controller) {
++				_activeJoystickId = joystickId;
++				debug("Using game controller: %s (SDL id=%u, index=%d)",
++					SDL_GetGamepadName(_controller), (unsigned)joystickId, joystickIndex);
++			}
+ 		} else {
+ 			_joystick = SDL_OpenJoystick(joystickId);
+-			debug("Using joystick: %s", SDL_GetJoystickName(_joystick));
++			if (_joystick) {
++				_activeJoystickId = joystickId;
++				debug("Using joystick: %s (SDL id=%u, index=%d)",
++					SDL_GetJoystickName(_joystick), (unsigned)joystickId, joystickIndex);
++			}
+ 		}
++		if (!_activeJoystickId)
++			warning("JOTOFix controller: failed to open SDL id=%u: %s",
++				(unsigned)joystickId, SDL_GetError());
+ 	} else {
+-		debug(5, "Invalid joystick: %d", joystickIndex);
++		debug("JOTOFix controller: waiting for joystick index=%d (connected=%d)",
++			joystickIndex, numJoysticks);
+ 	}
+ 	SDL_free(joystickIds);
+ }
+@@ -948,47 +963,40 @@ void SdlEventSource::closeJoystick() {
+ 		SDL_CloseJoystick(_joystick);
+ 		_joystick = nullptr;
+ 	}
++	_activeJoystickId = 0;
++	_lastHatPosition = SDL_HAT_CENTERED;
+ }
+ 
+ bool SdlEventSource::handleJoystickAdded(const SDL_JoyDeviceEvent &device, Common::Event &event) {
+-	debug(5, "SdlEventSource: Received joystick added event for index '%d'", device.which);
++	debug("JOTOFix controller: added SDL id=%u", (unsigned)device.which);
+ 
+-	int joystick_num = ConfMan.getInt("joystick_num");
+-	if (joystick_num != static_cast<int>(device.which)) {
++	// SDL3 delivers an instance ID here, not a zero-based list index.
++	// Keep the current device until removal. If there is no active device,
++	// resolve the configured index against the new enumeration.
++	const int joystick_num = ConfMan.getInt("joystick_num");
++	if (joystick_num < 0 || _activeJoystickId)
+ 		return false;
+-	}
+ 
+-	debug(5, "SdlEventSource: Newly added joystick with index '%d' matches 'joysticky_num', trying to use it", device.which);
+-
+-	closeJoystick();
+ 	openJoystick(joystick_num);
++	if (!_activeJoystickId)
++		return false;
+ 
+ 	event.type = Common::EVENT_INPUT_CHANGED;
+ 	return true;
+ }
+ 
+ bool SdlEventSource::handleJoystickRemoved(const SDL_JoyDeviceEvent &device, Common::Event &event) {
+-	debug(5, "SdlEventSource: Received joystick removed event for instance id '%d'", device.which);
+-
+-	SDL_Joystick *joystick;
+-	if (_controller) {
+-		joystick = SDL_GetGamepadJoystick(_controller);
+-	} else {
+-		joystick = _joystick;
+-	}
+-
+-	if (!joystick) {
++	debug("JOTOFix controller: removed SDL id=%u", (unsigned)device.which);
++	if (!_activeJoystickId || _activeJoystickId != device.which)
+ 		return false;
+-	}
+-
+-	if (SDL_GetJoystickID(joystick) != device.which) {
+-		return false;
+-	}
+-
+-	debug(5, "SdlEventSource: Newly removed joystick with instance id '%d' matches currently used joystick, closing current joystick", device.which);
+ 
+ 	closeJoystick();
++	// If another device is already available, use the configured slot.
++	// Otherwise the next SDL_EVENT_JOYSTICK_ADDED will reopen it.
++	openJoystick(ConfMan.getInt("joystick_num"));
+ 
++	// Notify the keymapper and JOTOFix's controller/menu state even if a
++	// replacement was opened immediately.
+ 	event.type = Common::EVENT_INPUT_CHANGED;
+ 	return true;
+ }
