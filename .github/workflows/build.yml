@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 127: trial Director 4 constraint release on cast type changes; preserve same-type constraints.
+  # Build 128: clean validated menu/constraint fixes; trial generic cast reload initialization and bitmap copy flags.
   push:
     branches: [ui/menu-appearance-options]
     paths: ['.github/workflows/build.yml']
