@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 118: preserve recursive score frame self-jumps and trace short scores.
+  # Build 119: lock fixed JOTOFix movie layers and diagnose D4 pointer dispatch.
   push:
     branches: [ui/menu-appearance-options]
     paths: ['.github/workflows/build.yml']

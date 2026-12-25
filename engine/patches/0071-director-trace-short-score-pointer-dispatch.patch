@@ -1,0 +1,80 @@
+diff --git a/engines/director/lingo/lingo-events.cpp b/engines/director/lingo/lingo-events.cpp
+index b204038..e81d24f 100644
+--- a/engines/director/lingo/lingo-events.cpp
++++ b/engines/director/lingo/lingo-events.cpp
+@@ -834,6 +834,38 @@ void Movie::queueInputEvent(LEvent event, int targetId, Common::Point pos, bool
+ 
+ 
+ bool Movie::processInputEvent(LEvent event, int targetId, Common::Point pos, bool pairedRelease) {
++	// Temporary bounded diagnostics for compact D4 scores. Distinguish input
++	// admission, coordinate conversion, matte hit-testing and event dispatch.
++	if (_vm->getVersion() >= 400 && _vm->getVersion() < 500 && _score->getFramesNum() <= 16 &&
++			(event == kEventMouseUp || event == kEventRightMouseUp) && _shortScoreReleaseTraceCount <= 40) {
++		++_shortScoreReleaseTraceCount;
++		if (_shortScoreReleaseTraceCount <= 40) {
++			const Common::Rect outer = _window->getMacWindow()->getDimensions();
++			const Common::Rect inner = _window->getMacWindow()->getInnerDimensions();
++			const Common::Point content = pos - Common::Point(inner.left - outer.left, inner.top - outer.top);
++			const Common::Point live = _window->getMousePos();
++			const uint16 hit = _score->getMouseSpriteIDFromPos(pos);
++			debug("Director pointer: movie=%s frame=%u pos=%d,%d content=%d,%d live=%d,%d outer=%d,%d,%d,%d inner=%d,%d,%d,%d hit=%u content_hit=%u top=%u queued=%u frozen=%u paired=%d",
++					_macName.c_str(), (unsigned)_score->getCurrentFrameNum(), pos.x, pos.y, content.x, content.y, live.x, live.y,
++					outer.left, outer.top, outer.right, outer.bottom, inner.left, inner.top, inner.right, inner.bottom,
++					(unsigned)hit, (unsigned)_score->getMouseSpriteIDFromPos(content), (unsigned)_score->getSpriteIDFromPos(pos),
++					(unsigned)_inputEventQueue.size(), (unsigned)_window->frozenLingoStateCount(), pairedRelease);
++			unsigned candidates = 0;
++			for (int i = (int)_score->_channels.size() - 1; i > 0 && candidates < 6; --i) {
++				Channel *ch = _score->_channels[i];
++				if (!ch || !ch->_sprite || !ch->_sprite->respondsToMouse())
++					continue;
++				const Common::Rect bbox = ch->getBbox();
++				if (!bbox.contains(pos) && !bbox.contains(content))
++					continue;
++				++candidates;
++				debug("Director pointer candidate: movie=%s channel=%d cast=%s script=%s visible=%d ink=%d bounds=%d,%d,%d,%d collision=%d content_collision=%d",
++						_macName.c_str(), i, ch->_sprite->_castId.asString().c_str(), ch->_sprite->_scriptId.asString().c_str(),
++						ch->_visible, (int)ch->_sprite->_ink, bbox.left, bbox.top, bbox.right, bbox.bottom,
++						(int)ch->isMouseIn(pos), (int)ch->isMouseIn(content));
++			}
++		}
++	}
+ 	// Route a mouse event on a movie cast member into its linked movie so that
+ 	// movie's own scripts (mouseUp, the clickOn) handle it.
+ 	if (event >= kEventMouseUp && event <= kEventMouseWithin) {
+@@ -943,7 +975,14 @@ void Lingo::processEvents(Common::Queue<LingoEvent> &queue, bool isInputEvent) {
+ 			continue;
+ 
+ 		// fetch the sprite ID, script ID to call, etc if not present.
++		const bool traceRelease = isInputEvent && movie->_shortScoreReleaseTraceCount > 0 &&
++				movie->_shortScoreReleaseTraceCount <= 40 &&
++				(el.event == kEventMouseUp || el.event == kEventRightMouseUp);
+ 		movie->resolveScriptEvent(el);
++		if (traceRelease)
++			debug("Director pointer dispatch: movie=%s id=%d source=%s channel=%d script_type=%s script=%s pass=%d",
++					movie->getMacName().c_str(), el.eventId, eventHandlerSourceType2str(el.eventHandlerSourceType),
++					el.channelId, scriptType2str(el.scriptType), el.scriptId.asString().c_str(), _passEvent);
+ 
+ 		// if this is the first event in the handler chain,
+ 		// ignore _passEvent for the first time
+@@ -981,6 +1020,9 @@ void Lingo::processEvents(Common::Queue<LingoEvent> &queue, bool isInputEvent) {
+ 					el.channelId, el.scriptId.asString().c_str(), el.mousePos.x, el.mousePos.y);
+ 		bool completed = processEvent(el.event, el.scriptType, el.scriptId, el.channelId, el.scriptInstance,
+ 				inputAction && movie->usesSerializedInputActions());
++		if (traceRelease)
++			debug("Director pointer handler: movie=%s id=%d channel=%d script=%s completed=%d",
++					movie->getMacName().c_str(), el.eventId, el.channelId, el.scriptId.asString().c_str(), completed);
+ 		if (traceStone && completed) {
+ 			Channel *tile = sc->getChannelById(el.channelId);
+ 			Channel *proxy = sc->getChannelById(45);
+diff --git a/engines/director/movie.h b/engines/director/movie.h
+index 7c74cc2..f43aeac 100644
+--- a/engines/director/movie.h
++++ b/engines/director/movie.h
+@@ -172,6 +172,7 @@ public:
+ 	Common::Platform _platform;
+ 	Common::Rect _movieRect;
+ 	uint16 _lastClickedSpriteId;
++	uint8 _shortScoreReleaseTraceCount = 0;
+ 	MouseGesture _mouseGesture;
+ 	D4DragRelease _d4DragRelease;
+ 	int _d4PairedReleaseEventId = -1;
