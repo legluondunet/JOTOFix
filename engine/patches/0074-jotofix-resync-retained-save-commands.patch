@@ -1,0 +1,150 @@
+diff --git a/engines/director/events.cpp b/engines/director/events.cpp
+index ade585f..539ce9c 100644
+--- a/engines/director/events.cpp
++++ b/engines/director/events.cpp
+@@ -121,9 +121,12 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
+ 		if (!skipWindowManager && Common::String(getGameId()) == "jewels1") {
+ 			if (Graphics::MacMenu *menu = _wm->getJotoMenuFor(menuOwner)) {
+ 				const JotoSavePolicy::PuzzleState state = JotoSavePolicy::puzzleState();
+-				const bool blocked = JotoSavePolicy::saveBlocked(state);
+-				if (menu->setJotoSaveBlocked(blocked))
+-					debug("JOTOFix save menu: puzzle_state=%d blocked=%d", (int)state, (int)blocked);
++				const bool retained = _wm->hasJotoRetainedMenu(menuOwner);
++				const bool busy = retained && JotoSavePolicy::saveOperationActive(_stage);
++				const bool blocked = JotoSavePolicy::saveBlocked(state) || busy;
++				if (menu->setJotoSaveBlocked(blocked, retained))
++					debug("JOTOFix save menu: puzzle_state=%d blocked=%d retained=%d save_busy=%d",
++							(int)state, (int)blocked, (int)retained, (int)busy);
+ 				const int volume = _stage->getSoundManager()->getChannelVolume(1) / 32;
+ 				const int shaman = jotoMenuGlobal("quicktimeFreeZone");
+ 				const int oracleText = jotoMenuGlobal("showText");
+diff --git a/engines/director/joto-save-policy.h b/engines/director/joto-save-policy.h
+index c6e0a74..8a780a3 100644
+--- a/engines/director/joto-save-policy.h
++++ b/engines/director/joto-save-policy.h
+@@ -4,6 +4,7 @@
+ 
+ #include "director/lingo/lingo.h"
+ #include "director/lingo/lingo-object.h"
++#include "director/window.h"
+ 
+ namespace Director {
+ namespace JotoSavePolicy {
+@@ -30,6 +31,30 @@ inline PuzzleState puzzleState() {
+ // Do not expose a retained Save command before the game's status exists.
+ inline bool saveBlocked(PuzzleState state) { return state != Inactive; }
+ 
++// A retained menu must not re-enable Save while a save/restore handler is
++// still executing. Once the operation unwinds, the original puzzle state
++// is authoritative again (including after a cancelled file dialog).
++inline bool hasSaveOperation(const LingoState *state) {
++	if (!state)
++		return false;
++	for (const CFrame *frame : state->callstack) {
++		if (!frame || !frame->sp.name)
++			continue;
++		const Common::String &name = *frame->sp.name;
++		if (name.equalsIgnoreCase("openGame") || name.equalsIgnoreCase("saveGame") ||
++				name.equalsIgnoreCase("saveGameAs") || name.equalsIgnoreCase("saveAsGame") ||
++				name.equalsIgnoreCase("saveToFile"))
++			return true;
++	}
++	return false;
++}
++
++inline bool saveOperationActive(Window *stage) {
++	return (g_lingo && hasSaveOperation(g_lingo->_state)) ||
++			(stage && (hasSaveOperation(stage->getLingoState()) ||
++				hasSaveOperation(stage->getLastFrozenLingoState())));
++}
++
+ // Identify event scripts, not localized labels or dynamically allocated IDs.
+ inline bool isSaveCommand(const Common::String &command) {
+ 	return command.equalsIgnoreCase("saveGame()") || command.equalsIgnoreCase("saveGameAs()") ||
+diff --git a/graphics/joto-save-menu-state.h b/graphics/joto-save-menu-state.h
+new file mode 100644
+index 0000000..9806e71
+--- /dev/null
++++ b/graphics/joto-save-menu-state.h
+@@ -0,0 +1,24 @@
++/* JOTOFix retained menu availability. GPL-3.0-or-later. */
++#ifndef GRAPHICS_JOTO_SAVE_MENU_STATE_H
++#define GRAPHICS_JOTO_SAVE_MENU_STATE_H
++
++namespace Joto {
++
++// A retained menu can be opened without rerunning the original drawMenu.
++// Clearing just our policy flag would leave a previously disabled native
++// Save action greyed out. Refresh that native flag only for marked save
++// commands in the retained menu, and only when saving is permitted.
++inline bool syncRetainedSaveAvailability(bool saveAction, bool blocked, bool retained,
++		bool &enabled, bool &saveBlocked) {
++	const bool next = saveAction && blocked;
++	bool changed = saveBlocked != next;
++	saveBlocked = next;
++	if (saveAction && retained && !blocked && !enabled) {
++		enabled = true;
++		changed = true;
++	}
++	return changed;
++}
++
++} // namespace Joto
++#endif
+diff --git a/graphics/macgui/macmenu.cpp b/graphics/macgui/macmenu.cpp
+index 1c22fbe..1dabeec 100644
+--- a/graphics/macgui/macmenu.cpp
++++ b/graphics/macgui/macmenu.cpp
+@@ -35,6 +35,7 @@
+ #include "graphics/macgui/macwindow.h"
+ #include "graphics/macgui/macmenu.h"
+ #include "graphics/joto-stick.h"
++#include "graphics/joto-save-menu-state.h"
+ #include "graphics/cursorman.h"
+ 
+ #define SCROLL_DELAY 100000
+@@ -780,17 +781,15 @@ bool MacMenu::syncJotoCheckMarks(int volume, int shaman, int oracleText, int fas
+ 	return changed;
+ }
+ 
+-bool MacMenu::setJotoSaveBlocked(bool blocked) {
++bool MacMenu::setJotoSaveBlocked(bool blocked, bool retained) {
+ 	bool changed = false;
+ 	for (MacMenuItem *top : _items) {
+ 		if (!top || !top->submenu)
+ 			continue;
+ 		for (MacMenuItem *item : top->submenu->items) {
+-			const bool next = blocked && isJotoSaveAction(item->action);
+-			if (item->jotoSaveBlocked != next) {
+-				item->jotoSaveBlocked = next;
++			if (Joto::syncRetainedSaveAvailability(isJotoSaveAction(item->action), blocked,
++					retained, item->enabled, item->jotoSaveBlocked))
+ 				changed = true;
+-			}
+ 		}
+ 	}
+ 	if (changed) {
+diff --git a/graphics/macgui/macmenu.h b/graphics/macgui/macmenu.h
+index 14db7ae..03aeb77 100644
+--- a/graphics/macgui/macmenu.h
++++ b/graphics/macgui/macmenu.h
+@@ -73,8 +73,8 @@ struct MacMenuItem {
+ 	char shortcut;
+ 	int shortcutPos;
+ 	bool enabled;
+-	// Independent of the native enabled flag, so Lingo's own menu state is
+-	// never overwritten while a retained menu is shown.
++	// Independent of the native enabled flag. The cached save actions can
++	// be resynchronized from the owning game's original state when retained.
+ 	bool jotoSaveBlocked = false;
+ 	bool checked;
+ 	int checkSymbol;
+@@ -124,7 +124,7 @@ public:
+ 	void setUTF8Text(bool enabled) { _utf8Text = enabled; _dimensionsDirty = true; _contentIsDirty = true; }
+ 	void markJotoSaveAction(int action) { _jotoSaveActions.push_back(action); }
+ 	bool isJotoSaveAction(int action) const;
+-	bool setJotoSaveBlocked(bool blocked);
++	bool setJotoSaveBlocked(bool blocked, bool retained = false);
+ 	// Bind checkmarks to original event scripts, independent of language or style.
+ 	void markJotoCheckAction(int action, const Common::String &command);
+ 	bool syncJotoCheckMarks(int volume, int shaman, int oracleText, int fastCursor, int difficulty, int music);

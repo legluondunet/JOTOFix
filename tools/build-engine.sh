@@ -1011,7 +1011,8 @@ for patch_name in \
     0070-jotofix-lock-game-layer-windows.patch \
     0071-director-trace-short-score-pointer-dispatch.patch \
     0072-director-discard-expired-queued-key-repeats.patch \
-    0073-director-restore-native-input-admission.patch; do
+    0073-director-restore-native-input-admission.patch \
+    0074-jotofix-resync-retained-save-commands.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply

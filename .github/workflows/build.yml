@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 121: restore native Director input queue; retain release routing and compatibility fixes.
+  # Build 122: resync retained Save and Save As after restore and puzzle exit.
   push:
     branches: [ui/menu-appearance-options]
     paths: ['.github/workflows/build.yml']
