@@ -1018,7 +1018,8 @@ for patch_name in \
     0080-director-release-constraint-on-cast-type-change.patch \
     0081-jotofix-route-hidden-menu-shortcuts-to-lingo.patch \
     0082-director-initialize-new-cast-reload-state.patch \
-    0083-director-preserve-bitmap-copy-flags.patch; do
+    0083-director-preserve-bitmap-copy-flags.patch \
+    0085-director-trial-remove-puzzle-specific-drag.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply
