@@ -35,5 +35,41 @@ int main() {
 	gesture.press(G::kLeft);
 	gesture.release(G::kLeft);
 	assert(!gesture.owns(G::kLeft));
-	puts("Director pointer release routing: all state tests passed");
+	// Regression: a second physical release on a paired sprite after
+	// a completed drag has no script press to consume.
+	G scripts;
+	scripts.press(G::kLeft);
+	assert(scripts.release(G::kLeft));
+	assert(!scripts.release(G::kLeft));
+	assert(Director::skipUnpairedD4SpriteRelease(true, true, true));
+	assert(!Director::skipUnpairedD4SpriteRelease(false, true, true));
+	assert(!Director::skipUnpairedD4SpriteRelease(true, false, true));
+	assert(!Director::skipUnpairedD4SpriteRelease(true, true, false));
+	// A Score wait can consume the physical down before queueing it.
+	gesture.press(G::kLeft);
+	assert(gesture.release(G::kLeft));
+	assert(!scripts.release(G::kLeft));
+	// Different physical buttons remain independent, including when
+	// mapped to the same logical D4 mouse event or queued while busy.
+	scripts.press(G::kRight);
+	const bool orphanLeft = !scripts.release(G::kLeft);
+	scripts.press(G::kLeft);
+	const bool pairedRight = scripts.release(G::kRight);
+	const bool pairedLeft = scripts.release(G::kLeft);
+	assert(orphanLeft && pairedRight && pairedLeft);
+	assert(Director::skipUnpairedD4SpriteRelease(orphanLeft, true, true));
+	assert(!Director::skipUnpairedD4SpriteRelease(!pairedLeft, true, true));
+	// Modal consumption cancels only the corresponding press owner.
+	scripts.press(G::kLeft);
+	scripts.press(G::kRight);
+	scripts.reconcile(false, true);
+	assert(!scripts.release(G::kLeft));
+	assert(scripts.release(G::kRight));
+	for (int i = 0; i < 1000; ++i) {
+		scripts.press(G::kLeft);
+		scripts.press(G::kRight);
+		assert(scripts.release(G::kLeft));
+		assert(scripts.release(G::kRight));
+	}
+	puts("Director pointer release routing and script pairing: all state tests passed");
 }

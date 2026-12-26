@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 130: retry the same drag trial using the exact pinned-source patch context.
+  # Build 131: generic Director 4 script press/release pairing after the drag-removal trial.
   push:
     branches: [ui/menu-appearance-options]
     paths: ['.github/workflows/build.yml']
