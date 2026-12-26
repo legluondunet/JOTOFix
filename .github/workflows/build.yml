@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Build 129: test generic Director 4 drag handling without the puzzle-specific override.
+  # Build 130: retry the same drag trial using the exact pinned-source patch context.
   push:
     branches: [ui/menu-appearance-options]
     paths: ['.github/workflows/build.yml']
