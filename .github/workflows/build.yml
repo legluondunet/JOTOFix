@@ -1,6 +1,10 @@
 name: Build JOTOFix
 
 on:
+  # Integration build 132: Windows-only validation of the consolidated branch.
+  push:
+    branches: [integration/native-input-main]
+    paths: ['.github/workflows/build.yml']
   workflow_dispatch:
     inputs:
       platform:
@@ -189,7 +193,7 @@ jobs:
           retention-days: 1
           compression-level: 9
   windows:
-    if: inputs.platform == 'windows' || inputs.platform == 'both'
+    if: github.event_name == 'push' || inputs.platform == 'windows' || inputs.platform == 'both'
     name: Windows x64 (SDL3 static dependencies)
     runs-on: windows-latest
     timeout-minutes: 60
@@ -198,6 +202,7 @@ jobs:
       JOTOFIX_INTEGRATED: 1
       JOTOFIX_WINDOWS_STATIC: 1
       JOTOFIX_TRIM_WIN_RESOURCES: 1
+      JOTOFIX_TRIM_RUNTIME_FONTS: 1
       JOTOFIX_GC_SECTIONS: 1
       JOTOFIX_OPTIMIZE_SIZE: 1
       JOTOFIX_DISABLE_IMGUI: 1
