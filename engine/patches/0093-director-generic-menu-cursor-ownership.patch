@@ -1,0 +1,402 @@
+diff --git a/engines/director/lingo/lingo-builtins.cpp b/engines/director/lingo/lingo-builtins.cpp
+index d2bfa19..34b5f95 100644
+--- a/engines/director/lingo/lingo-builtins.cpp
++++ b/engines/director/lingo/lingo-builtins.cpp
+@@ -2929,6 +2929,10 @@ void LB::b_installMenu(int nargs) {
+ 	// Lingo installMenu requests a visible menubar, not just a modal menu
+ 	// that can be activated by the mouse. Apply this also in fullscreen.
+ 	menu->setDrawInFullscreen(true);
++	// A Lingo-installed interface owns its arrow independently of the
++	// specific game's menu appearance. Other MacGUI clients opt in separately.
++	menu->setMenuCursorStyle(g_director->getPlatform() == Common::kPlatformWindows ?
++			Graphics::MenuCursorStyle::DefaultArrow : Graphics::MenuCursorStyle::Macintosh);
+ 	menu->setUTF8Text(utf8Menu);
+ 	const bool jotoMenu = Common::String(g_director->getGameId()) == "jewels1";
+ 	if (jotoMenu)
+diff --git a/engines/director/score.cpp b/engines/director/score.cpp
+index 947e735..418620d 100644
+--- a/engines/director/score.cpp
++++ b/engines/director/score.cpp
+@@ -1518,7 +1518,7 @@ void Score::renderCursor(Common::Point pos, bool forceUpdate) {
+ 	// Do not overwrite or remember the menu arrow as a game cursor.
+ 	// Keep the cached game cursor unchanged so the normal update resumes
+ 	// after the menu pops its overlay.
+-	if (_vm->_wm->ownsJotoMenuCursor())
++	if (_vm->_wm->ownsMenuCursor())
+ 		return;
+ 	if (Director::DT::isMouseInputIgnored()) {
+ 		pos = _movie->_lastMousePos;
+diff --git a/graphics/macgui/macmenu.cpp b/graphics/macgui/macmenu.cpp
+index 9627c51..fed2968 100644
+--- a/graphics/macgui/macmenu.cpp
++++ b/graphics/macgui/macmenu.cpp
+@@ -136,7 +136,7 @@ MacMenu::MacMenu(int id, const Common::Rect &bounds, MacWindowManager *wm)
+ }
+ 
+ MacMenu::~MacMenu() {
+-	restoreJotoMenuCursor();
++	restoreMenuCursor();
+ 	for (uint i = 0; i < _items.size(); i++)
+ 		delete _items[i];
+ 
+@@ -272,12 +272,21 @@ void MacMenu::setFont(uint16 fontID, uint16 fontSize) {
+ 	_font = getMenuFont();
+ }
+ 
++void MacMenu::setMenuCursorStyle(MenuCursorStyle style) {
++	if (_menuCursorStyle != style) {
++		restoreMenuCursor();
++		_menuCursorStyle = style;
++	}
++}
++
+ void MacMenu::setJotoMenuStyle(Joto::MenuStyle style) {
+ 	const bool changed = !_jotoMenuStyleConfigured || _jotoMenuStyle != style;
+ 	if (changed)
+-		restoreJotoMenuCursor();
++		restoreMenuCursor();
+ 	_jotoMenuStyle = style;
+ 	_jotoMenuStyleConfigured = true;
++	// Appearance selects the arrow; ownership is a separate MacGUI policy.
++	setMenuCursorStyle(style == Joto::Macintosh ? MenuCursorStyle::Macintosh : MenuCursorStyle::DefaultArrow);
+ 	if (changed) {
+ 		// All JOTOFix styles now use the original integrated Mac font.
+ 		// Reset cached dimensions when the menu style changes.
+@@ -1176,18 +1185,14 @@ void MacMenu::jotoMenuFrame(const Common::Rect &r, const Joto::MenuPalette &pale
+ 
+ void MacMenu::setVisible(bool visible, bool silent) {
+ 	if (!visible)
+-		restoreJotoMenuCursor();
++		restoreMenuCursor();
+ 	_isVisible = visible;
+ 	_contentIsDirty = true;
+ }
+ 
+-bool MacMenu::jotoMenuCursorHit(const Common::Point &pos) const {
+-	if (!_jotoMenuStyleConfigured || !_isVisible || !_jotoMenuPointerFocused)
+-		return false;
+-	// A modal menu owns the pointer until it closes. A visible non-modal
+-	// menubar only owns the pointer within its own bounds.
+-	if (_active)
+-		return true;
++bool MacMenu::menuCursorHit(const Common::Point &pos) const {
++	// Geometry only. Activation, visibility and focus are handled by the
++	// generic cursor policy independently of the appearance.
+ 	if (_bbox.contains(pos))
+ 		return true;
+ 	for (const MacMenuSubMenu *menu : _menustack) {
+@@ -1206,57 +1211,68 @@ bool MacMenu::jotoMenuCursorHit(const Common::Point &pos) const {
+ 	return false;
+ }
+ 
+-void MacMenu::updateJotoMenuCursor(const Common::Point &pos) {
+-	if (!jotoMenuCursorHit(pos)) {
+-		restoreJotoMenuCursor();
++void MacMenu::updateMenuCursor(const Common::Point &pos) {
++	const bool wanted = menuCursorOverlayWanted(_menuCursorStyle, _isVisible,
++			_menuCursorPointerFocused, _active, menuCursorHit(pos));
++	switch (menuCursorTransition(_menuCursorPushed, wanted)) {
++	case MenuCursorTransition::Keep:
+ 		return;
+-	}
+-	if (_jotoMenuCursorPushed)
++	case MenuCursorTransition::Pop:
++		restoreMenuCursor();
+ 		return;
++	case MenuCursorTransition::Push:
++		break;
++	}
+ 
+ 	// Preserve the game cursor and its palette below the menu arrow.
+ 	// Use ScummVM's existing classic arrows, not OS cursor resources.
+-	_jotoMenuCursorWasLocked = CursorMan.isLocked();
++	_menuCursorWasLocked = CursorMan.isLocked();
+ 	CursorMan.lock(false);
+-	_jotoMenuCursorMac = _jotoMenuStyle == Joto::Macintosh;
+-	if (_jotoMenuCursorMac)
++	_menuCursorMac = _menuCursorStyle == MenuCursorStyle::Macintosh;
++	if (_menuCursorMac)
+ 		_wm->pushCursor(kMacCursorArrow);
+ 	else
+ 		CursorMan.setDefaultArrowCursor(true);
+ 	CursorMan.showMouse(true);
+ 	CursorMan.lock(true);
+-	_jotoMenuCursorPushed = true;
+-	debug("JOTOFix menu cursor: %s", _jotoMenuCursorMac ? "Macintosh" : "classic Windows-style");
++	_menuCursorPushed = true;
++	if (_jotoMenuStyleConfigured)
++		debug("JOTOFix menu cursor: %s", _menuCursorMac ? "Macintosh" : "classic Windows-style");
++	else
++		debug("MacGUI menu cursor: %s", _menuCursorMac ? "Macintosh" : "default arrow");
+ }
+ 
+-void MacMenu::restoreJotoMenuCursor() {
+-	if (!_jotoMenuCursorPushed)
++void MacMenu::restoreMenuCursor() {
++	if (!_menuCursorPushed)
+ 		return;
+-	_jotoMenuCursorPushed = false;
++	_menuCursorPushed = false;
+ 	CursorMan.lock(false);
+-	if (_jotoMenuCursorMac) {
++	if (_menuCursorMac) {
+ 		_wm->popCursor();
+ 	} else {
+ 		CursorMan.popCursor();
+ 		CursorMan.popCursorPalette();
+ 	}
+-	CursorMan.lock(_jotoMenuCursorWasLocked);
+-	debug("JOTOFix menu cursor: game cursor restored");
++	CursorMan.lock(_menuCursorWasLocked);
++	if (_jotoMenuStyleConfigured)
++		debug("JOTOFix menu cursor: game cursor restored");
++	else
++		debug("MacGUI menu cursor: game cursor restored");
+ }
+ 
+ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
+ 	Common::Rect r(_bbox);
+ 
+ 	if (!_isVisible) {
+-		restoreJotoMenuCursor();
++		restoreMenuCursor();
+ 		return false;
+ 	}
+ 
+ 	if (_dimensionsDirty)
+ 		calcDimensions();
+ 
+-	if (_jotoMenuStyleConfigured)
+-		updateJotoMenuCursor(g_system->getEventManager()->getMousePos());
++	if (_menuCursorStyle != MenuCursorStyle::Disabled)
++		updateMenuCursor(g_system->getEventManager()->getMousePos());
+ 
+ 	if (!_contentIsDirty && !forceRedraw)
+ 		return false;
+@@ -1382,8 +1398,8 @@ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
+ 		renderSubmenu(_menustack[i], (i == _menustack.size() - 1));
+ 	}
+ 
+-	if (_jotoMenuStyleConfigured)
+-		updateJotoMenuCursor(g_system->getEventManager()->getMousePos());
++	if (_menuCursorStyle != MenuCursorStyle::Disabled)
++		updateMenuCursor(g_system->getEventManager()->getMousePos());
+ 
+ 	if (g)
+ 		g->transBlitFrom(*_composeSurface, _wm->_colorGreen);
+@@ -1632,15 +1648,15 @@ void MacMenu::drawSubMenuArrow(ManagedSurface *dst, int x, int y, int color) {
+ }
+ 
+ bool MacMenu::processEvent(Common::Event &event) {
+-	if (_jotoMenuStyleConfigured) {
++	if (_menuCursorStyle != MenuCursorStyle::Disabled) {
+ 		if (event.type == Common::EVENT_FOCUS_LOST) {
+-			_jotoMenuPointerFocused = false;
+-			restoreJotoMenuCursor();
++			_menuCursorPointerFocused = false;
++			restoreMenuCursor();
+ 		} else if (event.type == Common::EVENT_MOUSEMOVE ||
+ 				event.type == Common::EVENT_LBUTTONDOWN ||
+ 				event.type == Common::EVENT_LBUTTONUP) {
+-			_jotoMenuPointerFocused = true;
+-			updateJotoMenuCursor(event.mouse);
++			_menuCursorPointerFocused = true;
++			updateMenuCursor(event.mouse);
+ 		}
+ 	}
+ 	if (!_isVisible && event.type != Common::EVENT_KEYDOWN)
+@@ -1668,13 +1684,11 @@ bool MacMenu::processEvent(Common::Event &event) {
+ 		return mouseRelease(event.mouse.x, event.mouse.y);
+ 	case Common::EVENT_MOUSEMOVE: {
+ 		const bool handled = mouseMove(event.mouse.x, event.mouse.y);
+-		if (_jotoMenuStyleConfigured) {
+-			updateJotoMenuCursor(event.mouse);
+-			// The modal menu owns movement until closing. Otherwise,
+-			// movement outside the menu may update the game cursor.
+-			return handled || _jotoMenuCursorPushed;
+-		}
+-		return handled;
++		if (_menuCursorStyle != MenuCursorStyle::Disabled)
++			updateMenuCursor(event.mouse);
++		// Preserve existing event routing: the cursor overlay alone must
++		// not introduce a new input filter for other Director titles.
++		return handled || (_jotoMenuStyleConfigured && _menuCursorPushed);
+ 	}
+ 	default:
+ 		return false;
+@@ -1967,7 +1981,7 @@ bool MacMenu::checkCallback(bool unicode) {
+ }
+ 
+ void MacMenu::closeMenu() {
+-	restoreJotoMenuCursor();
++	restoreMenuCursor();
+ 	setActive(false);
+ 
+ 	if (_scrollTimerActive) {
+@@ -2006,14 +2020,14 @@ bool MacMenu::mouseRelease(int x, int y) {
+ 		}
+ 		if (_menustack.back()->items[_activeSubItem]->unicode) {
+ 			if (checkCallback(true)) {
+-				restoreJotoMenuCursor();
++				restoreMenuCursor();
+ 				(*_unicodeccallback)(_menustack.back()->items[_activeSubItem]->action,
+ 									 _menustack.back()->items[_activeSubItem]->unicodeText, _cdata);
+ 				haveCallBack = true;
+ 			}
+ 		} else {
+ 			if (checkCallback()) {
+-				restoreJotoMenuCursor();
++				restoreMenuCursor();
+ 				(*_ccallback)(_menustack.back()->items[_activeSubItem]->action,
+ 							  _menustack.back()->items[_activeSubItem]->text, _cdata);
+ 				haveCallBack = true;
+@@ -2056,7 +2070,7 @@ bool MacMenu::processMenuShortCut(uint16 ascii) {
+ 	getMenuShortCut(ascii, menuItem, submenuItem);
+ 
+ 	if ((menuItem >= 0) && (submenuItem >= 0)) {
+-		restoreJotoMenuCursor();
++		restoreMenuCursor();
+ 		if (_items[menuItem]->submenu->items[submenuItem]->unicode) {
+ 			if (checkCallback(true))
+ 				(*_unicodeccallback)(_items[menuItem]->submenu->items[submenuItem]->action, _items[menuItem]->submenu->items[submenuItem]->unicodeText, _cdata);
+diff --git a/graphics/macgui/macmenu.h b/graphics/macgui/macmenu.h
+index 5df61fc..77c5c0d 100644
+--- a/graphics/macgui/macmenu.h
++++ b/graphics/macgui/macmenu.h
+@@ -25,6 +25,7 @@
+ #include "common/str-array.h"
+ #include "graphics/macgui/macfontmanager.h"
+ #include "graphics/macgui/macwindow.h"
++#include "graphics/macgui/menu-cursor-policy.h"
+ #include "graphics/font.h"
+ #include "graphics/joto-menu-style.h"
+ 
+@@ -111,6 +112,8 @@ public:
+ 	void setAlignment(Graphics::TextAlign align);
+ 	// JOTOFix appearance only; the engine's Mac/Win95 behavior stays intact.
+ 	void setJotoMenuStyle(Joto::MenuStyle style);
++	// Opt-in cursor ownership for an interface over a game surface.
++	void setMenuCursorStyle(MenuCursorStyle style);
+ 
+ 	// Dynamically generated Director menus can store their labels in UTF-8.
+ 	void setUTF8Text(bool enabled) { _utf8Text = enabled; _dimensionsDirty = true; _contentIsDirty = true; }
+@@ -150,7 +153,7 @@ public:
+ 	bool draw(ManagedSurface *g, bool forceRedraw = false) override;
+ 	void eventLoop(Common::Event *exitEvent = nullptr);
+ 	bool isMenuActive() const { return _active; }
+-	bool ownsJotoMenuCursor() const { return _jotoMenuCursorPushed; }
++	bool ownsMenuCursor() const { return _menuCursorPushed; }
+ 	bool mouseClick(int x, int y);
+ 	bool draw(bool forceRedraw = false) override { return false; }
+ 	void blit(ManagedSurface *g, Common::Rect &dest) override {}
+@@ -260,13 +263,14 @@ private:
+ 	bool _utf8Text = false;
+ 	Joto::MenuStyle _jotoMenuStyle = Joto::Macintosh;
+ 	bool _jotoMenuStyleConfigured = false;
+-	bool _jotoMenuPointerFocused = true;
+-	bool _jotoMenuCursorPushed = false;
+-	bool _jotoMenuCursorMac = false;
+-	bool _jotoMenuCursorWasLocked = false;
+-	bool jotoMenuCursorHit(const Common::Point &pos) const;
+-	void updateJotoMenuCursor(const Common::Point &pos);
+-	void restoreJotoMenuCursor();
++	MenuCursorStyle _menuCursorStyle = MenuCursorStyle::Disabled;
++	bool _menuCursorPointerFocused = true;
++	bool _menuCursorPushed = false;
++	bool _menuCursorMac = false;
++	bool _menuCursorWasLocked = false;
++	bool menuCursorHit(const Common::Point &pos) const;
++	void updateMenuCursor(const Common::Point &pos);
++	void restoreMenuCursor();
+ 	Common::Array<int> _jotoSaveActions;
+ 	bool jotoBlockedSaveShortcut(uint16 key) const;
+ 	bool jotoRetroMenu() const;
+diff --git a/graphics/macgui/macwindowmanager.cpp b/graphics/macgui/macwindowmanager.cpp
+index 3806f7e..dfda7e0 100644
+--- a/graphics/macgui/macwindowmanager.cpp
++++ b/graphics/macgui/macwindowmanager.cpp
+@@ -771,8 +771,8 @@ bool MacWindowManager::isMenuActive() {
+ 	return _menu->isVisible();
+ }
+ 
+-bool MacWindowManager::ownsJotoMenuCursor() const {
+-	return _menu && _menu->ownsJotoMenuCursor();
++bool MacWindowManager::ownsMenuCursor() const {
++	return _menu && _menu->ownsMenuCursor();
+ }
+ 
+ void MacWindowManager::setActiveWindow(int id) {
+@@ -1182,7 +1182,7 @@ bool MacWindowManager::processEvent(Common::Event &event) {
+ 		if (w) setActiveWindow(w->getId());
+ 	}
+ 
+-	if (_activeWindow != -1) {
++	if (!ownsMenuCursor() && _activeWindow != -1) {
+ 		if ((_windows[_activeWindow]->isEditable() && _windows[_activeWindow]->getType() == kWindowWindow &&
+ 				 ((MacWindow *)_windows[_activeWindow])->getInnerDimensions().contains(event.mouse.x, event.mouse.y)) ||
+ 				(_activeWidget && _activeWidget->isEditable() &&
+@@ -1416,7 +1416,7 @@ void MacWindowManager::pushCursor(MacCursorType type, Cursor *cursor) {
+ void MacWindowManager::replaceCursor(MacCursorType type, Cursor *cursor) {
+ 	// The menu has pushed a real cursor/palette overlay. A game update
+ 	// must not replace the top of that stack (lock() only protects visibility).
+-	if (ownsJotoMenuCursor())
++	if (ownsMenuCursor())
+ 		return;
+ 	switch (type) {
+ 	case kMacCursorOff:
+@@ -1512,7 +1512,7 @@ void MacWindowManager::pushCustomCursor(const byte *data, int w, int h, int hx,
+ }
+ 
+ void MacWindowManager::replaceCustomCursor(const byte *data, int w, int h, int hx, int hy, int transcolor) {
+-	if (ownsJotoMenuCursor())
++	if (ownsMenuCursor())
+ 		return;
+ 	CursorMan.replaceCursor(data, w, h, hx, hy, transcolor);
+ 	CursorMan.replaceCursorPalette(cursorPalette, 0, 2);
+diff --git a/graphics/macgui/macwindowmanager.h b/graphics/macgui/macwindowmanager.h
+index f0844d2..b121f75 100644
+--- a/graphics/macgui/macwindowmanager.h
++++ b/graphics/macgui/macwindowmanager.h
+@@ -218,7 +218,7 @@ public:
+ 	void disableScreenCopy();
+ 
+ 	bool isMenuActive();
+-	bool ownsJotoMenuCursor() const;
++	bool ownsMenuCursor() const;
+ 	void setDesktopMode(uint32 mode);
+ 
+ 	/**
+diff --git a/graphics/macgui/menu-cursor-policy.h b/graphics/macgui/menu-cursor-policy.h
+new file mode 100644
+index 0000000..62024e0
+--- /dev/null
++++ b/graphics/macgui/menu-cursor-policy.h
+@@ -0,0 +1,28 @@
++/* ScummVM - Graphic Adventure Engine
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License, version 3 or later.
++ */
++#ifndef GRAPHICS_MACGUI_MENU_CURSOR_POLICY_H
++#define GRAPHICS_MACGUI_MENU_CURSOR_POLICY_H
++
++namespace Graphics {
++
++// The caller opts in independently of its menu renderer or game identity.
++enum class MenuCursorStyle { Disabled, Macintosh, DefaultArrow };
++enum class MenuCursorTransition { Keep, Push, Pop };
++
++inline bool menuCursorOverlayWanted(MenuCursorStyle style, bool visible, bool focused, bool active, bool hit) {
++	return style != MenuCursorStyle::Disabled && visible && focused && (active || hit);
++}
++
++// A cursor and its palette are pushed/popped as a pair, just once.
++inline MenuCursorTransition menuCursorTransition(bool owned, bool wanted) {
++	if (owned == wanted)
++		return MenuCursorTransition::Keep;
++	return wanted ? MenuCursorTransition::Push : MenuCursorTransition::Pop;
++}
++
++} // namespace Graphics
++
++#endif
