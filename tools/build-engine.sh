@@ -852,7 +852,7 @@ elif ! sed 's/\r$//' "$menu_stick_patch" | git apply --reverse --check; then
     echo "JOTOFix menu stick release patch does not match pinned source" >&2
     exit 1
 fi
-echo "JOTOFix R2 menu left-stick release selection active"
+echo "Replay historical controller menu selection patch"
 menu_dispatch_patch="$root/engine/patches/0022-jotofix-menu-selection-dispatch-fix.patch"
 if sed 's/\r$//' "$menu_dispatch_patch" | git apply --check; then
     sed 's/\r$//' "$menu_dispatch_patch" | git apply
@@ -868,7 +868,7 @@ elif ! sed 's/\r$//' "$menu_reliability_patch" | git apply --reverse --check; th
     echo "JOTOFix modal quit and trigger reliability patch does not match pinned source" >&2
     exit 1
 fi
-echo "JOTOFix modal quit and R2 menu reliability fixes active"
+echo "Replay historical modal quit and controller menu patch"
 menu_request_patch="$root/engine/patches/0024-jotofix-r2-held-menu-request.patch"
 if sed 's/\r$//' "$menu_request_patch" | git apply --check; then
     sed 's/\r$//' "$menu_request_patch" | git apply
@@ -876,7 +876,7 @@ elif ! sed 's/\r$//' "$menu_request_patch" | git apply --reverse --check; then
     echo "JOTOFix held R2 menu request patch does not match pinned source" >&2
     exit 1
 fi
-echo "JOTOFix held R2 menu request and trigger diagnostics active"
+echo "Replay historical controller menu request patch"
 
 hidden_menu_patch="$root/engine/patches/0025-jotofix-retain-hidden-game-menubar.patch"
 if sed 's/\r$//' "$hidden_menu_patch" | git apply --check; then
@@ -885,7 +885,7 @@ elif ! sed 's/\r$//' "$hidden_menu_patch" | git apply --reverse --check; then
     echo "JOTOFix hidden game menu retention patch does not match pinned source" >&2
     exit 1
 fi
-echo "JOTOFix hidden game menubar retained for R2 within its owning movie"
+echo "Replay historical retained menu patch (removed by 0087)"
 
 save_manager_patch="$root/engine/patches/0026-jotofix-explicit-menu-click-and-automatic-saves.patch"
 if sed 's/\r$//' "$save_manager_patch" | git apply --check; then
@@ -1020,7 +1020,9 @@ for patch_name in \
     0082-director-initialize-new-cast-reload-state.patch \
     0083-director-preserve-bitmap-copy-flags.patch \
     0085-director-trial-remove-puzzle-specific-drag.patch \
-    0086-director-pair-script-pointer-releases.patch; do
+    0086-director-pair-script-pointer-releases.patch \
+    0087-jotofix-remove-r2-menu-fallback.patch \
+    0088-director-trace-pointer-edge-routing.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply

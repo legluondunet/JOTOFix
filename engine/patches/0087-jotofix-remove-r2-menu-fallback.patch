@@ -1,0 +1,1035 @@
+diff --git a/backends/events/default/default-events.cpp b/backends/events/default/default-events.cpp
+index dd8fbc7..454d521 100644
+--- a/backends/events/default/default-events.cpp
++++ b/backends/events/default/default-events.cpp
+@@ -46,7 +46,6 @@ DefaultEventManager::DefaultEventManager(Common::EventSource *boss) :
+ 	_confirmExitDialogActive(false) {
+ 
+ 	assert(boss);
+-	Joto::menuTrigger().reset();
+ 
+ 	_dispatcher.registerSource(boss, false);
+ 	_dispatcher.registerSource(&_artificialEventSource, false);
+@@ -82,47 +81,19 @@ void DefaultEventManager::init() {
+ #endif
+ }
+ 
+-void DefaultEventManager::queueJotoMenuEvent(Common::EventType type, uint32 action) {
+-	Common::Event event;
+-	event.type = type;
+-	event.customType = action;
+-	_eventQueue.push(event);
+-}
+-
+ bool DefaultEventManager::notifyEvent(const Common::Event &ev) {
+ 	// D-pad and right stick share a keyboard state, including in the modal UI.
+ 	const unsigned before = _jotoArrowKeys.held();
+-	const bool menuBefore = Joto::menuTrigger().held();
+ 	const bool arrowAxis = Joto::rightStickEvent(ev);
+ 	const int dpad = Joto::dpadIndex(ev);
+-	const bool trigger = Joto::menuTriggerEvent(ev);
+ 	const uint32 now = g_system->getMillis(true);
+ 	if (arrowAxis)
+ 		_jotoArrowKeys.updateStick(ev.joystick.axis == Common::JOYSTICK_AXIS_RIGHT_STICK_X,
+ 			ev.joystick.position, now);
+ 	else if (dpad >= 0)
+ 		_jotoArrowKeys.updateDpad(dpad, ev.type == Common::EVENT_JOYBUTTON_DOWN, now);
+-	else if (trigger) {
+-		const int value = ev.joystick.position;
+-		// One raw begin/end pair per physical pull, rather than a log per
+-		// analog axis sample. The peak distinguishes a light pull.
+-		if (value > 1000) {
+-			if (!_jotoTriggerPeak)
+-				debug("JOTOFix R2 input: begin value=%d", value);
+-			if (value > _jotoTriggerPeak)
+-				_jotoTriggerPeak = value;
+-		} else if (_jotoTriggerPeak) {
+-			debug("JOTOFix R2 input: end peak=%d", (int)_jotoTriggerPeak);
+-			_jotoTriggerPeak = 0;
+-		}
+-		Joto::menuTrigger().update(value);
+-	}
+ 	else if (ev.type == Common::EVENT_FOCUS_LOST || ev.type == Common::EVENT_INPUT_CHANGED) {
+ 		_jotoArrowKeys.reset();
+-		if (Joto::menuTrigger().held() || _jotoTriggerPeak)
+-			debug("JOTOFix R2 input: reset event=%d", (int)ev.type);
+-		_jotoTriggerPeak = 0;
+-		Joto::menuTrigger().reset();
+ 	}
+ 	const unsigned after = _jotoArrowKeys.held();
+ 	for (unsigned i = 0; i < 4; ++i) {
+@@ -134,22 +105,7 @@ bool DefaultEventManager::notifyEvent(const Common::Event &ev) {
+ 			_eventQueue.push(arrow);
+ 		}
+ 	}
+-	if (menuBefore != Joto::menuTrigger().held()) {
+-		if (Joto::menuTrigger().held()) {
+-			debug("JOTOFix R2: pressed value=%d mapper=%d", (int)ev.joystick.position, (int)_keymapper->isEnabled());
+-			// A new R2 press during a save/confirmation panel must survive
+-			// that panel, but only if R2 remains held when it closes.
+-			_jotoMenuOpenPending = !_keymapper->isEnabled();
+-			if (!_jotoMenuOpenPending)
+-				queueJotoMenuEvent(Common::EVENT_CUSTOM_ENGINE_ACTION_START, Joto::kMenuTriggerAction);
+-		} else {
+-			debug("JOTOFix R2: released");
+-			if (!_jotoMenuOpenPending)
+-				queueJotoMenuEvent(Common::EVENT_CUSTOM_ENGINE_ACTION_END, Joto::kMenuTriggerAction);
+-			_jotoMenuOpenPending = false;
+-		}
+-	}
+-	if (!arrowAxis && dpad < 0 && !trigger)
++	if (!arrowAxis && dpad < 0)
+ 		_eventQueue.push(ev);
+ 	return true;
+ }
+@@ -157,12 +113,6 @@ bool DefaultEventManager::notifyEvent(const Common::Event &ev) {
+ bool DefaultEventManager::pollEvent(Common::Event &event) {
+ 	_dispatcher.dispatch();
+ 
+-	// Retry a press begun inside a modal overlay after mapping is restored.
+-	if (_jotoMenuOpenPending && Joto::menuTrigger().held() && _keymapper->isEnabled()) {
+-		_jotoMenuOpenPending = false;
+-		queueJotoMenuEvent(Common::EVENT_CUSTOM_ENGINE_ACTION_START, Joto::kMenuTriggerAction);
+-	}
+-
+ 	if (g_engine)
+ 		// Handle autosaves if enabled
+ 		g_engine->handleAutoSave();
+diff --git a/backends/events/default/default-events.h b/backends/events/default/default-events.h
+index f8592ec..c1dd770 100644
+--- a/backends/events/default/default-events.h
++++ b/backends/events/default/default-events.h
+@@ -48,9 +48,6 @@ class DefaultEventManager : public Common::EventManager, Common::EventObserver {
+ 
+ 	Common::Queue<Common::Event> _eventQueue;
+ 	Joto::ArrowKeys _jotoArrowKeys;
+-	uint16 _jotoTriggerPeak = 0;
+-	bool _jotoMenuOpenPending = false;
+-	void queueJotoMenuEvent(Common::EventType type, uint32 action);
+ 	bool notifyEvent(const Common::Event &ev) override;
+ 	void purgeQueuedMouseEvents();
+ 
+diff --git a/backends/keymapper/keymapper.cpp b/backends/keymapper/keymapper.cpp
+index e7e9fe9..6e40b4b 100644
+--- a/backends/keymapper/keymapper.cpp
++++ b/backends/keymapper/keymapper.cpp
+@@ -178,7 +178,7 @@ void Keymapper::setEnabledKeymapType(Keymap::KeymapType type) {
+ 
+ bool Keymapper::mapEvent(const Event &ev, List<Event> &mappedEvents) {
+ 	// These raw controller inputs have dedicated JOTOFix state machines.
+-	if (Joto::rightStickEvent(ev) || Joto::dpadIndex(ev) >= 0 || Joto::menuTriggerEvent(ev))
++	if (Joto::rightStickEvent(ev) || Joto::dpadIndex(ev) >= 0)
+ 		return false;
+ 	if (!_enabled) {
+ 		return false;
+diff --git a/engines/director/events.cpp b/engines/director/events.cpp
+index baedee7..0c5924e 100644
+--- a/engines/director/events.cpp
++++ b/engines/director/events.cpp
+@@ -23,8 +23,6 @@
+ #include "common/keyboard.h"
+ #include "common/system.h"
+ #include "graphics/joto-language.h"
+-#include "graphics/joto-stick.h"
+-#include "backends/keymapper/keymapper.h"
+ 
+ #include "audio/mixer.h"
+ 
+@@ -42,7 +40,6 @@
+ #include "director/score.h"
+ #include "director/channel.h"
+ #include "director/sprite.h"
+-#include "director/sound.h"
+ #include "director/window.h"
+ #include "director/castmember/castmember.h"
+ #include "director/debugger/debugtools.h"
+@@ -60,25 +57,13 @@ bool DirectorEngine::pollEvent(Common::Event &event) {
+ 	return g_system->getEventManager()->pollEvent(event);
+ }
+ 
+-// drawMenu in the original shared cast normally runs after installMenu,
+-// but a retained menu can be opened without installing it again. Read the
+-// same original state here rather than guessing which commands toggled.
+-static int jotoMenuGlobal(const char *name) {
+-	if (!g_lingo || !g_lingo->_globalvars.contains(name))
+-		return -1;
+-	const Datum value = g_lingo->_globalvars[name];
+-	return value.type == INT ? value.u.i : -1;
+-}
+-
+ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager) {
+ 	debugC(9, kDebugEvents, "\n@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@");
+ 	debugC(9, kDebugEvents, "@@@@   Processing events");
+ 	debugC(9, kDebugEvents, "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n");
+ 
+ 	Common::Event event;
+-	bool retriedMenu = false;
+ 	while (true) {
+-		const Movie *menuOwner = _stage ? _stage->getCurrentMovie() : nullptr;
+ 		if (!pollEvent(event)) {
+ 			// A modal UI can consume releases. Clear stale routing ownership;
+ 			// this never changes which gameplay actions enter the Lingo queue.
+@@ -94,26 +79,9 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
+ 					}
+ 				}
+ 			}
+-			// R2 may have been polled by a script, movie transition, or
+-			// temporary panel before the menubar became available. A
+-			// held, unacknowledged request is retried in normal processing.
+-			Common::EventManager *events = g_system->getEventManager();
+-			if (retriedMenu || skipWindowManager || !Joto::menuTrigger().pending() ||
+-				(!_wm->getMenu() && !_wm->hasJotoRetainedMenu(menuOwner)) ||
+-				!events->getKeymapper()->isEnabled() || events->shouldQuit() || events->shouldReturnToLauncher())
+-				break;
+-			retriedMenu = true;
+-			event = Common::Event();
+-			event.type = Common::EVENT_CUSTOM_ENGINE_ACTION_START;
+-			event.customType = Joto::kMenuTriggerAction;
+-			debug("JOTOFix R2: retry pending menu open");
++			break;
+ 		}
+ 
+-		if (event.type == Common::EVENT_CUSTOM_ENGINE_ACTION_START &&
+-			event.customType == Joto::kMenuTriggerAction &&
+-			(skipWindowManager || (!_wm->getMenu() && !_wm->hasJotoRetainedMenu(menuOwner))))
+-			debug("JOTOFix R2: open deferred wm_skipped=%d menu_present=%d",
+-				(int)skipWindowManager, (int)(_wm->getMenu() != nullptr));
+ 		if (Director::DT::isMouseInputIgnored()) {
+ 			if (Common::isMouseEvent(event)) {
+ 				if (event.type == Common::EVENT_LBUTTONDOWN) {
+@@ -133,31 +101,14 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
+ 			}
+ 		}
+ 
+-		if (Common::String(getGameId()) == "jewels1" && event.type == Common::EVENT_KEYDOWN &&
+-				event.kbd.keycode == Common::KEYCODE_SPACE && !event.kbdRepeat) {
+-			debug("JOTOFix native menu trial: space polled ascii=%d block_keys=%d installed=%d retained=%d skip_wm=%d",
+-					(int)event.kbd.ascii, jotoMenuGlobal("blockKeys"), (int)(_wm->getMenu() != nullptr),
+-					(int)_wm->hasJotoRetainedMenu(menuOwner), (int)skipWindowManager);
+-		}
+-
++		// Respect the original installed menu's native enabled flags.
++		// The separate puzzle guard never re-enables a script-disabled action.
+ 		if (!skipWindowManager && Common::String(getGameId()) == "jewels1") {
+-			if (Graphics::MacMenu *menu = _wm->getJotoMenuFor(menuOwner)) {
++			if (Graphics::MacMenu *menu = _wm->getMenu()) {
+ 				const JotoSavePolicy::PuzzleState state = JotoSavePolicy::puzzleState();
+-				const bool retained = _wm->hasJotoRetainedMenu(menuOwner);
+-				const bool busy = retained && JotoSavePolicy::saveOperationActive(_stage);
+-				const bool blocked = JotoSavePolicy::saveBlocked(state) || busy;
+-				if (menu->setJotoSaveBlocked(blocked, retained))
+-					debug("JOTOFix save menu: puzzle_state=%d blocked=%d retained=%d save_busy=%d",
+-							(int)state, (int)blocked, (int)retained, (int)busy);
+-				const int volume = _stage->getSoundManager()->getChannelVolume(1) / 32;
+-				const int shaman = jotoMenuGlobal("quicktimeFreeZone");
+-				const int oracleText = jotoMenuGlobal("showText");
+-				const int fastCursor = jotoMenuGlobal("fastCursor");
+-				const int difficulty = jotoMenuGlobal("difficultyLevel");
+-				const int music = jotoMenuGlobal("music");
+-				if (menu->syncJotoCheckMarks(volume, shaman, oracleText, fastCursor, difficulty, music))
+-					debug("JOTOFix menu state: volume=%d shaman=%d oracle=%d fast_cursor=%d difficulty=%d music=%d",
+-							volume, shaman, oracleText, fastCursor, difficulty, music);
++				const bool blocked = JotoSavePolicy::saveBlocked(state);
++				if (menu->setJotoSaveBlocked(blocked))
++					debug("JOTOFix save menu: puzzle_state=%d blocked=%d", (int)state, (int)blocked);
+ 			}
+ 		}
+ 
+@@ -189,8 +140,7 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
+ 				break;
+ 			}
+ 		}
+-		if (!releaseCaptured && (skipWindowManager ||
+-			(!_wm->processJotoRetainedMenu(event, menuOwner) && !_wm->processEvent(event)))) {
++		if (!releaseCaptured && (skipWindowManager || !_wm->processEvent(event))) {
+ 			// We only want to handle these events if the event
+ 			// wasn't handled by the window manager.
+ 			switch (event.type) {
+@@ -217,8 +167,7 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
+ 			if (options.run(style)) {
+ 				ConfMan.set("joto_menu_style", Joto::menuStyleKey(style), domain);
+ 				ConfMan.flushToDisk();
+-				// The R2 loop may already have detached a previously hidden menu.
+-				if (Graphics::MacMenu *menu = _wm->getJotoMenuFor(_stage ? _stage->getCurrentMovie() : nullptr))
++				if (Graphics::MacMenu *menu = _wm->getMenu())
+ 					menu->setJotoMenuStyle(style);
+ 				debug("JOTOFix menu style: %s", Joto::menuStyleKey(style));
+ 			}
+diff --git a/engines/director/joto-save-policy.h b/engines/director/joto-save-policy.h
+index 8a780a3..5c9bed8 100644
+--- a/engines/director/joto-save-policy.h
++++ b/engines/director/joto-save-policy.h
+@@ -4,7 +4,6 @@
+ 
+ #include "director/lingo/lingo.h"
+ #include "director/lingo/lingo-object.h"
+-#include "director/window.h"
+ 
+ namespace Director {
+ namespace JotoSavePolicy {
+@@ -28,33 +27,9 @@ inline PuzzleState puzzleState() {
+ 	return alive.u.i ? Active : Inactive;
+ }
+ 
+-// Do not expose a retained Save command before the game's status exists.
++// Do not expose a Save command before the game's status exists.
+ inline bool saveBlocked(PuzzleState state) { return state != Inactive; }
+ 
+-// A retained menu must not re-enable Save while a save/restore handler is
+-// still executing. Once the operation unwinds, the original puzzle state
+-// is authoritative again (including after a cancelled file dialog).
+-inline bool hasSaveOperation(const LingoState *state) {
+-	if (!state)
+-		return false;
+-	for (const CFrame *frame : state->callstack) {
+-		if (!frame || !frame->sp.name)
+-			continue;
+-		const Common::String &name = *frame->sp.name;
+-		if (name.equalsIgnoreCase("openGame") || name.equalsIgnoreCase("saveGame") ||
+-				name.equalsIgnoreCase("saveGameAs") || name.equalsIgnoreCase("saveAsGame") ||
+-				name.equalsIgnoreCase("saveToFile"))
+-			return true;
+-	}
+-	return false;
+-}
+-
+-inline bool saveOperationActive(Window *stage) {
+-	return (g_lingo && hasSaveOperation(g_lingo->_state)) ||
+-			(stage && (hasSaveOperation(stage->getLingoState()) ||
+-				hasSaveOperation(stage->getLastFrozenLingoState())));
+-}
+-
+ // Identify event scripts, not localized labels or dynamically allocated IDs.
+ inline bool isSaveCommand(const Common::String &command) {
+ 	return command.equalsIgnoreCase("saveGame()") || command.equalsIgnoreCase("saveGameAs()") ||
+diff --git a/engines/director/lingo/lingo-builtins.cpp b/engines/director/lingo/lingo-builtins.cpp
+index 720081d..6c17be7 100644
+--- a/engines/director/lingo/lingo-builtins.cpp
++++ b/engines/director/lingo/lingo-builtins.cpp
+@@ -2852,54 +2852,6 @@ void LB::b_importFileInto(int nargs) {
+ 	score->refreshPointersForCastMemberID(dst.asMemberID());
+ }
+ 
+-// The original Hide/Show Menubar command is redundant with JOTOFix's
+-// automatic menu display. Match only the known English and French labels.
+-static bool jotoObsoleteMenuVisibilityCommand(const Graphics::MacMenuItem *item) {
+-	if (item->unicode || item->submenu)
+-		return false;
+-	Common::String name = item->text;
+-	name.trim();
+-	return name.equalsIgnoreCase("Hide Menubar") ||
+-		name.equalsIgnoreCase("Hide Menu Bar") ||
+-		name.equalsIgnoreCase("Show Menubar") ||
+-		name.equalsIgnoreCase("Show Menu Bar") ||
+-		name.equalsIgnoreCase("Masquer la barre de menus") ||
+-		name.equalsIgnoreCase("Masquer la barre des menus") ||
+-		name.equalsIgnoreCase("Afficher la barre de menus") ||
+-		name.equalsIgnoreCase("Afficher la barre des menus");
+-}
+-
+-static bool jotoMenuSeparator(const Graphics::MacMenuItem *item) {
+-	return !item->submenu && item->text.empty() && item->unicodeText.empty();
+-}
+-
+-static void jotoHideObsoleteMenuVisibilityCommands(Graphics::MacMenu *menu) {
+-	for (int i = 0; i < menu->numberOfMenus(); ++i) {
+-		Graphics::MacMenuItem *top = menu->getMenuItem(i);
+-		if (!top || !top->submenu)
+-			continue;
+-		Graphics::MacMenuSubMenu *sub = top->submenu;
+-		for (uint j = 0; j < sub->items.size();) {
+-			if (!jotoObsoleteMenuVisibilityCommand(sub->items[j])) {
+-				++j;
+-				continue;
+-			}
+-			// Hide the row and clear Ctrl+H, but retain the original object
+-			// for Lingo commands that still access its checkmark or name.
+-			menu->hideJotoMenuItem(sub, j);
+-			// Remove only a separator made redundant by removing this row:
+-			// the usual case is the final Hide Menubar entry and its divider.
+-			while (j > 0 && jotoMenuSeparator(sub->items[j - 1]) &&
+-				(j == sub->items.size() || jotoMenuSeparator(sub->items[j]))) {
+-				menu->hideJotoMenuItem(sub, j - 1);
+-				--j;
+-			}
+-			while (j == 0 && !sub->items.empty() && jotoMenuSeparator(sub->items[0]))
+-				menu->hideJotoMenuItem(sub, 0);
+-		}
+-	}
+-}
+-
+ static Joto::MenuStyle jotoConfiguredMenuStyle() {
+ 	const Common::String domain = Common::ConfigManager::kApplicationDomain;
+ 	const Joto::MenuStyle style = ConfMan.hasKey("joto_menu_style", domain) ?
+@@ -2915,7 +2867,7 @@ static Joto::MenuStyle jotoConfiguredMenuStyle() {
+ void menuCommandsCallback(int action, Common::String &text, void *data) {
+ 	if (Common::String(g_director->getGameId()) == "jewels1") {
+ 		debug("JOTOFix menu: command action=%d text=%s", action, Common::toPrintable(text).c_str());
+-		Graphics::MacMenu *menu = g_director->_wm->getJotoMenuFor(g_director->getStage()->getCurrentMovie());
++		Graphics::MacMenu *menu = g_director->_wm->getMenu();
+ 		if (menu && menu->isJotoSaveAction(action) &&
+ 				JotoSavePolicy::saveBlocked(JotoSavePolicy::puzzleState())) {
+ 			debug("JOTOFix save menu: blocked command action=%d by original puzzle state", action);
+@@ -2940,15 +2892,7 @@ void LB::b_installMenu(int nargs) {
+ 	CastMemberID memberID = d.asMemberID(kCastText);
+ 	if (memberID.member == 0) {
+ 		debugC(3, kDebugLoading, "LB::b_installMenu(): removing menu");
+-		if (Common::String(g_director->getGameId()) == "jewels1") {
+-			Movie *owner = g_director->getStage()->getCurrentMovie();
+-			g_director->_wm->retainJotoMenu(owner);
+-			debug("JOTOFix menu: game requested removal movie=%s retained=%d",
+-				owner ? owner->getMacName().c_str() : "(none)",
+-				(int)g_director->_wm->hasJotoRetainedMenu(owner));
+-		} else {
+-			g_director->_wm->removeMenu();
+-		}
++		g_director->_wm->removeMenu();
+ 		return;
+ 	}
+ 	// FIXME: it might be possible for other windows than the stage to create and use menus.
+@@ -3106,7 +3050,6 @@ void LB::b_installMenu(int nargs) {
+ 				if (jotoMenu) {
+ 					if (JotoSavePolicy::isSaveCommand(command))
+ 						menu->markJotoSaveAction(commandId);
+-					menu->markJotoCheckAction(commandId, command);
+ 				}
+ 				debugC(3, kDebugLoading, "LB::b_installMenu(): %s -> %s (EventScript %d)", text.c_str(), command.c_str(), commandId);
+ 				submenuText += Common::String::format("[%d];", commandId);
+@@ -3125,7 +3068,6 @@ void LB::b_installMenu(int nargs) {
+ 
+ 	// Keep the order and action IDs of the remaining original commands.
+ 	if (jotoMenu) {
+-		jotoHideObsoleteMenuVisibilityCommands(menu);
+ 		// Do not advertise a raw menu accelerator when no Lingo event handler
+ 		// exists. Keep the menu label, action ID, and enabled state untouched.
+ 		for (int i = 0; i < menu->numberOfMenus(); ++i) {
+@@ -3140,7 +3082,6 @@ void LB::b_installMenu(int nargs) {
+ 				}
+ 			}
+ 		}
+-		g_director->_wm->markJotoMenuOwner(movie);
+ 		menu->setJotoSaveBlocked(JotoSavePolicy::saveBlocked(JotoSavePolicy::puzzleState()));
+ 		debug("JOTOFix menu: game installed menu movie=%s", movie->getMacName().c_str());
+ 		int id = menu->addMenuItem(nullptr, Common::String("JOTOFix"));
+diff --git a/engines/director/movie.cpp b/engines/director/movie.cpp
+index 4820e38..237ca27 100644
+--- a/engines/director/movie.cpp
++++ b/engines/director/movie.cpp
+@@ -98,7 +98,6 @@ Movie::Movie(Window *window) {
+ 
+ Movie::~Movie() {
+ 	// Never retain action IDs from a destroyed movie/script archive.
+-	_vm->_wm->discardJotoMenuFor(this);
+ 	if (_sharedCast && _sharedCast->getArchive()) {
+ 		debug(0, "@@   Clearing shared cast '%s'", _sharedCast->getArchive()->getPathName().toString().c_str());
+ 
+diff --git a/graphics/joto-save-menu-state.h b/graphics/joto-save-menu-state.h
+deleted file mode 100644
+index 9806e71..0000000
+--- a/graphics/joto-save-menu-state.h
++++ /dev/null
+@@ -1,24 +0,0 @@
+-/* JOTOFix retained menu availability. GPL-3.0-or-later. */
+-#ifndef GRAPHICS_JOTO_SAVE_MENU_STATE_H
+-#define GRAPHICS_JOTO_SAVE_MENU_STATE_H
+-
+-namespace Joto {
+-
+-// A retained menu can be opened without rerunning the original drawMenu.
+-// Clearing just our policy flag would leave a previously disabled native
+-// Save action greyed out. Refresh that native flag only for marked save
+-// commands in the retained menu, and only when saving is permitted.
+-inline bool syncRetainedSaveAvailability(bool saveAction, bool blocked, bool retained,
+-		bool &enabled, bool &saveBlocked) {
+-	const bool next = saveAction && blocked;
+-	bool changed = saveBlocked != next;
+-	saveBlocked = next;
+-	if (saveAction && retained && !blocked && !enabled) {
+-		enabled = true;
+-		changed = true;
+-	}
+-	return changed;
+-}
+-
+-} // namespace Joto
+-#endif
+diff --git a/graphics/joto-stick.h b/graphics/joto-stick.h
+index 22bb998..bc2ea3a 100644
+--- a/graphics/joto-stick.h
++++ b/graphics/joto-stick.h
+@@ -57,36 +57,6 @@ inline bool rightStickEvent(const Common::Event &ev) {
+ 		(ev.joystick.axis == Common::JOYSTICK_AXIS_RIGHT_STICK_X ||
+ 		 ev.joystick.axis == Common::JOYSTICK_AXIS_RIGHT_STICK_Y);
+ }
+-inline bool menuTriggerEvent(const Common::Event &ev) {
+-	return ev.type == Common::EVENT_JOYAXIS_MOTION &&
+-		ev.joystick.axis == Common::JOYSTICK_AXIS_RIGHT_TRIGGER;
+-}
+-enum { kMenuTriggerAction = 0x4a4f544f };
+-
+-class MenuTrigger {
+-	bool _held = false, _pending = false;
+-public:
+-	bool held() const { return _held; }
+-	bool pending() const { return _held && _pending; }
+-	void acknowledge() { _pending = false; }
+-	void update(int value) {
+-		// A light pull should open the menu; keep hysteresis to reject jitter.
+-		const bool next = _held ? value > 2500 : value >= 5500;
+-		if (next != _held) {
+-			_held = next;
+-			_pending = next;
+-		}
+-	}
+-	void reset() { _held = _pending = false; }
+-};
+-
+-// A request survives event polling during movie transitions and overlays.
+-// Only the actual menubar acknowledges it, and release cancels it.
+-inline MenuTrigger &menuTrigger() {
+-	static MenuTrigger trigger;
+-	return trigger;
+-}
+-
+ class ArrowKeys {
+ 	ArrowStick _stick;
+ 	unsigned _dpad = 0, _held = 0;
+diff --git a/graphics/macgui/macmenu.cpp b/graphics/macgui/macmenu.cpp
+index 982c4de..9627c51 100644
+--- a/graphics/macgui/macmenu.cpp
++++ b/graphics/macgui/macmenu.cpp
+@@ -34,8 +34,6 @@
+ #include "graphics/macgui/macwindowmanager.h"
+ #include "graphics/macgui/macwindow.h"
+ #include "graphics/macgui/macmenu.h"
+-#include "graphics/joto-stick.h"
+-#include "graphics/joto-save-menu-state.h"
+ #include "graphics/cursorman.h"
+ 
+ #define SCROLL_DELAY 100000
+@@ -74,8 +72,6 @@ struct MacMenuSubMenu;
+ MacMenuSubMenu::~MacMenuSubMenu() {
+ 	for (uint i = 0; i < items.size(); i++)
+ 		delete items[i];
+-	for (const HiddenItem &hidden : jotoHiddenItems)
+-		delete hidden.item;
+ }
+ 
+ void MacMenuSubMenu::enableAllItems() {
+@@ -364,12 +360,6 @@ MacMenuItem *MacMenu::getSubMenuItem(MacMenuItem *menu, const Common::String &it
+ 		}
+ 	}
+ 
+-	// Lingo still updates the obsolete menubar command's checkmark/name.
+-	for (const MacMenuSubMenu::HiddenItem &hidden : menu->submenu->jotoHiddenItems) {
+-		if (!hidden.item->unicode && hidden.item->text.equalsIgnoreCase(itemId))
+-			return hidden.item;
+-	}
+-
+ 	warning("MacMenu::getSubMenuItem: menu %s doesn't have item with id %s", menu->text.c_str(), itemId.c_str());
+ 	return nullptr;
+ }
+@@ -385,20 +375,8 @@ MacMenuItem *MacMenu::getSubMenuItem(MacMenuItem *menu, int itemId) {
+ 		return nullptr;
+ 	}
+ 
+-	// Keep script ordinals identical to the original installed menu,
+-	// including the hidden command and its original divider.
+-	if (itemId >= 0) {
+-		uint visibleIndex = (uint)itemId;
+-		for (const MacMenuSubMenu::HiddenItem &hidden : menu->submenu->jotoHiddenItems) {
+-			if (hidden.originalIndex == (uint)itemId)
+-				return hidden.item;
+-			if (hidden.originalIndex > (uint)itemId)
+-				break;
+-			--visibleIndex;
+-		}
+-		if (visibleIndex < menu->submenu->items.size())
+-			return menu->submenu->items[visibleIndex];
+-	}
++	if (itemId >= 0 && (uint)itemId < menu->submenu->items.size())
++		return menu->submenu->items[itemId];
+ 
+ 	warning("MacMenu::getSubMenuItem: itemId %d out of bounds in menu %s", itemId, menu->text.c_str());
+ 	return nullptr;
+@@ -415,7 +393,7 @@ int MacMenu::numberOfMenuItems(MacMenuItem *menu) {
+ 		return 0;
+ 	}
+ 
+-	return menu->submenu->items.size() + menu->submenu->jotoHiddenItems.size();
++	return menu->submenu->items.size();
+ }
+ 
+ void MacMenu::addStaticMenus(const MacMenuData *data) {
+@@ -602,28 +580,6 @@ void MacMenu::removeMenuItem(MacMenuSubMenu *submenu, uint pos) {
+ 	delete submenu->items.remove_at(pos);
+ }
+ 
+-void MacMenu::hideJotoMenuItem(MacMenuSubMenu *submenu, uint pos) {
+-	if (!submenu || pos >= submenu->items.size())
+-		return;
+-	// Convert the current visible index back to the original script index.
+-	// The hidden entries are kept sorted even when the preceding divider
+-	// is hidden after its command.
+-	uint originalIndex = pos;
+-	uint insertAt = 0;
+-	while (insertAt < submenu->jotoHiddenItems.size() &&
+-		submenu->jotoHiddenItems[insertAt].originalIndex <= originalIndex) {
+-		++originalIndex;
+-		++insertAt;
+-	}
+-	MacMenuItem *item = submenu->items.remove_at(pos);
+-	item->shortcut = 0;
+-	item->shortcutPos = -1;
+-	const MacMenuSubMenu::HiddenItem hidden = {originalIndex, item};
+-	submenu->jotoHiddenItems.insert(submenu->jotoHiddenItems.begin() + insertAt, hidden);
+-	_dimensionsDirty = true;
+-	_contentIsDirty = true;
+-}
+-
+ void MacMenu::calcDimensions() {
+ 	// Calculate menu dimensions
+ 	int y = 1;
+@@ -734,62 +690,17 @@ bool MacMenu::isJotoSaveAction(int action) const {
+ 	return false;
+ }
+ 
+-void MacMenu::markJotoCheckAction(int action, const Common::String &command) {
+-	// 0-7: volume, 8-13: the six original boolean/radio menu choices.
+-	int state = -1;
+-	for (int volume = 0; volume <= 7; ++volume) {
+-		if (command.equalsIgnoreCase(Common::String::format("selectVolume(%d)", volume))) {
+-			state = volume;
+-			break;
+-		}
+-	}
+-	const char *const commands[] = { "toggleStills", "showOracleText", "toggleCursor", "easyGame", "hardGame", "toggleMusic" };
+-	for (int i = 0; i < 6; ++i) {
+-		if (command.equalsIgnoreCase(commands[i]) ||
+-				command.equalsIgnoreCase(Common::String::format("%s()", commands[i]))) {
+-			state = 8 + i;
+-			break;
+-		}
+-	}
+-	if (state >= 0) {
+-		JotoCheckAction binding = { action, state };
+-		_jotoCheckActions.push_back(binding);
+-	}
+-}
+-
+-bool MacMenu::syncJotoCheckMarks(int volume, int shaman, int oracleText, int fastCursor, int difficulty, int music) {
+-	const int states[] = { shaman, oracleText, fastCursor,
+-		difficulty < 0 ? -1 : (difficulty == 1 ? 1 : 0),
+-		difficulty < 0 ? -1 : (difficulty == 2 ? 1 : 0), music };
+-	bool changed = false;
+-	for (const JotoCheckAction &binding : _jotoCheckActions) {
+-		const int checked = binding.state <= 7 ?
+-				(volume < 0 ? -1 : (volume == binding.state ? 1 : 0)) : states[binding.state - 8];
+-		if (checked < 0)
+-			continue; // Original game state not initialized yet.
+-		for (MacMenuItem *top : _items) {
+-			if (!top || !top->submenu)
+-				continue;
+-			for (MacMenuItem *item : top->submenu->items) {
+-				if (item->action == binding.action && item->checked != (checked != 0)) {
+-					setCheckMark(item, checked != 0);
+-					changed = true;
+-				}
+-			}
+-		}
+-	}
+-	return changed;
+-}
+-
+-bool MacMenu::setJotoSaveBlocked(bool blocked, bool retained) {
++bool MacMenu::setJotoSaveBlocked(bool blocked) {
+ 	bool changed = false;
+ 	for (MacMenuItem *top : _items) {
+ 		if (!top || !top->submenu)
+ 			continue;
+ 		for (MacMenuItem *item : top->submenu->items) {
+-			if (Joto::syncRetainedSaveAvailability(isJotoSaveAction(item->action), blocked,
+-					retained, item->enabled, item->jotoSaveBlocked))
++			const bool next = isJotoSaveAction(item->action) && blocked;
++			if (item->jotoSaveBlocked != next) {
++				item->jotoSaveBlocked = next;
+ 				changed = true;
++			}
+ 		}
+ 	}
+ 	if (changed) {
+@@ -854,9 +765,6 @@ void MacMenu::clearSubMenu(int id) {
+ 		delete menu->submenu->items[j];
+ 
+ 	menu->submenu->items.clear();
+-	for (const MacMenuSubMenu::HiddenItem &hidden : menu->submenu->jotoHiddenItems)
+-		delete hidden.item;
+-	menu->submenu->jotoHiddenItems.clear();
+ 	menu->submenu->highlight = -1;
+ }
+ 
+@@ -1276,8 +1184,7 @@ void MacMenu::setVisible(bool visible, bool silent) {
+ bool MacMenu::jotoMenuCursorHit(const Common::Point &pos) const {
+ 	if (!_jotoMenuStyleConfigured || !_isVisible || !_jotoMenuPointerFocused)
+ 		return false;
+-	// A modal menu owns the pointer until it closes, also when R2 opens
+-	// it while the pointer is still over the game. A non-modal visible
++	// A modal menu owns the pointer until it closes. A visible non-modal
+ 	// menubar only owns the pointer within its own bounds.
+ 	if (_active)
+ 		return true;
+@@ -1736,37 +1643,6 @@ bool MacMenu::processEvent(Common::Event &event) {
+ 			updateJotoMenuCursor(event.mouse);
+ 		}
+ 	}
+-	// R2 opens the existing modal menubar directly. The modal event loop
+-	// receives the release too, even while a submenu is open.
+-	if ((event.type == Common::EVENT_CUSTOM_ENGINE_ACTION_START ||
+-		 event.type == Common::EVENT_CUSTOM_ENGINE_ACTION_END) &&
+-		event.customType == Joto::kMenuTriggerAction) {
+-		if (event.type == Common::EVENT_CUSTOM_ENGINE_ACTION_START) {
+-			// Ignore an old queued open after a release or an already
+-			// acknowledged press. A held request is acknowledged here.
+-			if (!Joto::menuTrigger().pending())
+-				return true;
+-			if (!_jotoTriggerMenu) {
+-				_jotoTriggerWasVisible = _isVisible;
+-				_jotoClickArmed = false;
+-			}
+-			if (!_active) {
+-				_wm->activateMenu();
+-				setActive(true);
+-			}
+-			_jotoMenuPointerFocused = true;
+-			_jotoTriggerMenu = true;
+-			_contentIsDirty = true;
+-			updateJotoMenuCursor(g_system->getEventManager()->getMousePos());
+-			Joto::menuTrigger().acknowledge();
+-			debug("JOTOFix menu: opened by R2");
+-		} else if (_jotoTriggerMenu && !Joto::menuTrigger().held()) {
+-			debug("JOTOFix menu: R2 released");
+-			closeMenu();
+-		}
+-		return true;
+-	}
+-
+ 	if (!_isVisible && event.type != Common::EVENT_KEYDOWN)
+ 		return false;
+ 
+@@ -1779,10 +1655,9 @@ bool MacMenu::processEvent(Common::Event &event) {
+ 	case Common::EVENT_KEYDOWN:
+ 		return keyEvent(event);
+ 	case Common::EVENT_LBUTTONDOWN:
+-		if (_jotoTriggerMenu) _jotoClickArmed = true;
+ 		return mouseClick(event.mouse.x, event.mouse.y);
+ 	case Common::EVENT_LBUTTONUP:
+-		if (_jotoMenuStyleConfigured && _active && !_jotoTriggerMenu) {
++		if (_jotoMenuStyleConfigured && _active) {
+ 			// A click on a title opens its popup; the release on the bar
+ 			// must not immediately dismiss it. A press-drag-release over
+ 			// an item still works, as does a second click.
+@@ -1790,28 +1665,7 @@ bool MacMenu::processEvent(Common::Event &event) {
+ 			if (_bbox.contains(event.mouse))
+ 				return true;
+ 		}
+-		if (_jotoTriggerMenu) {
+-			// A held R2 is navigation only. Require a new Cross/left
+-			// mouse press and release on a real, enabled menu command.
+-			const bool armed = _jotoClickArmed;
+-			_jotoClickArmed = false;
+-			if (!armed) return true;
+-			mouseMove(event.mouse.x, event.mouse.y);
+-			if (_scrollTimerActive || _activeItem < 0 || (uint)_activeItem >= _items.size() ||
+-				!_items[_activeItem]->isEnabled() || _menustack.empty() || _activeSubItem < 0)
+-				return true;
+-			MacMenuSubMenu *submenu = _menustack.back();
+-			if (!submenu->bbox.contains(event.mouse) || (uint)_activeSubItem >= submenu->items.size())
+-				return true;
+-			MacMenuItem *item = submenu->items[_activeSubItem];
+-			if (!item->isEnabled() || item->submenu || (item->text.empty() && item->unicodeText.empty()))
+-				return true;
+-		}
+ 		return mouseRelease(event.mouse.x, event.mouse.y);
+-	case Common::EVENT_FOCUS_LOST:
+-	case Common::EVENT_INPUT_CHANGED:
+-		_jotoClickArmed = false;
+-		return false;
+ 	case Common::EVENT_MOUSEMOVE: {
+ 		const bool handled = mouseMove(event.mouse.x, event.mouse.y);
+ 		if (_jotoMenuStyleConfigured) {
+@@ -2114,9 +1968,6 @@ bool MacMenu::checkCallback(bool unicode) {
+ 
+ void MacMenu::closeMenu() {
+ 	restoreJotoMenuCursor();
+-	const bool triggerWasHidden = _jotoTriggerMenu && !_jotoTriggerWasVisible;
+-	_jotoTriggerMenu = false;
+-	_jotoClickArmed = false;
+ 	setActive(false);
+ 
+ 	if (_scrollTimerActive) {
+@@ -2124,7 +1975,7 @@ void MacMenu::closeMenu() {
+ 		g_system->getTimerManager()->removeTimerProc(&scrollCallback);
+ 	}
+ 
+-	if (triggerWasHidden || (_wm->_mode & kWMModeAutohideMenu))
++	if (_wm->_mode & kWMModeAutohideMenu)
+ 		_isVisible = false;
+ 
+ 	if (_wm->_mode & kWMModalMenuMode) {
+@@ -2175,7 +2026,7 @@ bool MacMenu::mouseRelease(int x, int y) {
+ 	_lastActiveSubItem = _activeSubItem;
+ 
+ 	// if the mode is not win95, or the click position is outside of the menu, then we close it
+-	if (haveCallBack || (!_jotoTriggerMenu && (!(_wm->_mode & kWMModeWin95) || !contains(x, y))))
++	if (haveCallBack || (!(_wm->_mode & kWMModeWin95) || !contains(x, y)))
+ 		closeMenu();
+ 	return true;
+ }
+diff --git a/graphics/macgui/macmenu.h b/graphics/macgui/macmenu.h
+index f8bbdf9..5df61fc 100644
+--- a/graphics/macgui/macmenu.h
++++ b/graphics/macgui/macmenu.h
+@@ -42,13 +42,6 @@ typedef Common::Array<MacMenuItem *> ItemArray;
+ 
+ struct MacMenuSubMenu {
+ 	ItemArray items;
+-	// Internal-only entries kept for Director's name/index lookups. The
+-	// ordinary items array remains the sole source for drawing and input.
+-	struct HiddenItem {
+-		uint originalIndex;
+-		MacMenuItem *item;
+-	};
+-	Common::Array<HiddenItem> jotoHiddenItems;
+ 	Common::Rect bbox;
+ 	int highlight;
+ 	int visStart; // Visible start
+@@ -73,8 +66,7 @@ struct MacMenuItem {
+ 	char shortcut;
+ 	int shortcutPos;
+ 	bool enabled;
+-	// Independent of the native enabled flag. The cached save actions can
+-	// be resynchronized from the owning game's original state when retained.
++	// Independent of the native enabled flag; never re-enable a script-disabled action.
+ 	bool jotoSaveBlocked = false;
+ 	bool checked;
+ 	int checkSymbol;
+@@ -124,10 +116,7 @@ public:
+ 	void setUTF8Text(bool enabled) { _utf8Text = enabled; _dimensionsDirty = true; _contentIsDirty = true; }
+ 	void markJotoSaveAction(int action) { _jotoSaveActions.push_back(action); }
+ 	bool isJotoSaveAction(int action) const;
+-	bool setJotoSaveBlocked(bool blocked, bool retained = false);
+-	// Bind checkmarks to original event scripts, independent of language or style.
+-	void markJotoCheckAction(int action, const Common::String &command);
+-	bool syncJotoCheckMarks(int volume, int shaman, int oracleText, int fastCursor, int difficulty, int music);
++	bool setJotoSaveBlocked(bool blocked);
+ 
+ 	void setCommandsCallback(void (*callback)(int, Common::String &, void *), void *data) { _ccallback = callback; _cdata = data; }
+ 	void setCommandsCallback(void (*callback)(int, Common::U32String &, void *), void *data) { _unicodeccallback = callback; _cdata = data; }
+@@ -150,7 +139,6 @@ public:
+ 	void insertMenuItem(MacMenuSubMenu *submenu, const Common::String &text, uint pos, int action = -1, int style = 0, char shortcut = 0, bool enabled = true, bool checked = false);
+ 	void insertMenuItem(MacMenuSubMenu *submenu, const Common::U32String &text, uint pos, int action = 0, int style = 0, char shortcut = 0, bool enabled = true, bool checked = false);
+ 	void removeMenuItem(MacMenuSubMenu *submenu, uint pos);
+-	void hideJotoMenuItem(MacMenuSubMenu *submenu, uint pos);
+ 	void loadMenuResource(Common::MacResManager *resFork, uint16 id);
+ 	void loadMenuBarResource(Common::MacResManager *resFork, uint16 id);
+ 	void createSubMenuFromString(int id, const char *string, int commandId);
+@@ -163,7 +151,6 @@ public:
+ 	void eventLoop(Common::Event *exitEvent = nullptr);
+ 	bool isMenuActive() const { return _active; }
+ 	bool ownsJotoMenuCursor() const { return _jotoMenuCursorPushed; }
+-	bool jotoMenuBarContains(const Common::Point &pos) const { return _jotoMenuStyleConfigured && _bbox.contains(pos); }
+ 	bool mouseClick(int x, int y);
+ 	bool draw(bool forceRedraw = false) override { return false; }
+ 	void blit(ManagedSurface *g, Common::Rect &dest) override {}
+@@ -222,9 +209,6 @@ protected:
+ 	ItemArray _items;
+ 	bool _isVisible;
+ 	bool _drawInFullscreen = false;
+-	bool _jotoTriggerMenu = false;
+-	bool _jotoTriggerWasVisible = false;
+-	bool _jotoClickArmed = false;
+ 	bool _dimensionsDirty;
+ 	bool _overlayDirty;
+ 	int _menuDropdownItemHeight;
+@@ -284,11 +268,6 @@ private:
+ 	void updateJotoMenuCursor(const Common::Point &pos);
+ 	void restoreJotoMenuCursor();
+ 	Common::Array<int> _jotoSaveActions;
+-	struct JotoCheckAction {
+-		int action;
+-		int state;
+-	};
+-	Common::Array<JotoCheckAction> _jotoCheckActions;
+ 	bool jotoBlockedSaveShortcut(uint16 key) const;
+ 	bool jotoRetroMenu() const;
+ 	uint32 jotoMenuColor(uint32 rgb) const;
+diff --git a/graphics/macgui/macwindowmanager.cpp b/graphics/macgui/macwindowmanager.cpp
+index bfc2813..3806f7e 100644
+--- a/graphics/macgui/macwindowmanager.cpp
++++ b/graphics/macgui/macwindowmanager.cpp
+@@ -33,7 +33,6 @@
+ #include "graphics/macgui/macwindow.h"
+ #include "graphics/macgui/mactextwindow.h"
+ #include "graphics/macgui/macmenu.h"
+-#include "graphics/joto-stick.h"
+ 
+ #include "image/bmp.h"
+ 
+@@ -295,7 +294,6 @@ void MacWindowManager::cleanupDesktopBmp() {
+ 
+ MacWindowManager::~MacWindowManager() {
+ 	Common::StackLock lock(_mutex);
+-	clearJotoRetainedMenu();
+ 
+ 	for (Common::HashMap<uint, BaseMacWindow *>::iterator it = _windows.begin(); it != _windows.end(); it++)
+ 		delete it->_value;
+@@ -459,8 +457,6 @@ void MacWindowManager::addWindowInitialized(MacWindow *macwindow) {
+ }
+ 
+ MacMenu *MacWindowManager::addMenu() {
+-	clearJotoRetainedMenu();
+-	_jotoInstalledMenuOwner = nullptr;
+ 	if (_menu) {
+ 		if (_menu->drawInFullscreen())
+ 			setFullRefresh(true); // Erase the previous script-installed bar.
+@@ -493,8 +489,6 @@ MacMenu *MacWindowManager::getMenu(int id) {
+ }
+ 
+ void MacWindowManager::removeMenu() {
+-	clearJotoRetainedMenu();
+-	_jotoInstalledMenuOwner = nullptr;
+ 	if (_menu) {
+ 		if (_menu->drawInFullscreen())
+ 			setFullRefresh(true); // Erase the previous script-installed bar.
+@@ -504,86 +498,6 @@ void MacWindowManager::removeMenu() {
+ 	}
+ }
+ 
+-void MacWindowManager::clearJotoRetainedMenu() {
+-	delete _jotoRetainedMenu;
+-	_jotoRetainedMenu = nullptr;
+-	_jotoRetainedMenuOwner = nullptr;
+-}
+-
+-bool MacWindowManager::hasJotoRetainedMenu(const void *owner) const {
+-	return owner && _jotoRetainedMenu && _jotoRetainedMenuOwner == owner;
+-}
+-
+-void MacWindowManager::discardJotoMenuFor(const void *owner) {
+-	if (hasJotoRetainedMenu(owner))
+-		clearJotoRetainedMenu();
+-	if (_jotoInstalledMenuOwner == owner)
+-		_jotoInstalledMenuOwner = nullptr;
+-}
+-
+-void MacWindowManager::retainJotoMenu(const void *owner) {
+-	if (!_menu) {
+-		// Repeated installMenu(0) calls for the same movie keep its cache.
+-		if (!hasJotoRetainedMenu(owner))
+-			clearJotoRetainedMenu();
+-		return;
+-	}
+-	if (!owner || _jotoInstalledMenuOwner != owner) {
+-		removeMenu();
+-		return;
+-	}
+-	clearJotoRetainedMenu();
+-	if (_menu->isMenuActive())
+-		_menu->closeMenu();
+-	_menu->setVisible(false);
+-	_windows[_menu->getId()] = nullptr;
+-	_jotoRetainedMenu = _menu;
+-	_jotoRetainedMenuOwner = owner;
+-	_jotoInstalledMenuOwner = nullptr;
+-	_menu = nullptr;
+-	_menuTimer = 0;
+-	setFullRefresh(true);
+-}
+-
+-bool MacWindowManager::processJotoRetainedMenu(Common::Event &event, const void *owner) {
+-	if (_menu || !hasJotoRetainedMenu(owner))
+-		return false;
+-
+-	// The retained menubar is only a controller fallback. Let the original
+-	// Lingo keyDown handler process keyboard input while no menu is installed.
+-	if (event.type == Common::EVENT_KEYDOWN)
+-		return false;
+-
+-	// Trial only: let the original Lingo drawCursor handler observe a
+-	// physical click in the game's menu area. Do not attach the cache
+-	// for a mouse request; R2 remains an independent controller fallback.
+-	if (event.type == Common::EVENT_LBUTTONDOWN &&
+-			_jotoRetainedMenu->jotoMenuBarContains(event.mouse)) {
+-		debug("JOTOFix native menu trial: top click passed to game pos=%d,%d",
+-				event.mouse.x, event.mouse.y);
+-		return false;
+-	}
+-	const bool triggerOpen = event.type == Common::EVENT_CUSTOM_ENGINE_ACTION_START &&
+-			event.customType == Joto::kMenuTriggerAction && Joto::menuTrigger().pending();
+-	if (!(_mode & kWMModalMenuMode) || !triggerOpen)
+-		return false;
+-
+-	// Attach only for the existing R2 modal menubar loop.
+-	MacMenu *retained = _jotoRetainedMenu;
+-	_jotoRetainedMenu = nullptr;
+-	_jotoRetainedMenuOwner = nullptr;
+-	_menu = retained;
+-	_jotoInstalledMenuOwner = owner;
+-	_windows[retained->getId()] = retained;
+-	const Common::Rect bounds = getScreenBounds();
+-	retained->resize(bounds.width(), bounds.height());
+-	debug("JOTOFix menu: restoring hidden menubar for R2");
+-	const bool handled = processEvent(event);
+-	if (_menu == retained)
+-		retainJotoMenu(owner);
+-	return handled;
+-}
+-
+ void MacWindowManager::activateMenu() {
+ 	if (!_menu || ((_mode & kWMModeAutohideMenu) && _menu->isVisible()))
+ 		return;
+@@ -858,8 +772,7 @@ bool MacWindowManager::isMenuActive() {
+ }
+ 
+ bool MacWindowManager::ownsJotoMenuCursor() const {
+-	return (_menu && _menu->ownsJotoMenuCursor()) ||
+-			(_jotoRetainedMenu && _jotoRetainedMenu->ownsJotoMenuCursor());
++	return _menu && _menu->ownsJotoMenuCursor();
+ }
+ 
+ void MacWindowManager::setActiveWindow(int id) {
+diff --git a/graphics/macgui/macwindowmanager.h b/graphics/macgui/macwindowmanager.h
+index f55945b..f0844d2 100644
+--- a/graphics/macgui/macwindowmanager.h
++++ b/graphics/macgui/macwindowmanager.h
+@@ -212,19 +212,6 @@ public:
+ 	void addMenu(int id, MacMenu *menu);
+ 
+ 	void removeMenu();
+-	// Jewels can explicitly uninstall its menubar. Preserve it for R2
+-	// and active accelerators only while its owning movie/script archive is alive.
+-	void markJotoMenuOwner(const void *owner) { _jotoInstalledMenuOwner = owner; }
+-	void retainJotoMenu(const void *owner);
+-	bool hasJotoRetainedMenu(const void *owner) const;
+-	// Project preferences also apply to a menu hidden by its owning movie.
+-	MacMenu *getJotoMenuFor(const void *owner) const {
+-		if (owner && _jotoInstalledMenuOwner == owner && _menu)
+-			return _menu;
+-		return hasJotoRetainedMenu(owner) ? _jotoRetainedMenu : nullptr;
+-	}
+-	bool processJotoRetainedMenu(Common::Event &event, const void *owner);
+-	void discardJotoMenuFor(const void *owner);
+ 	void activateMenu();
+ 
+ 	void activateScreenCopy();
+@@ -486,10 +473,6 @@ private:
+ 	uint _paletteSize;
+ 
+ 	MacMenu *_menu;
+-	MacMenu *_jotoRetainedMenu = nullptr;
+-	const void *_jotoRetainedMenuOwner = nullptr;
+-	const void *_jotoInstalledMenuOwner = nullptr;
+-	void clearJotoRetainedMenu();
+ 	uint32 _menuDelay;
+ 
+ 	Engine *_engineP;

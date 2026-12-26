@@ -1,0 +1,155 @@
+diff --git a/backends/events/default/default-events.cpp b/backends/events/default/default-events.cpp
+index 454d521..f251116 100644
+--- a/backends/events/default/default-events.cpp
++++ b/backends/events/default/default-events.cpp
+@@ -25,6 +25,7 @@
+ 
+ #include "common/system.h"
+ #include "common/config-manager.h"
++#include "common/debug.h"
+ #include "common/translation.h"
+ #include "backends/events/default/default-events.h"
+ #include "backends/keymapper/action.h"
+@@ -81,7 +82,16 @@ void DefaultEventManager::init() {
+ #endif
+ }
+ 
++static bool tracePointerEdge(const Common::Event &event) {
++	return event.type == Common::EVENT_LBUTTONDOWN || event.type == Common::EVENT_LBUTTONUP ||
++			event.type == Common::EVENT_RBUTTONDOWN || event.type == Common::EVENT_RBUTTONUP;
++}
++
+ bool DefaultEventManager::notifyEvent(const Common::Event &ev) {
++	if (tracePointerEdge(ev))
++		debug("Director pointer trace: queue ms=%u type=%d pos=%d,%d",
++				g_system->getMillis(true), (int)ev.type, ev.mouse.x, ev.mouse.y);
++
+ 	// D-pad and right stick share a keyboard state, including in the modal UI.
+ 	const unsigned before = _jotoArrowKeys.held();
+ 	const bool arrowAxis = Joto::rightStickEvent(ev);
+@@ -137,6 +147,10 @@ bool DefaultEventManager::pollEvent(Common::Event &event) {
+ 	}
+ 
+ 	event = _eventQueue.pop();
++	if (tracePointerEdge(event))
++		debug("Director pointer trace: poll ms=%u type=%d pos=%d,%d before=%d",
++				g_system->getMillis(true), (int)event.type, event.mouse.x, event.mouse.y, _buttonState);
++
+ 	bool forwardEvent = true;
+ 
+ 	// If the backend has the kFeatureNoQuit or the "Return to Launcher at Exit" option is enabled,
+@@ -349,6 +363,10 @@ void DefaultEventManager::purgeQueuedMouseEvents() {
+ 	Common::Queue<Common::Event> filteredQueue;
+ 	while (!_eventQueue.empty()) {
+ 		Common::Event event = _eventQueue.pop();
++		if (tracePointerEdge(event))
++			debug("Director pointer trace: purge ms=%u type=%d pos=%d,%d",
++					g_system->getMillis(true), (int)event.type, event.mouse.x, event.mouse.y);
++
+ 		switch (event.type) {
+ 		// Update button state even when purging events to avoid desynchronisation with real button state
+ 		case Common::EVENT_LBUTTONDOWN:
+diff --git a/backends/keymapper/keymapper.cpp b/backends/keymapper/keymapper.cpp
+index 6e40b4b..578cefb 100644
+--- a/backends/keymapper/keymapper.cpp
++++ b/backends/keymapper/keymapper.cpp
+@@ -27,6 +27,7 @@
+ #include "backends/keymapper/keymapper-defaults.h"
+ 
+ #include "common/system.h"
++#include "common/debug.h"
+ 
+ namespace Common {
+ 
+@@ -177,6 +178,14 @@ void Keymapper::setEnabledKeymapType(Keymap::KeymapType type) {
+ }
+ 
+ bool Keymapper::mapEvent(const Event &ev, List<Event> &mappedEvents) {
++	// Trace only discrete pointer/controller edges, never axis or motion samples.
++	const bool joyEdge = ev.type == EVENT_JOYBUTTON_DOWN || ev.type == EVENT_JOYBUTTON_UP;
++	const bool mouseEdge = ev.type == EVENT_LBUTTONDOWN || ev.type == EVENT_LBUTTONUP ||
++			ev.type == EVENT_RBUTTONDOWN || ev.type == EVENT_RBUTTONUP;
++	if (joyEdge || mouseEdge)
++		debug("Director pointer trace: map-in ms=%u type=%d joy=%d enabled=%d",
++				g_system->getMillis(true), (int)ev.type, joyEdge ? (int)ev.joystick.button : -1, (int)_enabled);
++
+ 	// These raw controller inputs have dedicated JOTOFix state machines.
+ 	if (Joto::rightStickEvent(ev) || Joto::dpadIndex(ev) >= 0)
+ 		return false;
+@@ -202,6 +211,10 @@ bool Keymapper::mapEvent(const Event &ev, List<Event> &mappedEvents) {
+ 	bool matchedAction = !actions.empty();
+ 	for (const auto &action : actions) {
+ 		Event mappedEvent = executeAction(action, ev);
++		if (joyEdge || mouseEdge)
++			debug("Director pointer trace: map-out ms=%u from=%d to=%d",
++					g_system->getMillis(true), (int)ev.type, (int)mappedEvent.type);
++
+ 		if (mappedEvent.type == EVENT_INVALID) {
+ 			continue;
+ 		}
+diff --git a/engines/director/events.cpp b/engines/director/events.cpp
+index 0c5924e..2702794 100644
+--- a/engines/director/events.cpp
++++ b/engines/director/events.cpp
+@@ -74,6 +74,16 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
+ 					if (movie) {
+ 						const bool left = (buttons & Common::EventManager::LBUTTON) != 0;
+ 						const bool right = (buttons & Common::EventManager::RBUTTON) != 0;
++						if ((!left && (movie->_pointerReleaseOwner.owns(PointerReleaseOwner::kLeft) ||
++								movie->_d4ScriptPressOwner.owns(PointerReleaseOwner::kLeft))) ||
++								(!right && (movie->_pointerReleaseOwner.owns(PointerReleaseOwner::kRight) ||
++								movie->_d4ScriptPressOwner.owns(PointerReleaseOwner::kRight))))
++							debug("Director pointer trace: reconcile ms=%u movie=%s buttons=%d physical=%d%d script=%d%d",
++									g_system->getMillis(true), movie->getMacName().c_str(), buttons,
++									(int)movie->_pointerReleaseOwner.owns(PointerReleaseOwner::kLeft),
++									(int)movie->_pointerReleaseOwner.owns(PointerReleaseOwner::kRight),
++									(int)movie->_d4ScriptPressOwner.owns(PointerReleaseOwner::kLeft),
++									(int)movie->_d4ScriptPressOwner.owns(PointerReleaseOwner::kRight));
+ 						movie->_pointerReleaseOwner.reconcile(left, right);
+ 						movie->_d4ScriptPressOwner.reconcile(left, right);
+ 					}
+@@ -82,6 +92,11 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
+ 			break;
+ 		}
+ 
++		if (event.type == Common::EVENT_LBUTTONDOWN || event.type == Common::EVENT_LBUTTONUP ||
++				event.type == Common::EVENT_RBUTTONDOWN || event.type == Common::EVENT_RBUTTONUP)
++			debug("Director pointer trace: route ms=%u type=%d pos=%d,%d skip_wm=%d",
++					g_system->getMillis(true), (int)event.type, event.mouse.x, event.mouse.y, (int)skipWindowManager);
++
+ 		if (Director::DT::isMouseInputIgnored()) {
+ 			if (Common::isMouseEvent(event)) {
+ 				if (event.type == Common::EVENT_LBUTTONDOWN) {
+@@ -124,6 +139,9 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
+ 				Movie *movie = window ? window->getCurrentMovie() : nullptr;
+ 				if (!movie || !movie->_pointerReleaseOwner.owns(button))
+ 					continue;
++				debug("Director pointer trace: capture ms=%u movie=%s visible=%d type=%d",
++						g_system->getMillis(true), movie->getMacName().c_str(),
++						(int)window->getMacWindow()->isVisible(), (int)event.type);
+ 				if (event.type == Common::EVENT_LBUTTONUP)
+ 					_wm->_mouseDown = false;
+ 				if (!window->getMacWindow()->isVisible()) {
+@@ -253,6 +271,12 @@ bool Window::processSysEvent(Common::Event &event) {
+ }
+ 
+ bool Movie::processSysEvent(Common::Event &event) {
++	if (event.type == Common::EVENT_LBUTTONDOWN || event.type == Common::EVENT_LBUTTONUP ||
++			event.type == Common::EVENT_RBUTTONDOWN || event.type == Common::EVENT_RBUTTONUP)
++		debug("Director pointer trace: movie ms=%u name=%s type=%d pos=%d,%d modal=%d",
++				g_system->getMillis(true), _macName.c_str(), (int)event.type, event.mouse.x, event.mouse.y,
++				(int)_inGuiMessageBox);
++
+ 	// When in GUI message box is being shown, movie may record clicking on the message box as a movie event
+ 	// Make sure that these events (mouseUp, mouseDown) are not recorded in the movie
+ 	if (_inGuiMessageBox) {
+@@ -276,6 +300,9 @@ bool Movie::processSysEvent(Common::Event &event) {
+ 		switch (event.type) {
+ 		case Common::EVENT_LBUTTONDOWN:
+ 		case Common::EVENT_RBUTTONDOWN:
++			if (_pointerReleaseOwner.owns(button) || _d4ScriptPressOwner.owns(button))
++				debug("Director pointer trace: repeated press without routed release ms=%u movie=%s button=%d",
++						g_system->getMillis(true), _macName.c_str(), (int)button);
+ 			_pointerReleaseOwner.press(button);
+ 			_d4ScriptPressOwner.release(button);
+ 			break;

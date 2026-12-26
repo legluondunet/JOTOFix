@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Integration build 132: Windows-only validation of the consolidated branch.
+  # Integration build 133: remove R2 menu fallback and trace missing pointer release (Windows only).
   push:
     branches: [integration/native-input-main]
     paths: ['.github/workflows/build.yml']
