@@ -1,16 +1,8 @@
 diff --git a/engines/director/events.cpp b/engines/director/events.cpp
-index 9aea742..3b08a91 100644
+index 258b9aa..bf9c742 100644
 --- a/engines/director/events.cpp
 +++ b/engines/director/events.cpp
-@@ -20,6 +20,7 @@
-  */
- 
- #include "common/events.h"
-+#include "common/config-manager.h"
- #include "common/keyboard.h"
- #include "common/system.h"
- #include "graphics/joto-language.h"
-@@ -67,6 +68,22 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
+@@ -82,6 +82,22 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
  	while (true) {
  		const Movie *menuOwner = _stage ? _stage->getCurrentMovie() : nullptr;
  		if (!pollEvent(event)) {
@@ -33,7 +25,7 @@ index 9aea742..3b08a91 100644
  			// R2 may have been polled by a script, movie transition, or
  			// temporary panel before the menubar became available. A
  			// held, unacknowledged request is retried in normal processing.
-@@ -113,7 +130,30 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
+@@ -146,7 +162,30 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
  		bool stoneReleaseCaptured = false;
  		const bool buttonDown = event.type == Common::EVENT_LBUTTONDOWN || event.type == Common::EVENT_RBUTTONDOWN;
  		const bool buttonUp = event.type == Common::EVENT_LBUTTONUP || event.type == Common::EVENT_RBUTTONUP;
@@ -65,7 +57,7 @@ index 9aea742..3b08a91 100644
  			for (Window *window : _windowList) {
  				if (!window || !window->getMacWindow()->isVisible())
  					continue;
-@@ -129,8 +169,10 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
+@@ -162,8 +201,10 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
  				const uint8 button = (event.type == Common::EVENT_RBUTTONDOWN || event.type == Common::EVENT_RBUTTONUP) ? 2 : 1;
  				// A genuine accepted game press owns its release even if
  				// the pointer left the movie or R2 opened the menu meanwhile.
@@ -78,7 +70,7 @@ index 9aea742..3b08a91 100644
  					Common::Event release = event;
  					// Match the normal MacWindow callback coordinate space
  					// for either button, including the window border offset.
-@@ -244,6 +286,33 @@ bool Window::processSysEvent(Common::Event &event) {
+@@ -294,6 +335,33 @@ bool Window::processSysEvent(Common::Event &event) {
  	return flag;
  }
  
@@ -112,7 +104,7 @@ index 9aea742..3b08a91 100644
  bool Movie::processSysEvent(Common::Event &event) {
  	// When in GUI message box is being shown, movie may record clicking on the message box as a movie event
  	// Make sure that these events (mouseUp, mouseDown) are not recorded in the movie
-@@ -260,7 +329,38 @@ bool Movie::processSysEvent(Common::Event &event) {
+@@ -310,7 +378,38 @@ bool Movie::processSysEvent(Common::Event &event) {
  	// between mouseDown and mouseUp. Do not accumulate more gestures
  	// while a previous one is queued or animating: later presses would
  	// overwrite these globals before the previous release can finish.
@@ -153,7 +145,7 @@ index 9aea742..3b08a91 100644
  		const bool up = event.type == Common::EVENT_LBUTTONUP || event.type == Common::EVENT_RBUTTONUP;
  		const uint8 button = (event.type == Common::EVENT_RBUTTONDOWN || event.type == Common::EVENT_RBUTTONUP) ? 2 : 1;
 diff --git a/engines/director/lingo/lingo-events.cpp b/engines/director/lingo/lingo-events.cpp
-index d658510..5559149 100644
+index e06d41d..4a0c94f 100644
 --- a/engines/director/lingo/lingo-events.cpp
 +++ b/engines/director/lingo/lingo-events.cpp
 @@ -759,8 +759,17 @@ void Movie::queueEvent(Common::Queue<LingoEvent> &queue, LEvent event, int targe
@@ -174,7 +166,7 @@ index d658510..5559149 100644
  }
  
  
-@@ -866,6 +875,9 @@ void Lingo::processEvents(Common::Queue<LingoEvent> &queue, bool isInputEvent) {
+@@ -844,6 +853,9 @@ void Lingo::processEvents(Common::Queue<LingoEvent> &queue, bool isInputEvent) {
  
  	while (!queue.empty()) {
  		LingoEvent el = queue.pop();
@@ -184,7 +176,7 @@ index d658510..5559149 100644
  
  		if (sc->_playState == kPlayStopped && el.event != kEventStopMovie)
  			continue;
-@@ -907,7 +919,8 @@ void Lingo::processEvents(Common::Queue<LingoEvent> &queue, bool isInputEvent) {
+@@ -885,7 +897,8 @@ void Lingo::processEvents(Common::Queue<LingoEvent> &queue, bool isInputEvent) {
  			debug("JOTOFix stone25: handler start event=%s id=%d source=%s channel=%d script=%s pos=%d,%d",
  					_eventHandlerTypes[el.event], el.eventId, eventHandlerSourceType2str(el.eventHandlerSourceType),
  					el.channelId, el.scriptId.asString().c_str(), el.mousePos.x, el.mousePos.y);
@@ -194,7 +186,7 @@ index d658510..5559149 100644
  		if (traceStone && completed) {
  			Channel *tile = sc->getChannelById(el.channelId);
  			Channel *proxy = sc->getChannelById(45);
-@@ -944,7 +957,7 @@ void Lingo::processEvents(Common::Queue<LingoEvent> &queue, bool isInputEvent) {
+@@ -922,7 +935,7 @@ void Lingo::processEvents(Common::Queue<LingoEvent> &queue, bool isInputEvent) {
  	}
  }
  
@@ -203,7 +195,7 @@ index d658510..5559149 100644
  	if (!_eventHandlerTypes.contains(event))
  		error("processEvent: Unknown event %d", event);
  
-@@ -992,7 +1005,10 @@ bool Lingo::processEvent(LEvent event, ScriptType st, CastMemberID scriptId, int
+@@ -970,7 +983,10 @@ bool Lingo::processEvent(LEvent event, ScriptType st, CastMemberID scriptId, int
  			nargs = 1;
  		}
  
@@ -215,7 +207,7 @@ index d658510..5559149 100644
  
  		if (_state == state) {
 diff --git a/engines/director/lingo/lingo.h b/engines/director/lingo/lingo.h
-index 665904b..34270b7 100644
+index 25ab2ca..241ee66 100644
 --- a/engines/director/lingo/lingo.h
 +++ b/engines/director/lingo/lingo.h
 @@ -252,6 +252,9 @@ typedef Common::HashMap<Common::String, const TheEntity *, Common::IgnoreCase_Ha

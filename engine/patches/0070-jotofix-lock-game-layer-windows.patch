@@ -1,0 +1,30 @@
+diff --git a/engines/director/window.cpp b/engines/director/window.cpp
+index 4b3ac67..b61b8da 100644
+--- a/engines/director/window.cpp
++++ b/engines/director/window.cpp
+@@ -76,7 +76,11 @@ Window::Window(int id, bool scrollable, bool resizable, bool editable, Graphics:
+ 
+ 	// Owned by the window manager
+ 	_window = new Graphics::MacWindow(id, scrollable, resizable, editable, wm);
+-	_window->setDraggable(!_isStage);
++	// Jewels uses movie-in-a-window objects as fixed layers of its stage,
++	// not as desktop windows. Do not let a user drag those layers by the
++	// (often invisible) border. Lingo remains free to move/resize them.
++	const bool fixedGameLayers = !strcmp(_vm->getGameId(), "jewels1");
++	_window->setDraggable(!_isStage && !fixedGameLayers);
+ 
+ 	_window->setCallback(commandsWindowCallback, this);
+ 
+diff --git a/graphics/macgui/macwindow.cpp b/graphics/macgui/macwindow.cpp
+index 1f5068e..4c83200 100644
+--- a/graphics/macgui/macwindow.cpp
++++ b/graphics/macgui/macwindow.cpp
+@@ -578,7 +578,7 @@ bool MacWindow::processEvent(Common::Event &event) {
+ 	case Common::EVENT_LBUTTONDOWN:
+ 		setHighlight(click);
+ 
+-		if (click == kBorderBorder) {
++		if (click == kBorderBorder && _draggable) {
+ 			_beingDragged = true;
+ 
+ 			_draggedX = event.mouse.x;

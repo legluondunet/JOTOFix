@@ -1,0 +1,1032 @@
+diff --git a/backends/graphics/sdl/sdl-graphics.cpp b/backends/graphics/sdl/sdl-graphics.cpp
+index d2f9e94..e1cf377 100644
+--- a/backends/graphics/sdl/sdl-graphics.cpp
++++ b/backends/graphics/sdl/sdl-graphics.cpp
+@@ -513,15 +513,9 @@ Common::Keymap *SdlGraphicsManager::getKeymap() {
+ 		keymap->addAction(act);
+ 	}
+ 
+-	act = new Action("CAPT", _("Toggle mouse capture"));
+-	act->addDefaultInputMapping("C+m");
+-	act->setCustomBackendActionEvent(kActionToggleMouseCapture);
+-	keymap->addAction(act);
+-
+-	act = new Action("RSZW", _("Toggle resizable window"));
+-	act->addDefaultInputMapping("C+r");
+-	act->setCustomBackendActionEvent(kActionToggleResizableWindow);
+-	keymap->addAction(act);
++	// JOTOFix reserves the game's original Ctrl+M (Music) and Ctrl+R
++	// (Reset Puzzle). Do not register these two ScummVM-specific keyboard
++	// actions, even if an old configuration still contains their mappings.
+ 
+ 	act = new Action("SCRS", _("Save screenshot"));
+ 	act->addDefaultInputMapping("A+s");
+diff --git a/engines/director/director.h b/engines/director/director.h
+index cf40a9c..fbc1877 100644
+--- a/engines/director/director.h
++++ b/engines/director/director.h
+@@ -252,6 +252,7 @@ public:
+ 	int getMacTicks();
+ 	Common::Array<Common::Event> _injectedEvents;
+ 	bool _jotoAboutRequested = false;
++	bool _jotoOptionsRequested = false;
+ 	// MapNavigator reports the actual displayed navigation node. The
+ 	// surrounding stage (scrnsz1.dxr) is not the player's location.
+ 	Common::String _jotoNavNode;
+diff --git a/engines/director/events.cpp b/engines/director/events.cpp
+index 9f8e79b..c86ef8b 100644
+--- a/engines/director/events.cpp
++++ b/engines/director/events.cpp
+@@ -20,6 +20,7 @@
+  */
+ 
+ #include "common/events.h"
++#include "common/config-manager.h"
+ #include "common/keyboard.h"
+ #include "common/system.h"
+ #include "graphics/joto-language.h"
+@@ -30,6 +31,8 @@
+ 
+ #include "graphics/joto-message.h"
+ #include "graphics/joto-about-panel.h"
++#include "graphics/joto-options-panel.h"
++#include "graphics/macgui/macmenu.h"
+ 
+ #include "graphics/macgui/macwindowmanager.h"
+ 
+@@ -123,6 +126,23 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
+ 			}
+ 		}
+ 
++		if (_jotoOptionsRequested) {
++			_jotoOptionsRequested = false;
++			PauseToken pause = pauseEngine();
++			const Common::String domain = Common::ConfigManager::kApplicationDomain;
++			Joto::MenuStyle style = ConfMan.hasKey("joto_menu_style", domain) ?
++				Joto::parseMenuStyle(ConfMan.get("joto_menu_style", domain)) : Joto::Macintosh;
++			Joto::OptionsPanel options(style);
++			if (options.run(style)) {
++				ConfMan.set("joto_menu_style", Joto::menuStyleKey(style), domain);
++				ConfMan.flushToDisk();
++				// The R2 loop may already have detached a previously hidden menu.
++				if (Graphics::MacMenu *menu = _wm->getJotoMenuFor(_stage ? _stage->getCurrentMovie() : nullptr))
++					menu->setJotoMenuStyle(style);
++				debug("JOTOFix menu style: %s", Joto::menuStyleKey(style));
++			}
++		}
++
+ 		// The menu callback only requests the panel; the Mac menu must close
+ 		// and restore the game frame before the new overlay captures it.
+ 		if (_jotoAboutRequested) {
+diff --git a/engines/director/lingo/lingo-builtins.cpp b/engines/director/lingo/lingo-builtins.cpp
+index ed11588..d1bf08e 100644
+--- a/engines/director/lingo/lingo-builtins.cpp
++++ b/engines/director/lingo/lingo-builtins.cpp
+@@ -20,11 +20,13 @@
+  */
+ 
+ #include "common/system.h"
++#include "common/config-manager.h"
+ #include "common/translation.h"
+ 
+ #include "director/types.h"
+ #include "graphics/joto-message.h"
+ #include "graphics/joto-about.h"
++#include "graphics/joto-menu-style.h"
+ 
+ #include "graphics/macgui/macwindowmanager.h"
+ 
+@@ -2839,6 +2841,66 @@ void LB::b_importFileInto(int nargs) {
+ 	score->refreshPointersForCastMemberID(dst.asMemberID());
+ }
+ 
++// The original Hide/Show Menubar command is redundant with JOTOFix's
++// automatic menu display. Match only the known English and French labels.
++static bool jotoObsoleteMenuVisibilityCommand(const Graphics::MacMenuItem *item) {
++	if (item->unicode || item->submenu)
++		return false;
++	Common::String name = item->text;
++	name.trim();
++	return name.equalsIgnoreCase("Hide Menubar") ||
++		name.equalsIgnoreCase("Hide Menu Bar") ||
++		name.equalsIgnoreCase("Show Menubar") ||
++		name.equalsIgnoreCase("Show Menu Bar") ||
++		name.equalsIgnoreCase("Masquer la barre de menus") ||
++		name.equalsIgnoreCase("Masquer la barre des menus") ||
++		name.equalsIgnoreCase("Afficher la barre de menus") ||
++		name.equalsIgnoreCase("Afficher la barre des menus");
++}
++
++static bool jotoMenuSeparator(const Graphics::MacMenuItem *item) {
++	return !item->submenu && item->text.empty() && item->unicodeText.empty();
++}
++
++static void jotoHideObsoleteMenuVisibilityCommands(Graphics::MacMenu *menu) {
++	for (int i = 0; i < menu->numberOfMenus(); ++i) {
++		Graphics::MacMenuItem *top = menu->getMenuItem(i);
++		if (!top || !top->submenu)
++			continue;
++		Graphics::MacMenuSubMenu *sub = top->submenu;
++		for (uint j = 0; j < sub->items.size();) {
++			if (!jotoObsoleteMenuVisibilityCommand(sub->items[j])) {
++				++j;
++				continue;
++			}
++			// Hide the row and clear Ctrl+H, but retain the original object
++			// for Lingo commands that still access its checkmark or name.
++			menu->hideJotoMenuItem(sub, j);
++			// Remove only a separator made redundant by removing this row:
++			// the usual case is the final Hide Menubar entry and its divider.
++			while (j > 0 && jotoMenuSeparator(sub->items[j - 1]) &&
++				(j == sub->items.size() || jotoMenuSeparator(sub->items[j]))) {
++				menu->hideJotoMenuItem(sub, j - 1);
++				--j;
++			}
++			while (j == 0 && !sub->items.empty() && jotoMenuSeparator(sub->items[0]))
++				menu->hideJotoMenuItem(sub, 0);
++		}
++	}
++}
++
++static Joto::MenuStyle jotoConfiguredMenuStyle() {
++	const Common::String domain = Common::ConfigManager::kApplicationDomain;
++	const Joto::MenuStyle style = ConfMan.hasKey("joto_menu_style", domain) ?
++		Joto::parseMenuStyle(ConfMan.get("joto_menu_style", domain)) : Joto::Macintosh;
++	static bool logged = false;
++	if (!logged) {
++		debug("JOTOFix menu style: loaded=%s", Joto::menuStyleKey(style));
++		logged = true;
++	}
++	return style;
++}
++
+ void menuCommandsCallback(int action, Common::String &text, void *data) {
+ 	if (Common::String(g_director->getGameId()) == "jewels1")
+ 		debug("JOTOFix menu: command action=%d text=%s", action, Common::toPrintable(text).c_str());
+@@ -2846,6 +2908,10 @@ void menuCommandsCallback(int action, Common::String &text, void *data) {
+ 		g_director->_jotoAboutRequested = true;
+ 		return;
+ 	}
++	if (action == Joto::kOptionsCommand && Common::String(g_director->getGameId()) == "jewels1") {
++		g_director->_jotoOptionsRequested = true;
++		return; // Open only after the menu loop restores the game frame.
++	}
+ 	g_director->getStage()->getCurrentMovie()->queueInputEvent(kEventMenuCallback, action);
+ }
+ 
+@@ -2896,6 +2962,9 @@ void LB::b_installMenu(int nargs) {
+ 
+ 	Graphics::MacMenu *menu = g_director->_wm->addMenu();
+ 	menu->setUTF8Text(utf8Menu);
++	const bool jotoMenu = Common::String(g_director->getGameId()) == "jewels1";
++	if (jotoMenu)
++		menu->setJotoMenuStyle(jotoConfiguredMenuStyle());
+ 	int submenu = -1;
+ 	Common::String submenuText;
+ 	Common::String command;
+@@ -3028,13 +3097,28 @@ void LB::b_installMenu(int nargs) {
+ 		menu->createSubMenuFromString(submenu, submenuText.c_str(), 0);
+ 	}
+ 
+-	// Append the project menu without changing the order or action IDs of
+-	// the original game menus.
+-	if (Common::String(g_director->getGameId()) == "jewels1") {
++	// Keep the order and action IDs of the remaining original commands.
++	if (jotoMenu) {
++		jotoHideObsoleteMenuVisibilityCommands(menu);
++		// Do not advertise a raw menu accelerator when no Lingo event handler
++		// exists. Keep the menu label, action ID, and enabled state untouched.
++		for (int i = 0; i < menu->numberOfMenus(); ++i) {
++			Graphics::MacMenuItem *top = menu->getMenuItem(i);
++			if (!top || !top->submenu)
++				continue;
++			for (Graphics::MacMenuItem *item : top->submenu->items) {
++				if (item->shortcut && (!Joto::menuShortcutKeySupported((unsigned char)item->shortcut) ||
++					item->action <= 0 || !mainArchive->getScriptContext(kEventScript, item->action))) {
++					item->shortcut = 0;
++					item->shortcutPos = -1;
++				}
++			}
++		}
+ 		g_director->_wm->markJotoMenuOwner(movie);
+ 		debug("JOTOFix menu: game installed menu movie=%s", movie->getMacName().c_str());
+ 		int id = menu->addMenuItem(nullptr, Common::String("JOTOFix"));
+ 		Graphics::MacMenuSubMenu *items = menu->addSubMenu(nullptr, id);
++		menu->addMenuItem(items, Common::String("Options"), Joto::kOptionsCommand);
+ 		menu->addMenuItem(items, Common::String(g_director->getLanguage() == Common::FR_FRA ?
+ 			"A propos de" : "About"), Joto::kAboutCommand);
+ 	}
+diff --git a/graphics/joto-menu-style.h b/graphics/joto-menu-style.h
+new file mode 100644
+index 0000000..032490b
+--- /dev/null
++++ b/graphics/joto-menu-style.h
+@@ -0,0 +1,56 @@
++/* JOTOFix menu appearance preferences. GPL-3.0-or-later. */
++#ifndef GRAPHICS_JOTO_MENU_STYLE_H
++#define GRAPHICS_JOTO_MENU_STYLE_H
++
++#include "common/str.h"
++
++namespace Joto {
++
++// Appearance only: never change the MacWindowManager's engine mode or
++// input behavior. The first value preserves its original drawing path.
++enum MenuStyle { Macintosh = 0, Windows31, Windows95, MenuStyleCount };
++enum { kOptionsCommand = 0x7ffffff9 };
++
++inline const char *menuStyleKey(MenuStyle style) {
++	switch (style) {
++	case Windows31: return "windows31";
++	case Windows95: return "windows95";
++	default: return "macintosh";
++	}
++}
++
++inline MenuStyle parseMenuStyle(const Common::String &key) {
++	if (key.equalsIgnoreCase("windows31")) return Windows31;
++	if (key.equalsIgnoreCase("windows95")) return Windows95;
++	return Macintosh;
++}
++
++inline const char *menuStyleLabel(MenuStyle style) {
++	switch (style) {
++	case Windows31: return "Windows 3.1";
++	case Windows95: return "Windows 95";
++	default: return "Macintosh";
++	}
++}
++
++// The inherited shortcut dispatcher accepts printable ASCII with a modifier.
++inline bool menuShortcutKeySupported(unsigned int key) {
++	return key >= 0x20 && key <= 0x7e;
++}
++
++// Original retro-inspired palettes. One flat, cool-toned style and one raised
++// grey style, each with its own selection contrast; no OS artwork.
++struct MenuPalette {
++	uint32 bar, popup, text, disabled, border, light, shadow, active, selected, selectedText;
++};
++
++inline MenuPalette menuPalette(MenuStyle style) {
++	if (style == Windows95)
++		return {0xc2c3c5, 0xc2c3c5, 0x181a1d, 0x74767b, 0x505257,
++			0xf7f7f8, 0x85878a, 0x172b73, 0x172b73, 0xffffff};
++	return {0xe9f1f3, 0xf0f6f7, 0x161b20, 0x8c99a8, 0x353d45,
++		0xffffff, 0x48515a, 0xaac7ed, 0xaac7ed, 0x161b20};
++}
++
++} // namespace Joto
++#endif
+diff --git a/graphics/joto-options-panel.h b/graphics/joto-options-panel.h
+new file mode 100644
+index 0000000..1d1ab14
+--- /dev/null
++++ b/graphics/joto-options-panel.h
+@@ -0,0 +1,160 @@
++/* JOTOFix translucent preferences panel. GPL-3.0-or-later. */
++#ifndef GRAPHICS_JOTO_OPTIONS_PANEL_H
++#define GRAPHICS_JOTO_OPTIONS_PANEL_H
++
++#include "graphics/joto-overlay.h"
++#include "graphics/joto-language.h"
++#include "graphics/joto-menu-style.h"
++
++namespace Joto {
++
++// Stage a preference locally. Only an explicit Apply commits it; cancellation,
++// focus changes, quitting, and pointer hover leave the configuration intact.
++class OptionsPanel : private Overlay {
++	enum { None = -1, Cancel = MenuStyleCount, Apply };
++	MenuStyle _pending;
++	int _focus, _pressed = None;
++	bool _done = false, _accepted = false;
++
++	Common::Rect bounds(int choice) const {
++		if (choice == Cancel) return Common::Rect(66, 278, 220, 316);
++		if (choice == Apply) return Common::Rect(260, 278, 414, 316);
++		return Common::Rect(66, 126 + choice * 37, 414, 160 + choice * 37);
++	}
++
++	int hit(Common::Point p) const {
++		if (!mapPoint(p)) return None;
++		for (int i = 0; i <= Apply; ++i)
++			if (bounds(i).contains(p)) return i;
++		return None;
++	}
++
++	void draw() override {
++		_surface.fillRect(Common::Rect(W, H), rgba(153));
++		text(Common::U32String("Options"), 24, 44, W - 48, true, 2);
++		text(label("Menu style", "Style des menus"), 66, 94, 348);
++		_surface.fillRect(Common::Rect(66, 114, 414, 115), rgba(150, 255));
++		const int focused = _pointerMode ? hit(_pointer) : _focus;
++		for (int i = 0; i < MenuStyleCount; ++i) {
++			const Common::Rect row = bounds(i);
++			if (focused == i) {
++				_surface.fillRect(row, rgba(165, 45));
++				_surface.frameRect(row, rgba(255, 255));
++			}
++			const int cy = (row.top + row.bottom) / 2;
++			_surface.frameRect(Common::Rect(80, cy - 6, 92, cy + 6), rgba(255, 255));
++			if (i == (int)_pending)
++				_surface.fillRect(Common::Rect(83, cy - 3, 89, cy + 3), rgba(255, 255));
++			text(Common::String(menuStyleLabel((MenuStyle)i)), 107, cy - textHeight() / 2, 295);
++		}
++		_surface.fillRect(Common::Rect(66, 248, 414, 249), rgba(150, 255));
++		button(bounds(Cancel), label("Cancel", "Annuler"), focused == Cancel, true);
++		button(bounds(Apply), label("Apply", "Appliquer"), focused == Apply, true);
++		compose();
++	}
++
++	void activate(int choice) {
++		if (choice >= 0 && choice < MenuStyleCount) {
++			_pending = (MenuStyle)choice;
++			_focus = choice;
++			_dirty = true;
++		} else if (choice == Apply || choice == Cancel) {
++			_accepted = choice == Apply;
++			_done = true;
++		}
++	}
++
++	void move(int x, int y) {
++		_pointerMode = false;
++		pointerReset();
++		if (y < 0) _focus = _focus >= Cancel ? MenuStyleCount - 1 : MAX(0, _focus - 1);
++		if (y > 0 && _focus < Cancel) _focus = _focus == MenuStyleCount - 1 ? Apply : _focus + 1;
++		if (x && _focus >= Cancel) _focus = x < 0 ? Cancel : Apply;
++		_dirty = true;
++	}
++
++	void key(const Common::Event &ev) {
++		switch (ev.kbd.keycode) {
++		case Common::KEYCODE_UP: move(0, -1); break;
++		case Common::KEYCODE_DOWN: move(0, 1); break;
++		case Common::KEYCODE_LEFT: move(-1, 0); break;
++		case Common::KEYCODE_RIGHT: move(1, 0); break;
++		case Common::KEYCODE_TAB: _pointerMode = false; pointerReset(); _focus = (_focus + 1) % (Apply + 1); _dirty = true; break;
++		case Common::KEYCODE_RETURN:
++		case Common::KEYCODE_KP_ENTER:
++		case Common::KEYCODE_SPACE:
++			if (!ev.kbdRepeat) {
++				_pointerMode = false;
++				pointerReset();
++				activate(_focus);
++			}
++			break;
++		case Common::KEYCODE_ESCAPE: if (!ev.kbdRepeat) activate(Cancel); break;
++		default: break;
++		}
++	}
++
++	void joystick(byte b) {
++		switch (b) {
++		case Common::JOYSTICK_BUTTON_DPAD_UP: move(0, -1); break;
++		case Common::JOYSTICK_BUTTON_DPAD_DOWN: move(0, 1); break;
++		case Common::JOYSTICK_BUTTON_DPAD_LEFT: move(-1, 0); break;
++		case Common::JOYSTICK_BUTTON_DPAD_RIGHT: move(1, 0); break;
++		case Common::JOYSTICK_BUTTON_A: activate(_pointerMode ? hit(_pointer) : _focus); break;
++		case Common::JOYSTICK_BUTTON_B: activate(Cancel); break;
++		default: break;
++		}
++	}
++
++public:
++	explicit OptionsPanel(MenuStyle current) : _pending(current), _focus((int)current) {}
++
++	bool run(MenuStyle &result) {
++		Common::EventManager *events = g_system->getEventManager();
++		if (events->shouldQuit() || events->shouldReturnToLauncher())
++			return false;
++		begin();
++		_pointerMode = true; // Cross initially clicks the existing game cursor.
++		while (!_done && !events->shouldQuit() && !events->shouldReturnToLauncher()) {
++			if (_dirty) draw();
++			Common::Event ev;
++			while (!_done && events->pollEvent(ev)) {
++				const int before = _pointerMode ? hit(_pointer) : _focus;
++				switch (ev.type) {
++				case Common::EVENT_KEYDOWN: key(ev); break;
++				case Common::EVENT_JOYBUTTON_DOWN: joystick(ev.joystick.button); break;
++				case Common::EVENT_JOYAXIS_MOTION: pointerAxis(ev.joystick.axis, ev.joystick.position); break;
++				case Common::EVENT_MOUSEMOVE: pointerMove(ev.mouse); _pointerMode = true; break;
++				case Common::EVENT_LBUTTONDOWN: pointerMove(ev.mouse); _pointerMode = true; _pressed = hit(ev.mouse); break;
++				case Common::EVENT_LBUTTONUP:
++					pointerMove(ev.mouse); _pointerMode = true;
++					if (_pressed == hit(ev.mouse)) activate(_pressed);
++					_pressed = None;
++					break;
++				case Common::EVENT_RBUTTONDOWN: activate(Cancel); break;
++				case Common::EVENT_SCREEN_CHANGED: _pressed = None; resetFrame(); _dirty = true; break;
++				case Common::EVENT_FOCUS_LOST:
++				case Common::EVENT_INPUT_CHANGED:
++					_pressed = None; pointerReset(); _pointerMode = true; _dirty = true;
++					break;
++				case Common::EVENT_QUIT:
++				case Common::EVENT_RETURN_TO_LAUNCHER: activate(Cancel); break;
++				default: break;
++				}
++				if (before != (_pointerMode ? hit(_pointer) : _focus)) _dirty = true;
++			}
++			const int before = _pointerMode ? hit(_pointer) : _focus;
++			tickPointer();
++			if (before != (_pointerMode ? hit(_pointer) : _focus)) _dirty = true;
++			g_system->updateScreen();
++			g_system->delayMillis(10);
++		}
++		end();
++		if (!_accepted || events->shouldQuit() || events->shouldReturnToLauncher()) return false;
++		result = _pending;
++		return true;
++	}
++};
++
++} // namespace Joto
++#endif
+diff --git a/graphics/macgui/macmenu.cpp b/graphics/macgui/macmenu.cpp
+index 3f3b205..93fd48e 100644
+--- a/graphics/macgui/macmenu.cpp
++++ b/graphics/macgui/macmenu.cpp
+@@ -72,6 +72,8 @@ struct MacMenuSubMenu;
+ MacMenuSubMenu::~MacMenuSubMenu() {
+ 	for (uint i = 0; i < items.size(); i++)
+ 		delete items[i];
++	for (const HiddenItem &hidden : jotoHiddenItems)
++		delete hidden.item;
+ }
+ 
+ void MacMenuSubMenu::enableAllItems() {
+@@ -340,6 +342,12 @@ MacMenuItem *MacMenu::getSubMenuItem(MacMenuItem *menu, const Common::String &it
+ 		}
+ 	}
+ 
++	// Lingo still updates the obsolete menubar command's checkmark/name.
++	for (const MacMenuSubMenu::HiddenItem &hidden : menu->submenu->jotoHiddenItems) {
++		if (!hidden.item->unicode && hidden.item->text.equalsIgnoreCase(itemId))
++			return hidden.item;
++	}
++
+ 	warning("MacMenu::getSubMenuItem: menu %s doesn't have item with id %s", menu->text.c_str(), itemId.c_str());
+ 	return nullptr;
+ }
+@@ -355,8 +363,20 @@ MacMenuItem *MacMenu::getSubMenuItem(MacMenuItem *menu, int itemId) {
+ 		return nullptr;
+ 	}
+ 
+-	if ((uint)itemId < menu->submenu->items.size())
+-		return menu->submenu->items[itemId];
++	// Keep script ordinals identical to the original installed menu,
++	// including the hidden command and its original divider.
++	if (itemId >= 0) {
++		uint visibleIndex = (uint)itemId;
++		for (const MacMenuSubMenu::HiddenItem &hidden : menu->submenu->jotoHiddenItems) {
++			if (hidden.originalIndex == (uint)itemId)
++				return hidden.item;
++			if (hidden.originalIndex > (uint)itemId)
++				break;
++			--visibleIndex;
++		}
++		if (visibleIndex < menu->submenu->items.size())
++			return menu->submenu->items[visibleIndex];
++	}
+ 
+ 	warning("MacMenu::getSubMenuItem: itemId %d out of bounds in menu %s", itemId, menu->text.c_str());
+ 	return nullptr;
+@@ -373,7 +393,7 @@ int MacMenu::numberOfMenuItems(MacMenuItem *menu) {
+ 		return 0;
+ 	}
+ 
+-	return menu->submenu->items.size();
++	return menu->submenu->items.size() + menu->submenu->jotoHiddenItems.size();
+ }
+ 
+ void MacMenu::addStaticMenus(const MacMenuData *data) {
+@@ -560,6 +580,28 @@ void MacMenu::removeMenuItem(MacMenuSubMenu *submenu, uint pos) {
+ 	delete submenu->items.remove_at(pos);
+ }
+ 
++void MacMenu::hideJotoMenuItem(MacMenuSubMenu *submenu, uint pos) {
++	if (!submenu || pos >= submenu->items.size())
++		return;
++	// Convert the current visible index back to the original script index.
++	// The hidden entries are kept sorted even when the preceding divider
++	// is hidden after its command.
++	uint originalIndex = pos;
++	uint insertAt = 0;
++	while (insertAt < submenu->jotoHiddenItems.size() &&
++		submenu->jotoHiddenItems[insertAt].originalIndex <= originalIndex) {
++		++originalIndex;
++		++insertAt;
++	}
++	MacMenuItem *item = submenu->items.remove_at(pos);
++	item->shortcut = 0;
++	item->shortcutPos = -1;
++	const MacMenuSubMenu::HiddenItem hidden = {originalIndex, item};
++	submenu->jotoHiddenItems.insert(submenu->jotoHiddenItems.begin() + insertAt, hidden);
++	_dimensionsDirty = true;
++	_contentIsDirty = true;
++}
++
+ void MacMenu::calcDimensions() {
+ 	// Calculate menu dimensions
+ 	int y = 1;
+@@ -701,6 +743,9 @@ void MacMenu::clearSubMenu(int id) {
+ 		delete menu->submenu->items[j];
+ 
+ 	menu->submenu->items.clear();
++	for (const MacMenuSubMenu::HiddenItem &hidden : menu->submenu->jotoHiddenItems)
++		delete hidden.item;
++	menu->submenu->jotoHiddenItems.clear();
+ 	menu->submenu->highlight = -1;
+ }
+ 
+@@ -722,7 +767,8 @@ void MacMenu::appendMenu(MacMenuSubMenu *submenu, const Common::String &string,
+ 		while (i < string.size() && (string[i] != ';' && string[i] != '\r')) // Read token, consume \r for popup menu (MacPopUp)
+ 			item += string[i++];
+ 
+-		if (item.lastChar() == ']') { // we have command id
++		const bool explicitAction = item.lastChar() == ']';
++		if (explicitAction) { // we have command id
+ 			item.deleteLastChar();
+ 
+ 			const char *p = strrchr(item.c_str(), '[');
+@@ -796,6 +842,11 @@ void MacMenu::appendMenu(MacMenuSubMenu *submenu, const Common::String &string,
+ 				item = item.substr(2, Common::String::npos);
+ 			}
+ 
++			// A Jewels row without its own event script can inherit commandId
++			// from the preceding row in this parser. Never advertise that
++			// inherited action as the row's accelerator.
++			if (_jotoMenuStyleConfigured && !explicitAction)
++				shortcut = 0;
+ 			addMenuItem(submenu, item, commandId, style, shortcut, enabled, checked);
+ 		}
+ 
+@@ -842,12 +893,29 @@ Common::String MacMenu::getDisplayText(const Common::String &text) const {
+ }
+ 
+ const Common::String MacMenu::getAcceleratorString(MacMenuItem *item, const char *prefix) {
+-	if (item->shortcut == 0)
++	if (item->shortcut == 0 || (_jotoMenuStyleConfigured &&
++		(!Joto::menuShortcutKeySupported((unsigned char)item->shortcut) || item->action <= 0 || item->submenu)))
+ 		return Common::String();
+ 
++	if (jotoRetroMenu())
++		return Common::String::format("%sCtrl+%c", prefix, toupper((unsigned char)item->shortcut));
++
+ 	return Common::String::format("%s%c%c", prefix, (_wm->_fontMan->hasBuiltInFonts() ? '^' : '\x11'), item->shortcut);
+ }
+ 
++// Use the very same lookup as keyEvent(), so an inactive, duplicate or
++// unreachable command never advertises a shortcut that would do something else.
++bool MacMenu::jotoShortcutAvailable(MacMenuItem *item) {
++	if (!item->enabled || !Joto::menuShortcutKeySupported((unsigned char)item->shortcut) ||
++		item->action <= 0 || item->submenu || (item->text.empty() && item->unicodeText.empty()) ||
++		(item->unicode ? !_unicodeccallback : !_ccallback))
++		return false;
++	int menuItem, submenuItem;
++	getMenuShortCut((unsigned char)item->shortcut, menuItem, submenuItem);
++	return menuItem >= 0 && submenuItem >= 0 &&
++		_items[menuItem]->submenu->items[submenuItem] == item;
++}
++
+ void MacMenu::processTabs() {
+ 	for (uint i = 0; i < _items.size(); i++)
+ 		processSubmenuTabs(_items[i]->submenu);
+@@ -971,6 +1039,8 @@ int MacMenu::calcSubMenuWidth(MacMenuSubMenu *submenu) {
+ 				text += Common::U32String("  ");
+ 
+ 			int width = _font->getStringWidth(text);
++			if (jotoRetroMenu() && item->shortcutPos == -1)
++				width += _font->getStringWidth(getAcceleratorString(item, "  "));
+ 			if (width > maxWidth) {
+ 				maxWidth = width;
+ 			}
+@@ -1060,6 +1130,27 @@ static void underlineAccelerator(ManagedSurface *dst, const Font *font, const Co
+ 	dst->hLine(x + pos1, y + font->getFontHeight(), x + pos2 - 1, color);
+ }
+ 
++bool MacMenu::jotoRetroMenu() const {
++	// Indexed game palettes can map a retro color onto the transparent key.
++	// Keep the validated monochrome path on such surfaces.
++	return _jotoMenuStyle != Joto::Macintosh && !_wm->_pixelformat.isCLUT8();
++}
++
++uint32 MacMenu::jotoMenuColor(uint32 rgb) const {
++	return _wm->findBestColor((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255);
++}
++
++void MacMenu::jotoMenuFrame(const Common::Rect &r, const Joto::MenuPalette &palette) {
++	_composeSurface->frameRect(r, jotoMenuColor(palette.border));
++	if (_jotoMenuStyle == Joto::Windows95 && r.width() > 4 && r.height() > 4) {
++		// Inset light/shadow lines give the grey style its own raised edge.
++		_composeSurface->hLine(r.left, r.top, r.right - 2, jotoMenuColor(palette.light));
++		_composeSurface->vLine(r.left, r.top, r.bottom - 2, jotoMenuColor(palette.light));
++		_composeSurface->hLine(r.left + 1, r.bottom - 2, r.right - 2, jotoMenuColor(palette.shadow));
++		_composeSurface->vLine(r.right - 2, r.top + 1, r.bottom - 2, jotoMenuColor(palette.shadow));
++	}
++}
++
+ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
+ 	Common::Rect r(_bbox);
+ 
+@@ -1081,22 +1172,33 @@ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
+ 	} else {
+ 		_composeSurface->clear(_wm->_colorGreen);
+ 
+-		bool shouldUseDesktopArc = !(_wm->_mode & kWMModeWin95) || (_wm->_mode & kWMModeForceMacBorder);
+-
+-		// Fill in the corners with black
+-		_composeSurface->fillRect(r, _wm->_colorBlack);
+-		_composeSurface->drawRoundRect(r, shouldUseDesktopArc ? kDesktopArc : 0, _wm->_colorWhite, true);
+-
+-		r.top = 7;
+-		_composeSurface->fillRect(r, _wm->_colorWhite);
+-		r.top = kMenuHeight - 1;
+-		r.bottom++;
+-		_composeSurface->fillRect(r, _wm->_colorGreen);
+-		r.bottom--;
+-		_composeSurface->fillRect(r, _wm->_colorBlack);
++		const bool retro = jotoRetroMenu();
++		const Joto::MenuPalette palette = Joto::menuPalette(_jotoMenuStyle);
++		if (retro) {
++			_composeSurface->fillRect(r, jotoMenuColor(palette.bar));
++			_composeSurface->hLine(r.left, r.bottom - 1, r.right - 1, jotoMenuColor(palette.border));
++			if (_jotoMenuStyle == Joto::Windows95) {
++				_composeSurface->hLine(r.left, r.top, r.right - 1, jotoMenuColor(palette.light));
++				_composeSurface->hLine(r.left, r.bottom - 2, r.right - 1, jotoMenuColor(palette.shadow));
++			}
++		} else {
++			bool shouldUseDesktopArc = !(_wm->_mode & kWMModeWin95) || (_wm->_mode & kWMModeForceMacBorder);
++
++			// Preserve the original Macintosh and upstream Win95 paths.
++			_composeSurface->fillRect(r, _wm->_colorBlack);
++			_composeSurface->drawRoundRect(r, shouldUseDesktopArc ? kDesktopArc : 0, _wm->_colorWhite, true);
++
++			r.top = 7;
++			_composeSurface->fillRect(r, _wm->_colorWhite);
++			r.top = kMenuHeight - 1;
++			r.bottom++;
++			_composeSurface->fillRect(r, _wm->_colorGreen);
++			r.bottom--;
++			_composeSurface->fillRect(r, _wm->_colorBlack);
++		}
+ 
+ 		for (uint i = 0; i < _items.size(); i++) {
+-			int color = _wm->_colorBlack;
++			uint32 color = retro ? jotoMenuColor(palette.text) : _wm->_colorBlack;
+ 			MacMenuItem *it = _items[i];
+ 
+ 			if ((uint)_activeItem == i) {
+@@ -1111,9 +1213,17 @@ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
+ 					hbox.right -= 2;
+ 				}
+ 
+-				_composeSurface->fillRect(hbox, _wm->_colorBlack);
+-				color = _wm->_colorWhite;
++				if (retro) {
++					hbox.top = r.top;
++					hbox.bottom = r.bottom - 1;
++					_composeSurface->fillRect(hbox, jotoMenuColor(palette.active));
++					color = jotoMenuColor(palette.selectedText);
++				} else {
++					_composeSurface->fillRect(hbox, _wm->_colorBlack);
++					color = _wm->_colorWhite;
++				}
+ 			}
++			if (retro && !it->enabled) color = jotoMenuColor(palette.disabled);
+ 
+ 			int y = it->bbox.top + (_wm->_fontMan->hasBuiltInFonts() ? 2 : 1);
+ 			int x = _align == kTextAlignRight ? -kMenuLeftMargin : kMenuLeftMargin;
+@@ -1122,7 +1232,7 @@ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
+ 			ManagedSurface *s = _composeSurface;
+ 			int tx = x, ty = y;
+ 
+-			if (!it->enabled) {
++			if (!it->enabled && !retro) {
+ 				s = &_tempSurface;
+ 				tx = 0;
+ 				ty = 0;
+@@ -1134,7 +1244,8 @@ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
+ 				Common::UnicodeBiDiText utxt(it->unicodeText);
+ 
+ 				_font->drawString(s, utxt.visual, tx, ty, it->bbox.width(), color, _align, 0, true);
+-				underlineAccelerator(s, _font, utxt, tx + accOff, ty, it->shortcutPos, color);
++				if (!_jotoMenuStyleConfigured)
++					underlineAccelerator(s, _font, utxt, tx + accOff, ty, it->shortcutPos, color);
+ 			} else {
+ 				const Font *font = nullptr;
+ 				Common::String text = getDisplayText(it->text);
+@@ -1152,7 +1263,7 @@ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
+ 				font->drawString(s, text, tx, ty, it->bbox.width(), color, Graphics::kTextAlignLeft, 0, true);
+ 			}
+ 
+-			if (!it->enabled) {
++			if (!it->enabled && !retro) {
+ 				if (_wm->_pixelformat.bytesPerPixel == 1) {
+ 					drawMenuPattern<byte>(_tempSurface, *_composeSurface, _wm->getBuiltinPatterns()[kPatternCheckers2 - 1], x, y, it->bbox.width(), _wm->_colorGreen);
+ 				} else if (_wm->_pixelformat.bytesPerPixel == 2) {
+@@ -1190,12 +1301,19 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
+ 
+ 	bool topMenuEnabled = _activeItem == -1 || _items[_activeItem]->enabled;
+ 
+-	_composeSurface->fillRect(*r, _wm->_colorWhite);
+-	_composeSurface->frameRect(*r, _wm->_colorBlack);
+-	_composeSurface->vLine(r->right, r->top + 3, r->bottom + 1, _wm->_colorBlack);
+-	_composeSurface->vLine(r->right + 1, r->top + 3, r->bottom + 1, _wm->_colorBlack);
+-	_composeSurface->hLine(r->left + 3, r->bottom, r->right + 1, _wm->_colorBlack);
+-	_composeSurface->hLine(r->left + 3, r->bottom + 1, r->right + 1, _wm->_colorBlack);
++	const bool retro = jotoRetroMenu();
++	const Joto::MenuPalette palette = Joto::menuPalette(_jotoMenuStyle);
++	if (retro) {
++		_composeSurface->fillRect(*r, jotoMenuColor(palette.popup));
++		jotoMenuFrame(*r, palette);
++	} else {
++		_composeSurface->fillRect(*r, _wm->_colorWhite);
++		_composeSurface->frameRect(*r, _wm->_colorBlack);
++		_composeSurface->vLine(r->right, r->top + 3, r->bottom + 1, _wm->_colorBlack);
++		_composeSurface->vLine(r->right + 1, r->top + 3, r->bottom + 1, _wm->_colorBlack);
++		_composeSurface->hLine(r->left + 3, r->bottom, r->right + 1, _wm->_colorBlack);
++		_composeSurface->hLine(r->left + 3, r->bottom + 1, r->right + 1, _wm->_colorBlack);
++	}
+ 
+ 	int y = r->top + 1;
+ 	int x = _align == kTextAlignRight ? -_menuRightDropdownPadding: _menuLeftDropdownPadding;
+@@ -1224,6 +1342,12 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
+ 
+ 		Common::String text(getDisplayText(menu->items[i]->text));
+ 		Common::String acceleratorText(getAcceleratorString(menu->items[i], ""));
++		// Keep the column width stable when the game toggles a command, but
++		// only draw labels for shortcuts that would invoke that enabled item.
++		const bool showShortcut = !_jotoMenuStyleConfigured ||
++			(topMenuEnabled && jotoShortcutAvailable(menu->items[i]));
++		if (!showShortcut)
++			acceleratorText.clear();
+ 
+ 		Common::U32String unicodeText(menu->items[i]->unicodeText);
+ 
+@@ -1239,12 +1363,31 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
+ 			arrowX = r->left + 14;
+ 		}
+ 
+-		int color = _wm->_colorBlack;
++		const bool flat = retro && _jotoMenuStyle == Joto::Windows31;
++		if (retro && !acceleratorText.empty() && shortcutPos == -1) {
++			// Align the complete Ctrl+key string, not a fixed-width glyph.
++			const int width = _font->getStringWidth(acceleratorText);
++			accelX = _align == kTextAlignRight ? r->left + 7 : r->right - 7 - width;
++		}
++
++		uint32 color = retro ? jotoMenuColor(palette.text) : _wm->_colorBlack;
+ 		if (i == menu->highlight && (!text.empty() || !unicodeText.empty()) && topMenuEnabled && menu->items[i]->enabled) {
+-			color = _wm->_colorWhite;
++			color = retro ? jotoMenuColor(palette.selectedText) : _wm->_colorWhite;
+ 			Common::Rect trect(r->left, y - (_wm->_fontMan->hasBuiltInFonts() ? 1 : 0), r->right, y + _font->getFontHeight());
+ 
+-			_composeSurface->fillRect(trect, _wm->_colorBlack);
++			if (flat) {
++				// Fill the whole row, keeping the one-pixel popup outline intact.
++				trect.left += 1;
++				trect.right -= 1;
++				trect.top = MAX<int>(y, r->top + 1);
++				trect.bottom = MIN<int>(y + _menuDropdownItemHeight, r->bottom - 1);
++			} else if (retro) {
++				trect.left += 2;
++				trect.right -= 2;
++				trect.top = MAX<int>(y, r->top + 2);
++				trect.bottom = MIN<int>(y + _menuDropdownItemHeight, r->bottom - 2);
++			}
++			_composeSurface->fillRect(trect, retro ? jotoMenuColor(palette.selected) : _wm->_colorBlack);
+ 
+ 			if (_selectedItem != i) {
+ 				if (menu->items[i]->unicode) {
+@@ -1255,11 +1398,15 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
+ 			}
+ 		}
+ 
++		const bool disabled = !topMenuEnabled || !menu->items[i]->enabled;
++		const bool embossed = retro && !flat && disabled;
++		if (retro && disabled)
++			color = jotoMenuColor(palette.disabled);
+ 		if (!text.empty() || !unicodeText.empty()) {
+ 			ManagedSurface *s = _composeSurface;
+ 			int tx = x, ty = y;
+ 
+-			if (!topMenuEnabled || !menu->items[i]->enabled) {
++			if ((!topMenuEnabled || !menu->items[i]->enabled) && !retro) {
+ 				s = &_tempSurface;
+ 				tx = 0;
+ 				ty = 0;
+@@ -1271,11 +1418,16 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
+ 
+ 			if (menu->items[i]->unicode) {
+ 				Common::UnicodeBiDiText utxt(unicodeText);
++				if (embossed)
++					_font->drawString(s, utxt.visual, tx + 1, ty + 1, r->width(), jotoMenuColor(palette.light), _align, 0, true);
+ 				_font->drawString(s, utxt.visual, tx, ty, r->width(), color, _align, 0, true);
+-				underlineAccelerator(s, _font, utxt, tx + accOff, ty, shortcutPos, color);
++				if (showShortcut)
++					underlineAccelerator(s, _font, utxt, tx + accOff, ty, shortcutPos, color);
+ 			} else {
+ 				const Font *font = getMenuFont(menu->items[i]->style);
+ 
++				if (embossed)
++					font->drawString(s, text, tx + 1, ty + 1, r->width(), jotoMenuColor(palette.light), Graphics::kTextAlignLeft, 0, true);
+ 				font->drawString(s, text, tx, ty, r->width(), color, Graphics::kTextAlignLeft, 0, true);
+ 			}
+ 
+@@ -1292,13 +1444,17 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
+ 				font->drawChar(s, checkSymbol, tx - padding + offset, ty, color);
+ 			}
+ 
+-			if (!acceleratorText.empty() && shortcutPos == -1)
++			if (!acceleratorText.empty() && shortcutPos == -1) {
++				if (embossed)
++					_font->drawString(s, acceleratorText, accelX + 1, ty + 1, r->width(), jotoMenuColor(palette.light));
+ 				_font->drawString(s, acceleratorText, accelX, ty, r->width(), color);
++			}
+ 
+-			if (menu->items[i]->submenu != nullptr)
++			if (menu->items[i]->submenu != nullptr) {
+ 				drawSubMenuArrow(s, arrowX, ty, color);
++			}
+ 
+-			if (!topMenuEnabled || !menu->items[i]->enabled) {
++			if ((!topMenuEnabled || !menu->items[i]->enabled) && !retro) {
+ 				if (_wm->_pixelformat.bytesPerPixel == 1) {
+ 					drawMenuPattern<byte>(_tempSurface, *_composeSurface, _wm->getBuiltinPatterns()[kPatternCheckers2 - 1], x, y, r->width(), _wm->_colorGreen);
+ 				} else if (_wm->_pixelformat.bytesPerPixel == 2) {
+@@ -1309,7 +1465,15 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
+ 			}
+ 
+ 		} else { // Delimiter
+-			if (_wm->_pixelformat.bytesPerPixel == 1) {
++			if (retro) {
++				const int lineY = y + _menuDropdownItemHeight / 2;
++				if (flat) {
++					_composeSurface->hLine(r->left + 1, lineY, r->right - 2, jotoMenuColor(palette.border));
++				} else {
++					_composeSurface->hLine(r->left + 2, lineY, r->right - 3, jotoMenuColor(palette.shadow));
++					_composeSurface->hLine(r->left + 2, lineY + 1, r->right - 3, jotoMenuColor(palette.light));
++				}
++			} else if (_wm->_pixelformat.bytesPerPixel == 1) {
+ 				drawMenuDelimiter<byte>(*_composeSurface, r, y + _menuDropdownItemHeight / 2, _wm->_colorBlack, _wm->_colorWhite);
+ 			} else if (_wm->_pixelformat.bytesPerPixel == 2) {
+ 				drawMenuDelimiter<uint16>(*_composeSurface, r, y + _menuDropdownItemHeight / 2, _wm->_colorBlack, _wm->_colorWhite);
+@@ -1433,6 +1597,37 @@ bool MacMenu::keyEvent(Common::Event &event) {
+ 	if (event.type != Common::EVENT_KEYDOWN)
+ 		return false;
+ 
++	if (_jotoMenuStyleConfigured) {
++		if (!(event.kbd.flags & (Common::KBD_ALT | Common::KBD_CTRL | Common::KBD_META)))
++			return false;
++		uint16 key = event.kbd.ascii;
++		// SDL may report a control character (e.g. CR for Ctrl+M) or
++		// no ASCII value. Recover the letter/digit from its keycode.
++		if (!Joto::menuShortcutKeySupported(key) && (event.kbd.flags & Common::KBD_CTRL)) {
++			const Common::KeyCode code = event.kbd.keycode;
++			if ((code >= Common::KEYCODE_a && code <= Common::KEYCODE_z) ||
++				(code >= Common::KEYCODE_0 && code <= Common::KEYCODE_9))
++				key = (uint16)code;
++		}
++		if (!Joto::menuShortcutKeySupported(key))
++			return false;
++		int menuItem, submenuItem;
++		getMenuShortCut(key, menuItem, submenuItem);
++		if (menuItem < 0 || submenuItem < 0)
++			return false;
++		MacMenuItem *target = _items[menuItem]->submenu->items[submenuItem];
++		if (!jotoShortcutAvailable(target))
++			return false;
++		// A held key must not repeatedly toggle music or trigger saves.
++		if (event.kbdRepeat)
++			return true;
++		debug("JOTOFix menu shortcut: key=%c action=%d visible=%d", toupper(key), target->action, (int)_isVisible);
++		const bool handled = processMenuShortCut(key);
++		if (handled && _active)
++			closeMenu();
++		return handled;
++	}
++
+ 	if (event.kbd.flags & (Common::KBD_ALT | Common::KBD_CTRL | Common::KBD_META)) {
+ 		if (event.kbd.ascii >= 0x20 && event.kbd.ascii <= 0x7f) {
+ 			return processMenuShortCut(event.kbd.ascii);
+diff --git a/graphics/macgui/macmenu.h b/graphics/macgui/macmenu.h
+index 68efbca..3c254c5 100644
+--- a/graphics/macgui/macmenu.h
++++ b/graphics/macgui/macmenu.h
+@@ -26,6 +26,7 @@
+ #include "graphics/macgui/macfontmanager.h"
+ #include "graphics/macgui/macwindow.h"
+ #include "graphics/font.h"
++#include "graphics/joto-menu-style.h"
+ 
+ namespace Common {
+ class U32String;
+@@ -41,6 +42,13 @@ typedef Common::Array<MacMenuItem *> ItemArray;
+ 
+ struct MacMenuSubMenu {
+ 	ItemArray items;
++	// Internal-only entries kept for Director's name/index lookups. The
++	// ordinary items array remains the sole source for drawing and input.
++	struct HiddenItem {
++		uint originalIndex;
++		MacMenuItem *item;
++	};
++	Common::Array<HiddenItem> jotoHiddenItems;
+ 	Common::Rect bbox;
+ 	int highlight;
+ 	int visStart; // Visible start
+@@ -105,6 +113,16 @@ public:
+ 	static MacMenu *createMenuFromPEexe(Common::PEResources *exe, MacWindowManager *wm);
+ 
+ 	void setAlignment(Graphics::TextAlign align);
++	// JOTOFix appearance only; the engine's Mac/Win95 behavior stays intact.
++	void setJotoMenuStyle(Joto::MenuStyle style) {
++		if (!_jotoMenuStyleConfigured || _jotoMenuStyle != style)
++			_dimensionsDirty = true; // Accelerator labels can change the popup width.
++		_jotoMenuStyle = style;
++		_jotoMenuStyleConfigured = true;
++		_contentIsDirty = true;
++		_overlayDirty = false;
++	}
++
+ 	// Dynamically generated Director menus can store their labels in UTF-8.
+ 	void setUTF8Text(bool enabled) { _utf8Text = enabled; _dimensionsDirty = true; _contentIsDirty = true; }
+ 
+@@ -129,6 +147,7 @@ public:
+ 	void insertMenuItem(MacMenuSubMenu *submenu, const Common::String &text, uint pos, int action = -1, int style = 0, char shortcut = 0, bool enabled = true, bool checked = false);
+ 	void insertMenuItem(MacMenuSubMenu *submenu, const Common::U32String &text, uint pos, int action = 0, int style = 0, char shortcut = 0, bool enabled = true, bool checked = false);
+ 	void removeMenuItem(MacMenuSubMenu *submenu, uint pos);
++	void hideJotoMenuItem(MacMenuSubMenu *submenu, uint pos);
+ 	void loadMenuResource(Common::MacResManager *resFork, uint16 id);
+ 	void loadMenuBarResource(Common::MacResManager *resFork, uint16 id);
+ 	void createSubMenuFromString(int id, const char *string, int commandId);
+@@ -220,6 +239,7 @@ private:
+ 	Common::CodePage getMenuEncoding() const;
+ 	Common::String getDisplayText(const Common::String &text) const;
+ 	const Common::String getAcceleratorString(MacMenuItem *item, const char *prefix);
++	bool jotoShortcutAvailable(MacMenuItem *item);
+ 	void processTabs();
+ 	void processSubmenuTabs(MacMenuSubMenu *submenu);
+ 
+@@ -245,6 +265,12 @@ private:
+ 	const Font *_font;
+ 	Font *_loadedFont;
+ 	bool _utf8Text = false;
++	Joto::MenuStyle _jotoMenuStyle = Joto::Macintosh;
++	bool _jotoMenuStyleConfigured = false;
++	bool jotoRetroMenu() const;
++	uint32 jotoMenuColor(uint32 rgb) const;
++	void jotoMenuFrame(const Common::Rect &r, const Joto::MenuPalette &palette);
++
+ 
+ 	int _lastActiveItem;
+ 	int _lastActiveSubItem;
+diff --git a/graphics/macgui/macwindowmanager.cpp b/graphics/macgui/macwindowmanager.cpp
+index 46b2f1a..bc8fc88 100644
+--- a/graphics/macgui/macwindowmanager.cpp
++++ b/graphics/macgui/macwindowmanager.cpp
+@@ -542,7 +542,16 @@ void MacWindowManager::retainJotoMenu(const void *owner) {
+ }
+ 
+ bool MacWindowManager::processJotoRetainedMenu(Common::Event &event, const void *owner) {
+-	if (_menu || !hasJotoRetainedMenu(owner) || !(_mode & kWMModalMenuMode) ||
++	if (_menu || !hasJotoRetainedMenu(owner))
++		return false;
++
++	// An uninstalled menubar still owns the same movie's enabled keyboard
++	// accelerators. Dispatch directly, without exposing a menu to scripts
++	// or making the bar visible. Unmodified keys continue to the game.
++	if (event.type == Common::EVENT_KEYDOWN)
++		return _jotoRetainedMenu->processEvent(event);
++
++	if (!(_mode & kWMModalMenuMode) ||
+ 		event.type != Common::EVENT_CUSTOM_ENGINE_ACTION_START ||
+ 		event.customType != Joto::kMenuTriggerAction || !Joto::menuTrigger().pending())
+ 		return false;
+diff --git a/graphics/macgui/macwindowmanager.h b/graphics/macgui/macwindowmanager.h
+index 93509f9..811fe5d 100644
+--- a/graphics/macgui/macwindowmanager.h
++++ b/graphics/macgui/macwindowmanager.h
+@@ -212,11 +212,17 @@ public:
+ 	void addMenu(int id, MacMenu *menu);
+ 
+ 	void removeMenu();
+-	// Jewels can explicitly uninstall its menubar. Preserve it for an R2
+-	// hold only, and only while its owning movie/script archive is alive.
++	// Jewels can explicitly uninstall its menubar. Preserve it for R2
++	// and active accelerators only while its owning movie/script archive is alive.
+ 	void markJotoMenuOwner(const void *owner) { _jotoInstalledMenuOwner = owner; }
+ 	void retainJotoMenu(const void *owner);
+ 	bool hasJotoRetainedMenu(const void *owner) const;
++	// Project preferences also apply to a menu hidden by its owning movie.
++	MacMenu *getJotoMenuFor(const void *owner) const {
++		if (owner && _jotoInstalledMenuOwner == owner && _menu)
++			return _menu;
++		return hasJotoRetainedMenu(owner) ? _jotoRetainedMenu : nullptr;
++	}
+ 	bool processJotoRetainedMenu(Common::Event &event, const void *owner);
+ 	void discardJotoMenuFor(const void *owner);
+ 	void activateMenu();

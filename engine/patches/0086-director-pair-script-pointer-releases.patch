@@ -30,10 +30,10 @@ index f63073f..18b53a2 100644
  // dragging. Capture only an unambiguous transfer to a newly visible copy,
  // then keep the selected channel stable throughout the release event chain.
 diff --git a/engines/director/events.cpp b/engines/director/events.cpp
-index 5f94a07..41064a0 100644
+index 9c5c825..baedee7 100644
 --- a/engines/director/events.cpp
 +++ b/engines/director/events.cpp
-@@ -72,10 +72,12 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
+@@ -86,10 +86,12 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
  				const int buttons = g_system->getEventManager()->getButtonState();
  				for (Window *window : _windowList) {
  					Movie *movie = window ? window->getCurrentMovie() : nullptr;
@@ -50,7 +50,7 @@ index 5f94a07..41064a0 100644
  				}
  			}
  			// R2 may have been polled by a script, movie transition, or
-@@ -134,6 +136,7 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
+@@ -176,6 +178,7 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
  				if (!window->getMacWindow()->isVisible()) {
  					// The movie no longer accepts user input; end ownership.
  					movie->_pointerReleaseOwner.release(button);
@@ -58,7 +58,7 @@ index 5f94a07..41064a0 100644
  				} else {
  					// Use the normal MacWindow path, including widget and
  					// border cleanup, but preserve ownership across windows.
-@@ -253,22 +256,25 @@ bool Movie::processSysEvent(Common::Event &event) {
+@@ -312,22 +315,25 @@ bool Movie::processSysEvent(Common::Event &event) {
  		warning("Movie::processSysEvent: request to access frame %d of %d", sc->getCurrentFrameNum(), sc->getFramesNum());
  		return false;
  	}
@@ -94,7 +94,7 @@ index 5f94a07..41064a0 100644
  			break;
  		default:
  			break;
-@@ -401,6 +407,8 @@ bool Movie::processSysEvent(Common::Event &event) {
+@@ -460,6 +466,8 @@ bool Movie::processSysEvent(Common::Event &event) {
  			}
  
  			debugC(3, kDebugEvents, "Movie::processSysEvent(): Button Down @(%d, %d), movie '%s'", pos.x, pos.y, _macName.c_str());
@@ -103,7 +103,7 @@ index 5f94a07..41064a0 100644
  			result = processInputEvent(ev, 0, pos);
  
  			// D5 has special behavior here
-@@ -435,7 +443,9 @@ bool Movie::processSysEvent(Common::Event &event) {
+@@ -494,7 +502,9 @@ bool Movie::processSysEvent(Common::Event &event) {
  				}
  			}
  

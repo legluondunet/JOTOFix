@@ -1,0 +1,128 @@
+diff --git a/graphics/macgui/macmenu.cpp b/graphics/macgui/macmenu.cpp
+index 855d875..7183ada 100644
+--- a/graphics/macgui/macmenu.cpp
++++ b/graphics/macgui/macmenu.cpp
+@@ -916,10 +916,10 @@ void MacMenu::appendMenu(MacMenuSubMenu *submenu, const Common::String &string,
+ }
+ 
+ const Font *MacMenu::getMenuFont(int slant) {
+-	// Use a lighter proportional sans face already available to Director
+-	// for JOTOFix's flat retro menu. Keep the other styles' fonts unchanged.
++	// Use a bold proportional bitmap face: regular Geneva is too thin
++	// at the game's native resolution. Leave the other styles unchanged.
+ 	if (_jotoMenuStyleConfigured && _jotoMenuStyle == Joto::Windows31)
+-		return _wm->_fontMan->getFont(Graphics::MacFont(kMacFontGeneva, _fontSize, slant));
++		return _wm->_fontMan->getFont(Graphics::MacFont(kMacFontGeneva, _fontSize, slant | kMacFontBold));
+ #ifdef USE_FREETYPE2
+ 	if (_wm->_mode & kWMModeWin95 && !(_wm->_mode & kWMModeForceMacFontsInWin95)) {
+ 		if (!_loadedFont) {
+@@ -1497,16 +1497,27 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
+ 			}
+ 
+ 			if (menu->items[i]->checked) {
+-				const Font *font = getMenuFont(menu->items[i]->style);
+-				int checkSymbol = menu->items[i]->checkSymbol;
+-				if (!checkSymbol)
+-					checkSymbol = _wm->_fontMan->hasBuiltInFonts() ? 0xD7 : 18;
+-
+-				int padding = _align == kTextAlignRight ? -_menuRightDropdownPadding: _menuLeftDropdownPadding;
+-				int offset = _align == kTextAlignRight ? padding - font->getCharWidth(checkSymbol) : 3;
+-
+-				// calculating the padding and offset, we draw the √ at the center
+-				font->drawChar(s, checkSymbol, tx - padding + offset, ty, color);
++				if (retro) {
++					// A checkmark is interface geometry, not a font-specific
++					// MacRoman glyph. Some proportional fonts lack that glyph.
++					const int gutter = _align == kTextAlignRight ? _menuRightDropdownPadding : _menuLeftDropdownPadding;
++					const int left = _align == kTextAlignRight ? r->right - gutter + (gutter - 7) / 2 :
++							r->left + (gutter - 7) / 2;
++					const int mid = ty + _menuDropdownItemHeight / 2;
++					s->drawLine(left, mid, left + 2, mid + 2, color);
++					s->drawLine(left + 2, mid + 2, left + 6, mid - 3, color);
++					s->drawLine(left, mid + 1, left + 2, mid + 3, color);
++					s->drawLine(left + 2, mid + 3, left + 6, mid - 2, color);
++				} else {
++					const Font *font = getMenuFont(menu->items[i]->style);
++					int checkSymbol = menu->items[i]->checkSymbol;
++					if (!checkSymbol)
++						checkSymbol = _wm->_fontMan->hasBuiltInFonts() ? 0xD7 : 18;
++
++					int padding = _align == kTextAlignRight ? -_menuRightDropdownPadding: _menuLeftDropdownPadding;
++					int offset = _align == kTextAlignRight ? padding - font->getCharWidth(checkSymbol) : 3;
++					font->drawChar(s, checkSymbol, tx - padding + offset, ty, color);
++				}
+ 			}
+ 
+ 			if (!acceleratorText.empty() && shortcutPos == -1) {
+@@ -1629,6 +1640,14 @@ bool MacMenu::processEvent(Common::Event &event) {
+ 		if (_jotoTriggerMenu) _jotoClickArmed = true;
+ 		return mouseClick(event.mouse.x, event.mouse.y);
+ 	case Common::EVENT_LBUTTONUP:
++		if (_jotoMenuStyleConfigured && _active && !_jotoTriggerMenu) {
++			// A click on a title opens its popup; the release on the bar
++			// must not immediately dismiss it. A press-drag-release over
++			// an item still works, as does a second click.
++			mouseMove(event.mouse.x, event.mouse.y);
++			if (_bbox.contains(event.mouse))
++				return true;
++		}
+ 		if (_jotoTriggerMenu) {
+ 			// A held R2 is navigation only. Require a new Cross/left
+ 			// mouse press and release on a real, enabled menu command.
+diff --git a/graphics/macgui/macmenu.h b/graphics/macgui/macmenu.h
+index ee7254f..c7d52c9 100644
+--- a/graphics/macgui/macmenu.h
++++ b/graphics/macgui/macmenu.h
+@@ -159,6 +159,7 @@ public:
+ 	bool draw(ManagedSurface *g, bool forceRedraw = false) override;
+ 	void eventLoop(Common::Event *exitEvent = nullptr);
+ 	bool isMenuActive() const { return _active; }
++	bool jotoMenuBarContains(const Common::Point &pos) const { return _jotoMenuStyleConfigured && _bbox.contains(pos); }
+ 	bool mouseClick(int x, int y);
+ 	bool draw(bool forceRedraw = false) override { return false; }
+ 	void blit(ManagedSurface *g, Common::Rect &dest) override {}
+diff --git a/graphics/macgui/macwindowmanager.cpp b/graphics/macgui/macwindowmanager.cpp
+index bc8fc88..3c62627 100644
+--- a/graphics/macgui/macwindowmanager.cpp
++++ b/graphics/macgui/macwindowmanager.cpp
+@@ -551,13 +551,16 @@ bool MacWindowManager::processJotoRetainedMenu(Common::Event &event, const void
+ 	if (event.type == Common::EVENT_KEYDOWN)
+ 		return _jotoRetainedMenu->processEvent(event);
+ 
+-	if (!(_mode & kWMModalMenuMode) ||
+-		event.type != Common::EVENT_CUSTOM_ENGINE_ACTION_START ||
+-		event.customType != Joto::kMenuTriggerAction || !Joto::menuTrigger().pending())
++	const bool triggerOpen = event.type == Common::EVENT_CUSTOM_ENGINE_ACTION_START &&
++			event.customType == Joto::kMenuTriggerAction && Joto::menuTrigger().pending();
++	const bool mouseOpen = event.type == Common::EVENT_LBUTTONDOWN &&
++			_jotoRetainedMenu->jotoMenuBarContains(event.mouse);
++	if (!(_mode & kWMModalMenuMode) || (!triggerOpen && !mouseOpen))
+ 		return false;
+ 
+-	// Attach only for the existing modal menubar loop. Lingo and ordinary
+-	// mouse input still see no installed menu before and after this hold.
++	// Attach only for the existing modal menubar loop. A click in the
++	// retained bar's own rectangle opens it; all other clicks go to the
++	// puzzle as before. Lingo still sees it removed outside the loop.
+ 	MacMenu *retained = _jotoRetainedMenu;
+ 	_jotoRetainedMenu = nullptr;
+ 	_jotoRetainedMenuOwner = nullptr;
+@@ -566,8 +569,17 @@ bool MacWindowManager::processJotoRetainedMenu(Common::Event &event, const void
+ 	_windows[retained->getId()] = retained;
+ 	const Common::Rect bounds = getScreenBounds();
+ 	retained->resize(bounds.width(), bounds.height());
+-	debug("JOTOFix menu: restoring hidden menubar for R2");
++	if (mouseOpen) {
++		// Capture the game before drawing and mark it active so mouseClick
++		// does not try to allocate a second modal screen copy.
++		retained->calcDimensions();
++		activateMenu();
++		retained->setActive(true);
++	}
++	debug("JOTOFix menu: restoring hidden menubar for %s", mouseOpen ? "mouse" : "R2");
+ 	const bool handled = processEvent(event);
++	if (mouseOpen)
++		_mouseDown = false; // The modal loop consumed the mouse release.
+ 	if (_menu == retained)
+ 		retainJotoMenu(owner);
+ 	return handled;

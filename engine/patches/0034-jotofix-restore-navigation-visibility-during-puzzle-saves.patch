@@ -1,0 +1,38 @@
+diff --git a/engines/director/lingo/lingo-code.cpp b/engines/director/lingo/lingo-code.cpp
+index 26db62f..ce36bd5 100644
+--- a/engines/director/lingo/lingo-code.cpp
++++ b/engines/director/lingo/lingo-code.cpp
+@@ -1745,6 +1745,33 @@ void LC::call(const Common::String &name, int nargs, bool allowRetVal) {
+ 		return;
+ 	}
+ 
++	// Jewels' shared save script asks window "puzzle" for tellHidden.
++	// While a puzzle movie is playing, the navigation movie's handler is
++	// unavailable there. NAVIGATE and NAVLOAD implement it solely by calling
++	// gMapNavigator.mGetHidden(nodeIndex, hotSpotIndex). Use the same live
++	// object, not a guessed visibility flag or a freshly initialized map.
++	if (funcSym.type == VOIDSYM && allowRetVal && nargs == 2 &&
++			name.equalsIgnoreCase("tellHidden") && Common::String(g_director->getGameId()) == "jewels1") {
++		Datum globalName("gMapNavigator");
++		globalName.type = GLOBALREF;
++		Datum navigator = g_lingo->varFetch(globalName, true);
++		if (navigator.type == OBJECT && navigator.u.obj->getObjType() == kXObj &&
++				navigator.u.obj->getName().equalsIgnoreCase("MapNav") && !navigator.u.obj->isDisposed()) {
++			Symbol method = navigator.u.obj->getMethod("mGetHidden");
++			if (method.type == HBLTIN && method.target == navigator.u.obj && method.nargs == 2 && method.maxArgs == 2) {
++				Datum hotspotIndex = g_lingo->pop();
++				Datum nodeIndex = g_lingo->pop();
++				g_lingo->push(navigator);
++				g_lingo->push(nodeIndex);
++				g_lingo->push(hotspotIndex);
++				debug("JOTOFix save: tellHidden via live MapNav");
++				call(method, 3, true);
++				return;
++			}
++		}
++		// No live navigator: keep the original error (and atomic save rejection).
++	}
++
+ 	call(funcSym, nargs, allowRetVal);
+ }
+ 

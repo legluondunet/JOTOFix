@@ -1,16 +1,16 @@
 diff --git a/engines/director/events.cpp b/engines/director/events.cpp
-index 9f8e79b..c3f6e0a 100644
+index 7cf3c59..8fd9a5f 100644
 --- a/engines/director/events.cpp
 +++ b/engines/director/events.cpp
-@@ -34,6 +34,7 @@
- #include "graphics/macgui/macwindowmanager.h"
+@@ -38,6 +38,7 @@
  
  #include "director/director.h"
+ #include "director/joto-save-policy.h"
 +#include "director/joto-stone-drag.h"
  #include "director/archive.h"
  #include "director/movie.h"
  #include "director/score.h"
-@@ -105,8 +106,42 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
+@@ -138,8 +139,42 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
  			}
  		}
  
@@ -101,7 +101,7 @@ index 0000000..40860c0
 +} // namespace Director
 +#endif
 diff --git a/engines/director/lingo/lingo-events.cpp b/engines/director/lingo/lingo-events.cpp
-index f019c68..11e25ef 100644
+index fd810c1..6ef606c 100644
 --- a/engines/director/lingo/lingo-events.cpp
 +++ b/engines/director/lingo/lingo-events.cpp
 @@ -30,6 +30,7 @@

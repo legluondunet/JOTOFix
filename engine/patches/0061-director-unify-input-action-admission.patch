@@ -1,8 +1,8 @@
 diff --git a/engines/director/events.cpp b/engines/director/events.cpp
-index 3b08a91..1e402d3 100644
+index e83777d..437cc8b 100644
 --- a/engines/director/events.cpp
 +++ b/engines/director/events.cpp
-@@ -74,7 +74,7 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
+@@ -88,7 +88,7 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
  				const int buttons = g_system->getEventManager()->getButtonState();
  				for (Window *window : _windowList) {
  					Movie *movie = window ? window->getCurrentMovie() : nullptr;
@@ -11,7 +11,7 @@ index 3b08a91..1e402d3 100644
  						const int lost = movie->_mouseGesture.reconcile(
  								(buttons & Common::EventManager::LBUTTON) != 0,
  								(buttons & Common::EventManager::RBUTTON) != 0);
-@@ -135,7 +135,7 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
+@@ -167,7 +167,7 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
  					MouseGesture::kRight : MouseGesture::kLeft;
  			for (Window *window : _windowList) {
  				Movie *movie = window ? window->getCurrentMovie() : nullptr;
@@ -20,7 +20,7 @@ index 3b08a91..1e402d3 100644
  						!movie->_mouseGesture.owns(button))
  					continue;
  				if (event.type == Common::EVENT_LBUTTONUP)
-@@ -169,9 +169,8 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
+@@ -201,9 +201,8 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
  				const uint8 button = (event.type == Common::EVENT_RBUTTONDOWN || event.type == Common::EVENT_RBUTTONUP) ? 2 : 1;
  				// A genuine accepted game press owns its release even if
  				// the pointer left the movie or R2 opened the menu meanwhile.
@@ -32,7 +32,7 @@ index 3b08a91..1e402d3 100644
  				if (buttonUp && (ownsRelease || (held && !_wm->isMenuActive()))) {
  					Common::Event release = event;
  					// Match the normal MacWindow callback coordinate space
-@@ -286,31 +285,41 @@ bool Window::processSysEvent(Common::Event &event) {
+@@ -335,31 +334,41 @@ bool Window::processSysEvent(Common::Event &event) {
  	return flag;
  }
  
@@ -85,7 +85,7 @@ index 3b08a91..1e402d3 100644
  }
  
  bool Movie::processSysEvent(Common::Event &event) {
-@@ -325,59 +334,37 @@ bool Movie::processSysEvent(Common::Event &event) {
+@@ -374,65 +383,37 @@ bool Movie::processSysEvent(Common::Event &event) {
  		warning("Movie::processSysEvent: request to access frame %d of %d", sc->getCurrentFrameNum(), sc->getFramesNum());
  		return false;
  	}
@@ -109,10 +109,16 @@ index 3b08a91..1e402d3 100644
 -			// A Score tempo that expressly waits for a new click is not an
 -			// animation lock. The corresponding release is still paired.
 -			const bool busy = !sc->_waitForClick && (dispatching || pending);
--			// Retain the game's previously validated drag guard for this
--			// experimental build; the generic policy does not need it.
--			const bool compatibilityBusy = JotoStoneDrag::heldTile(this) != 0;
--			const bool accepted = _mouseGesture.press(button, busy || compatibilityBusy);
+-			// A/B test only the puzzle-specific extra busy guard.
+-			// Do not bypass release routing, pairing or the generic guard.
+-			const bool stone25 = JotoStoneDrag::isPuzzle(this);
+-			const bool legacyGuard = !stone25 || !ConfMan.hasKey("director_legacy_stone25_guard") ||
+-					ConfMan.getBool("director_legacy_stone25_guard");
+-			const bool heldTile = JotoStoneDrag::heldTile(this) != 0;
+-			const bool accepted = _mouseGesture.press(button, busy || (legacyGuard && heldTile));
+-			if (stone25)
+-				debug("JOTOFix stone25 trial: legacy_guard=%d held_tile=%d generic_busy=%d accepted=%d",
+-						(int)legacyGuard, (int)heldTile, (int)busy, (int)accepted);
 -			debug("Director mouse action: movie=%s press=%d accepted=%d pending=%d handler=%d wait=%d",
 -					_macName.c_str(), (int)button, (int)accepted, pending, (int)dispatching, (int)sc->_waitForClick);
 +			const bool held = _mouseGesture.hasAcceptedPress();
@@ -162,13 +168,31 @@ index 3b08a91..1e402d3 100644
  	}
  
  	uint16 spriteId = 0;
-@@ -550,7 +537,29 @@ bool Movie::processSysEvent(Common::Event &event) {
- 		}
- 		return result;
+@@ -607,27 +588,26 @@ bool Movie::processSysEvent(Common::Event &event) {
  
--	case Common::EVENT_KEYDOWN:
-+	case Common::EVENT_KEYDOWN: {
-+		const uint16 widget = sc->getSpriteIDOfActiveWidget();
+ 	case Common::EVENT_KEYDOWN: {
+ 		const uint16 widget = sc->getSpriteIDOfActiveWidget();
+-		const bool directional = event.kbd.keycode == Common::KEYCODE_LEFT ||
+-				event.kbd.keycode == Common::KEYCODE_RIGHT ||
+-				event.kbd.keycode == Common::KEYCODE_UP ||
+-				event.kbd.keycode == Common::KEYCODE_DOWN;
+-		// Directional gameplay actions are not buffered: a held key may
+-		// repeat as soon as the previous action is finished, but input
+-		// arriving while Lingo cannot dispatch it is stale. Keep normal
+-		// typing and editable widgets out of this experimental D4 policy.
+-		if (directional && _vm->getVersion() >= 400 && _vm->getVersion() < 500 &&
+-				(!ConfMan.hasKey("director_serialize_direction_keys") || ConfMan.getBool("director_serialize_direction_keys"))) {
+-			const bool executing = _lingo->_executionDepth != 0 || !_lingo->_state->callstack.empty();
+-			const bool inFlight = _lingo->_currentInputEvent.type != VOIDSYM;
+-			const unsigned frozen = _window->frozenLingoStateCount();
+-			const int queued = _inputEventQueue.size();
+-			const bool busy = !widget && (executing || inFlight || frozen != 0 || queued != 0);
+-			debug("Director direction action: movie=%s key=%d repeat=%d accepted=%d executing=%d inflight=%d frozen=%u queued=%d widget=%u",
+-					_macName.c_str(), (int)event.kbd.keycode, (int)event.kbdRepeat,
+-					(int)!busy, (int)executing, (int)inFlight, frozen, queued, (unsigned)widget);
+-			// Do not change the Lingo key globals for a rejected press.
+-			if (busy)
+-				return true;
 +		Channel *activeChannel = widget ? sc->getChannelById(widget) : nullptr;
 +		const bool editable = activeChannel && activeChannel->getEditable();
 +		const bool modifier = event.kbd.keycode == Common::KEYCODE_LSHIFT || event.kbd.keycode == Common::KEYCODE_RSHIFT ||
@@ -189,11 +213,10 @@ index 3b08a91..1e402d3 100644
 +					(unsigned)_window->frozenLingoStateCount(), (int)editable);
 +			if (!accepted)
 +				return true; // do not overwrite the executing action's key globals
-+		}
+ 		}
  		_vm->_keyCode = _vm->_KeyCodes.contains(event.kbd.keycode) ? _vm->_KeyCodes[event.kbd.keycode] : 0;
  		_vm->_key = event.kbd.ascii;
- 		// While most non-letter keys don't affect "the keyPress", there
-@@ -573,10 +582,7 @@ bool Movie::processSysEvent(Common::Event &event) {
+@@ -651,10 +631,7 @@ bool Movie::processSysEvent(Common::Event &event) {
  		}
  		_vm->_keyFlags = event.kbd.flags;
  
@@ -205,15 +228,8 @@ index 3b08a91..1e402d3 100644
  			// modifier keys don't trigger a KEYDOWN event
  			return true;
  		}
-@@ -588,11 +594,16 @@ bool Movie::processSysEvent(Common::Event &event) {
- 		if (_timeOutKeyDown)
- 			_lastTimeOut = _lastEventTime;
- 
--		result = processInputEvent(kEventKeyDown, sc->getSpriteIDOfActiveWidget());
-+		result = processInputEvent(kEventKeyDown, widget);
- 		g_director->loadSlowdownCooloff();
- 		return result;
-+	}
+@@ -672,6 +649,10 @@ bool Movie::processSysEvent(Common::Event &event) {
+ 	}
  
  	case Common::EVENT_KEYUP:
 +		if (usesSerializedInputActions() && !_keyActionEdges.release((int)event.kbd.keycode)) {

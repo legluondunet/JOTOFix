@@ -1,0 +1,102 @@
+diff --git a/graphics/joto-overlay.h b/graphics/joto-overlay.h
+index 766d3ae..1465ac6 100644
+--- a/graphics/joto-overlay.h
++++ b/graphics/joto-overlay.h
+@@ -4,12 +4,15 @@
+ 
+ #include "backends/keymapper/keymapper.h"
+ #include "common/events.h"
++#include "common/config-manager.h"
+ #include "common/algorithm.h"
+ #include "common/system.h"
+ #include "graphics/cursorman.h"
+ #include "graphics/font.h"
+ #include "graphics/fontman.h"
+ #include "graphics/joto-ui-font.h"
++#include "graphics/joto-menu-style.h"
++#include "graphics/macgui/macwindowmanager.h"
+ #include "common/debug.h"
+ #include "graphics/surface.h"
+ 
+@@ -231,18 +234,26 @@ protected:
+ 		_mouseVisible = CursorMan.isVisible();
+ 		mapper->setEnabled(false);
+ 		g_system->showOverlay(true);
+-		// Reuse the cursor from the game score, including its palette and hotspot.
+-		// A blank or hidden cursor must not make the modal inaccessible.
++		// The panels are outside the game: use the same classic arrow as
++		// the selected menubar style. The live game cursor and its palette
++		// stay on the stack, including when a second panel is opened.
+ 		_cursorLocked = CursorMan.isLocked();
+ 		CursorMan.lock(false);
+-		if (!CursorMan.pushJotoCursor()) {
+-			// Emergency fallback, e.g. before the first game frame has drawn.
+-			CursorMan.setDefaultArrowCursor(true);
+-			debug("JOTOFix UI cursor: fallback (no game image yet)");
++		const Common::String domain = Common::ConfigManager::kApplicationDomain;
++		const MenuStyle style = ConfMan.hasKey("joto_menu_style", domain) ?
++			parseMenuStyle(ConfMan.get("joto_menu_style", domain)) : Macintosh;
++		const byte *data = nullptr, *palette = nullptr, *mask = nullptr;
++		int w, h, hx, hy, transparent;
++		if (style == Macintosh && Graphics::MacWindowManager::getBuiltInCursorData(
++				Graphics::kMacCursorArrow, data, palette, mask, w, h, hx, hy, transparent)) {
++			CursorMan.pushCursor(data, w, h, hx, hy, transparent, nullptr, mask);
++			CursorMan.pushCursorPalette(palette, 0, 2);
+ 		} else {
+-			debug("JOTOFix UI cursor: original game image");
++			CursorMan.setDefaultArrowCursor(true);
+ 		}
+ 		CursorMan.showMouse(true);
++		CursorMan.lock(true);
++		debug("JOTOFix UI cursor: %s", menuStyleKey(style));
+ 		_pointer = g_system->getEventManager()->getMousePos();
+ 		_pointerTick = g_system->getMillis();
+ 		_pointerMode = false;
+@@ -269,10 +280,12 @@ protected:
+ 		} else {
+ 			g_system->hideOverlay();
+ 		}
++		CursorMan.lock(false);
+ 		CursorMan.popCursor();
+ 		CursorMan.popCursorPalette();
+ 		CursorMan.showMouse(_mouseVisible);
+ 		CursorMan.lock(_cursorLocked);
++		debug("JOTOFix UI cursor: %s", _previous ? "parent panel restored" : "game cursor restored");
+ 		g_system->getEventManager()->getKeymapper()->setEnabled(_mapped);
+ 		g_system->updateScreen();
+ 	}
+diff --git a/graphics/macgui/macmenu.cpp b/graphics/macgui/macmenu.cpp
+index 2641a87..25bc80f 100644
+--- a/graphics/macgui/macmenu.cpp
++++ b/graphics/macgui/macmenu.cpp
+@@ -1277,6 +1277,11 @@ void MacMenu::setVisible(bool visible, bool silent) {
+ bool MacMenu::jotoMenuCursorHit(const Common::Point &pos) const {
+ 	if (!_jotoMenuStyleConfigured || !_isVisible || !_jotoMenuPointerFocused)
+ 		return false;
++	// A modal menu owns the pointer until it closes, also when R2 opens
++	// it while the pointer is still over the game. A non-modal visible
++	// menubar only owns the pointer within its own bounds.
++	if (_active)
++		return true;
+ 	if (_bbox.contains(pos))
+ 		return true;
+ 	for (const MacMenuSubMenu *menu : _menustack) {
+@@ -1753,6 +1758,7 @@ bool MacMenu::processEvent(Common::Event &event) {
+ 			_jotoMenuPointerFocused = true;
+ 			_jotoTriggerMenu = true;
+ 			_contentIsDirty = true;
++			updateJotoMenuCursor(g_system->getEventManager()->getMousePos());
+ 			Joto::menuTrigger().acknowledge();
+ 			debug("JOTOFix menu: opened by R2");
+ 		} else if (_jotoTriggerMenu && !Joto::menuTrigger().held()) {
+@@ -1811,8 +1817,8 @@ bool MacMenu::processEvent(Common::Event &event) {
+ 		const bool handled = mouseMove(event.mouse.x, event.mouse.y);
+ 		if (_jotoMenuStyleConfigured) {
+ 			updateJotoMenuCursor(event.mouse);
+-			// Do not send movement over a visible menu to the game's sprite
+-			// cursor handler; outside the menu, let it update normally.
++			// The modal menu owns movement until closing. Otherwise,
++			// movement outside the menu may update the game cursor.
+ 			return handled || _jotoMenuCursorPushed;
+ 		}
+ 		return handled;

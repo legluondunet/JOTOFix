@@ -1,0 +1,135 @@
+diff --git a/engines/director/events.cpp b/engines/director/events.cpp
+index 539ce9c..dbb8600 100644
+--- a/engines/director/events.cpp
++++ b/engines/director/events.cpp
+@@ -118,6 +118,13 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
+ 			}
+ 		}
+ 
++		if (Common::String(getGameId()) == "jewels1" && event.type == Common::EVENT_KEYDOWN &&
++				event.kbd.keycode == Common::KEYCODE_SPACE && !event.kbdRepeat) {
++			debug("JOTOFix native menu trial: space polled ascii=%d block_keys=%d installed=%d retained=%d skip_wm=%d",
++					(int)event.kbd.ascii, jotoMenuGlobal("blockKeys"), (int)(_wm->getMenu() != nullptr),
++					(int)_wm->hasJotoRetainedMenu(menuOwner), (int)skipWindowManager);
++		}
++
+ 		if (!skipWindowManager && Common::String(getGameId()) == "jewels1") {
+ 			if (Graphics::MacMenu *menu = _wm->getJotoMenuFor(menuOwner)) {
+ 				const JotoSavePolicy::PuzzleState state = JotoSavePolicy::puzzleState();
+@@ -508,6 +515,9 @@ bool Movie::processSysEvent(Common::Event &event) {
+ 		return result;
+ 
+ 	case Common::EVENT_KEYDOWN:
++		if (Common::String(_vm->getGameId()) == "jewels1" &&
++				event.kbd.keycode == Common::KEYCODE_SPACE && !event.kbdRepeat)
++			debug("JOTOFix native menu trial: space sent to movie=%s ascii=%d", _macName.c_str(), (int)event.kbd.ascii);
+ 		_vm->_keyCode = _vm->_KeyCodes.contains(event.kbd.keycode) ? _vm->_KeyCodes[event.kbd.keycode] : 0;
+ 		_vm->_key = event.kbd.ascii;
+ 		// While most non-letter keys don't affect "the keyPress", there
+diff --git a/engines/director/lingo/lingo-the.cpp b/engines/director/lingo/lingo-the.cpp
+index 56dad8f..59ba1d3 100644
+--- a/engines/director/lingo/lingo-the.cpp
++++ b/engines/director/lingo/lingo-the.cpp
+@@ -676,6 +676,15 @@ Datum Lingo::getTheEntity(int entity, Datum &id, int field) {
+ 		}
+ 		break;
+ 	case kTheKey:
++		if (_vm->_key == 32 && Common::String(_vm->getGameId()) == "jewels1") {
++			static unsigned traces = 0;
++			if (traces < 32) {
++				++traces;
++				const CFrame *frame = _state && !_state->callstack.empty() ? _state->callstack.back() : nullptr;
++				debug("JOTOFix native menu trial: Lingo read Space movie=%s handler=%s",
++						movie->getMacName().c_str(), frame && frame->sp.name ? frame->sp.name->c_str() : "(none)");
++			}
++		}
+ 		if (_vm->_key < 0x80) {
+ 			d = Common::String::format("%c", (char)_vm->_key);
+ 		} else {
+@@ -866,6 +875,18 @@ Datum Lingo::getTheEntity(int entity, Datum &id, int field) {
+ 		} else {
+ 			d = g_system->getEventManager()->getButtonState() & (1 << Common::MOUSE_BUTTON_LEFT | 1 << Common::MOUSE_BUTTON_RIGHT) ? 1 : 0;
+ 		}
++		if (d.asInt() && Common::String(_vm->getGameId()) == "jewels1") {
++			const Common::Point pointer = g_system->getEventManager()->getMousePos();
++			static unsigned traces = 0;
++			if (pointer.y >= 0 && pointer.y < 25 && traces < 32) {
++				++traces;
++				const Common::Point local = g_director->getCurrentWindow()->getMousePos();
++				const CFrame *frame = _state && !_state->callstack.empty() ? _state->callstack.back() : nullptr;
++				debug("JOTOFix native menu trial: Lingo read mouseDown movie=%s handler=%s pointer=%d,%d local=%d,%d",
++						movie->getMacName().c_str(), frame && frame->sp.name ? frame->sp.name->c_str() : "(none)",
++						pointer.x, pointer.y, local.x, local.y);
++			}
++		}
+ 		break;
+ 	case kTheMouseDownScript:
+ 		d.type = STRING;
+@@ -920,6 +941,16 @@ Datum Lingo::getTheEntity(int entity, Datum &id, int field) {
+ 		break;
+ 	case kTheMouseV:
+ 		d = g_director->getCurrentWindow()->getMousePos().y;
++		if (Common::String(_vm->getGameId()) == "jewels1" &&
++				g_system->getEventManager()->getButtonState()) {
++			const Common::Point pointer = g_system->getEventManager()->getMousePos();
++			static unsigned traces = 0;
++			if (pointer.y >= 0 && pointer.y < 25 && traces < 32) {
++				++traces;
++				debug("JOTOFix native menu trial: Lingo mouseV movie=%s stage_y=%d local_y=%d",
++						movie->getMacName().c_str(), pointer.y, d.asInt());
++			}
++		}
+ 		break;
+ 	case kTheMouseWord:
+ 		{
+diff --git a/graphics/macgui/macwindowmanager.cpp b/graphics/macgui/macwindowmanager.cpp
+index 994783f..79606cc 100644
+--- a/graphics/macgui/macwindowmanager.cpp
++++ b/graphics/macgui/macwindowmanager.cpp
+@@ -551,16 +551,21 @@ bool MacWindowManager::processJotoRetainedMenu(Common::Event &event, const void
+ 	if (event.type == Common::EVENT_KEYDOWN)
+ 		return _jotoRetainedMenu->processEvent(event);
+ 
++	// Trial only: let the original Lingo drawCursor handler observe a
++	// physical click in the game's menu area. Do not attach the cache
++	// for a mouse request; R2 remains an independent controller fallback.
++	if (event.type == Common::EVENT_LBUTTONDOWN &&
++			_jotoRetainedMenu->jotoMenuBarContains(event.mouse)) {
++		debug("JOTOFix native menu trial: top click passed to game pos=%d,%d",
++				event.mouse.x, event.mouse.y);
++		return false;
++	}
+ 	const bool triggerOpen = event.type == Common::EVENT_CUSTOM_ENGINE_ACTION_START &&
+ 			event.customType == Joto::kMenuTriggerAction && Joto::menuTrigger().pending();
+-	const bool mouseOpen = event.type == Common::EVENT_LBUTTONDOWN &&
+-			_jotoRetainedMenu->jotoMenuBarContains(event.mouse);
+-	if (!(_mode & kWMModalMenuMode) || (!triggerOpen && !mouseOpen))
++	if (!(_mode & kWMModalMenuMode) || !triggerOpen)
+ 		return false;
+ 
+-	// Attach only for the existing modal menubar loop. A click in the
+-	// retained bar's own rectangle opens it; all other clicks go to the
+-	// puzzle as before. Lingo still sees it removed outside the loop.
++	// Attach only for the existing R2 modal menubar loop.
+ 	MacMenu *retained = _jotoRetainedMenu;
+ 	_jotoRetainedMenu = nullptr;
+ 	_jotoRetainedMenuOwner = nullptr;
+@@ -569,17 +574,8 @@ bool MacWindowManager::processJotoRetainedMenu(Common::Event &event, const void
+ 	_windows[retained->getId()] = retained;
+ 	const Common::Rect bounds = getScreenBounds();
+ 	retained->resize(bounds.width(), bounds.height());
+-	if (mouseOpen) {
+-		// Capture the game before drawing and mark it active so mouseClick
+-		// does not try to allocate a second modal screen copy.
+-		retained->calcDimensions();
+-		activateMenu();
+-		retained->setActive(true);
+-	}
+-	debug("JOTOFix menu: restoring hidden menubar for %s", mouseOpen ? "mouse" : "R2");
++	debug("JOTOFix menu: restoring hidden menubar for R2");
+ 	const bool handled = processEvent(event);
+-	if (mouseOpen)
+-		_mouseDown = false; // The modal loop consumed the mouse release.
+ 	if (_menu == retained)
+ 		retainJotoMenu(owner);
+ 	return handled;

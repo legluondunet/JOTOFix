@@ -1,0 +1,207 @@
+diff --git a/engines/director/events.cpp b/engines/director/events.cpp
+index 7e129f9..6178eb6 100644
+--- a/engines/director/events.cpp
++++ b/engines/director/events.cpp
+@@ -105,10 +105,10 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
+ 		const bool unavailable = skipWindowManager || _wm->isMenuActive() ||
+ 				!g_system->getEventManager()->getKeymapper()->isEnabled();
+ 		if (_stage && _stage->getCurrentMovie())
+-			_stage->getCurrentMovie()->observeAnticipatedInput(event, unavailable);
++			_stage->getCurrentMovie()->observePendingInput(event, unavailable);
+ 		for (Window *window : _windowList)
+ 			if (window && window->getCurrentMovie())
+-				window->getCurrentMovie()->observeAnticipatedInput(event, unavailable);
++				window->getCurrentMovie()->observePendingInput(event, unavailable);
+ 
+ 		if (event.type == Common::EVENT_CUSTOM_ENGINE_ACTION_START &&
+ 			event.customType == Joto::kMenuTriggerAction &&
+@@ -363,16 +363,20 @@ void Movie::cancelAnticipatedInput(const char *reason) {
+ 	_anticipatedInput.clear();
+ }
+ 
+-void Movie::observeAnticipatedInput(const Common::Event &event, bool unavailable) {
+-	if (!_anticipatedInput.pending())
+-		return;
++void Movie::observePendingInput(const Common::Event &event, bool unavailable) {
+ 	if (unavailable || event.type == Common::EVENT_FOCUS_LOST ||
+ 			event.type == Common::EVENT_QUIT || event.type == Common::EVENT_RETURN_TO_LAUNCHER ||
+ 			event.type == Common::EVENT_INPUT_CHANGED || event.type == Common::EVENT_MAINMENU ||
+ 			event.type == Common::EVENT_SCREEN_CHANGED || event.type == Common::EVENT_CUSTOM_ENGINE_ACTION_START) {
++		_queuedKeyRepeat.cancel();
+ 		cancelAnticipatedInput("context");
+ 		return;
+ 	}
++	if (event.type == Common::EVENT_KEYUP ||
++			(event.type == Common::EVENT_KEYDOWN && !event.kbdRepeat))
++		_queuedKeyRepeat.cancelKey((int)event.kbd.keycode);
++	if (!_anticipatedInput.pending())
++		return;
+ 	switch (event.type) {
+ 	case Common::EVENT_KEYUP:
+ 		if (_anticipatedInput.matches(AnticipatedInput::Keyboard, (int)event.kbd.keycode))
+@@ -401,6 +405,18 @@ void Movie::observeAnticipatedInput(const Common::Event &event, bool unavailable
+ 	}
+ }
+ 
++bool Movie::validateQueuedKeyRepeat(int eventId, bool firstHandler) {
++	if (!_queuedKeyRepeat.matches(eventId))
++		return true;
++	const unsigned token = _queuedKeyRepeat.waiting() ?
++			g_system->getEventManager()->getInputPressToken(_queuedRepeatPress) : 0;
++	const bool allow = _queuedKeyRepeat.allow(eventId, token);
++	if (!allow && firstHandler)
++		debug("Director input repeat: movie=%s id=%d code=%d action=discard-expired",
++				_macName.c_str(), eventId, (int)_queuedRepeatPress.kbd.keycode);
++	return allow;
++}
++
+ bool Movie::reserveAnticipatedInput(const Common::Event &event, AnticipatedInput::Source source, int code) {
+ 	if ((ConfMan.hasKey("director_input_anticipation") && !ConfMan.getBool("director_input_anticipation")) ||
+ 			_anticipatedInput.pending() || _mouseGesture.hasAcceptedPress() ||
+@@ -766,12 +782,14 @@ bool Movie::processSysEvent(Common::Event &event) {
+ 		if (_timeOutKeyDown)
+ 			_lastTimeOut = _lastEventTime;
+ 
+-		result = processInputEvent(kEventKeyDown, widget);
++		const Common::Event *heldRepeat = usesSerializedInputActions() && !editable && event.kbdRepeat ? &event : nullptr;
++		result = processInputEvent(kEventKeyDown, widget, Common::Point(-1, -1), false, heldRepeat);
+ 		g_director->loadSlowdownCooloff();
+ 		return result;
+ 	}
+ 
+ 	case Common::EVENT_KEYUP:
++		_queuedKeyRepeat.cancelKey((int)event.kbd.keycode);
+ 		if (_anticipatedInput.matches(AnticipatedInput::Keyboard, (int)event.kbd.keycode))
+ 			cancelAnticipatedInput("released");
+ 		if (usesSerializedInputActions() && !_keyActionEdges.release((int)event.kbd.keycode)) {
+diff --git a/engines/director/input-action.h b/engines/director/input-action.h
+index 3d33df5..0aa676d 100644
+--- a/engines/director/input-action.h
++++ b/engines/director/input-action.h
+@@ -48,6 +48,45 @@ private:
+ 	int _code = 0;
+ };
+ 
++// One queued repeat belongs to the physical press that generated it.
++// Decide once, before the first handler in the event chain. Once started,
++// the entire chain is allowed to finish, including a frozen continuation.
++class QueuedKeyRepeat {
++public:
++	void begin(int eventId, int key, unsigned token) {
++		_eventId = eventId;
++		_key = key;
++		_token = token;
++		_state = kWaiting;
++	}
++	bool matches(int eventId) const { return _state != kNone && _eventId == eventId; }
++	bool waiting() const { return _state == kWaiting; }
++	void cancel() {
++		if (waiting())
++			_state = kCancelled;
++	}
++	void cancelKey(int key) {
++		if (_key == key)
++			cancel();
++	}
++	bool allow(int eventId, unsigned currentToken) {
++		if (!matches(eventId))
++			return true;
++		// A zero token at admission means the backend does not track this
++		// press. In that case the observed release/context events suffice.
++		if (waiting())
++			_state = _token && _token != currentToken ? kCancelled : kStarted;
++		return _state == kStarted;
++	}
++
++private:
++	enum State { kNone, kWaiting, kStarted, kCancelled };
++	State _state = kNone;
++	int _eventId = 0;
++	int _key = 0;
++	unsigned _token = 0;
++};
++
+ // The Lingo queue contains one entry per handler, not one per physical edge.
+ // Count only input-action handlers, including the accepted paired releases.
+ class PendingInputActions {
+diff --git a/engines/director/lingo/lingo-events.cpp b/engines/director/lingo/lingo-events.cpp
+index e81d24f..afb3c3a 100644
+--- a/engines/director/lingo/lingo-events.cpp
++++ b/engines/director/lingo/lingo-events.cpp
+@@ -19,6 +19,7 @@
+  *
+  */
+ 
++#include "common/system.h"
+ #include "director/director.h"
+ #include "director/debugger.h"
+ #include "director/lingo/lingo.h"
+@@ -833,7 +834,7 @@ void Movie::queueInputEvent(LEvent event, int targetId, Common::Point pos, bool
+ }
+ 
+ 
+-bool Movie::processInputEvent(LEvent event, int targetId, Common::Point pos, bool pairedRelease) {
++bool Movie::processInputEvent(LEvent event, int targetId, Common::Point pos, bool pairedRelease, const Common::Event *heldRepeat) {
+ 	// Temporary bounded diagnostics for compact D4 scores. Distinguish input
+ 	// admission, coordinate conversion, matte hit-testing and event dispatch.
+ 	if (_vm->getVersion() >= 400 && _vm->getVersion() < 500 && _score->getFramesNum() <= 16 &&
+@@ -877,7 +878,13 @@ bool Movie::processInputEvent(LEvent event, int targetId, Common::Point pos, boo
+ 		}
+ 	}
+ 
++	const int oldCount = _inputEventQueue.size();
+ 	queueInputEvent(event, targetId, pos, pairedRelease);
++	if (heldRepeat && event == kEventKeyDown && (int)_inputEventQueue.size() > oldCount) {
++		_queuedRepeatPress = *heldRepeat;
++		_queuedKeyRepeat.begin(_nextEventId, (int)heldRepeat->kbd.keycode,
++				g_system->getEventManager()->getInputPressToken(*heldRepeat));
++	}
+ 	if (_lingo->_executionDepth != 0 || !_lingo->_state->callstack.empty() || _lingo->_currentInputEvent.type != VOIDSYM) {
+ 		// We're in the middle of executing something else, queue input event for later
+ 		return true;
+@@ -971,6 +978,13 @@ void Lingo::processEvents(Common::Queue<LingoEvent> &queue, bool isInputEvent) {
+ 		if (inputAction)
+ 			movie->_pendingInputActions.popped();
+ 
++		// A held-key repeat is not a new physical press. If its originating
++		// press ended while the event waited, skip the entire unstarted
++		// handler chain rather than running a delayed gameplay action.
++		if (isInputEvent && el.event == kEventKeyDown &&
++				!movie->validateQueuedKeyRepeat(el.eventId, el.eventHandlerSourceType == kPrimaryHandler))
++			continue;
++
+ 		if (sc->_playState == kPlayStopped && el.event != kEventStopMovie)
+ 			continue;
+ 
+diff --git a/engines/director/movie.h b/engines/director/movie.h
+index f43aeac..c286f9c 100644
+--- a/engines/director/movie.h
++++ b/engines/director/movie.h
+@@ -145,7 +145,8 @@ public:
+ 	bool processSysEvent(Common::Event &event);
+ 	bool usesSerializedInputActions() const;
+ 	bool inputActionReady(bool completesScoreWait = false);
+-	void observeAnticipatedInput(const Common::Event &event, bool unavailable);
++	void observePendingInput(const Common::Event &event, bool unavailable);
++	bool validateQueuedKeyRepeat(int eventId, bool firstHandler);
+ 	void cancelAnticipatedInput(const char *reason);
+ 	bool dispatchAnticipatedInput();
+ 	bool reserveAnticipatedInput(const Common::Event &event, AnticipatedInput::Source source, int code);
+@@ -156,7 +157,7 @@ public:
+ 	void resolveScriptEvent(LingoEvent &event);
+ 	void processEvent(LEvent event, int targetId = 0);
+ 	void queueInputEvent(LEvent event, int targetId = 0, Common::Point pos = Common::Point(-1, -1), bool pairedRelease = false);
+-	bool processInputEvent(LEvent event, int targetId = 0, Common::Point pos = Common::Point(-1, -1), bool pairedRelease = false);
++	bool processInputEvent(LEvent event, int targetId = 0, Common::Point pos = Common::Point(-1, -1), bool pairedRelease = false, const Common::Event *heldRepeat = nullptr);
+ 
+ 	Common::String formatMovieInfo();
+ 
+@@ -178,6 +179,8 @@ public:
+ 	int _d4PairedReleaseEventId = -1;
+ 	Common::Array<uint8> _d4VisiblePressCopies;
+ 	PendingInputActions _pendingInputActions;
++	QueuedKeyRepeat _queuedKeyRepeat;
++	Common::Event _queuedRepeatPress;
+ 	AnticipatedInput _anticipatedInput;
+ 	Common::Event _anticipatedPress;
+ 	uint32 _anticipatedPressToken = 0;

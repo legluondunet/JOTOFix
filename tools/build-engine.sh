@@ -18,6 +18,17 @@ git config --local core.eol lf
 git fetch --depth=1 "$repo" "$revision"
 git checkout --detach FETCH_HEAD
 test "$(git rev-parse HEAD)" = "$revision"
+# Optional JOTOFix font reduction. Restore the pinned original first, so
+# disabling this experiment also works when reusing an existing build tree.
+git restore --source="$revision" --worktree -- dists/engine-data/fonts.dat
+case "${JOTOFIX_TRIM_RUNTIME_FONTS:-0}" in
+    0) ;;
+    1)
+        python3 "$root/tools/test-trim-runtime-fonts.py"
+        python3 "$root/tools/trim-runtime-fonts.py" dists/engine-data/fonts.dat
+        ;;
+    *) echo "Invalid JOTOFIX_TRIM_RUNTIME_FONTS value" >&2; exit 1 ;;
+esac
 # Fix the dangling global backend pointer after normal shutdown. The pinned
 # upstream source may still have static strings to destroy after OSystem::destroy.
 shutdown_patch() {
@@ -937,29 +948,75 @@ elif ! sed 's/\r$//' "$about_credits_patch" | git apply --reverse --check; then
     exit 1
 fi
 echo "JOTOFix project credits, GPL license and cursor-only GitHub link active"
-# Validated Director compatibility fixes, independent of the menu appearance.
+menu_style_patch="$root/engine/patches/0033-jotofix-menu-appearance-options.patch"
+if sed 's/\r$//' "$menu_style_patch" | git apply --check; then
+    sed 's/\r$//' "$menu_style_patch" | git apply
+elif ! sed 's/\r$//' "$menu_style_patch" | git apply --reverse --check; then
+    echo "JOTOFix menu appearance patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix three persistent menu appearances active"
+navigation_save_patch="$root/engine/patches/0034-jotofix-restore-navigation-visibility-during-puzzle-saves.patch"
+if sed 's/\r$//' "$navigation_save_patch" | git apply --check; then
+    sed 's/\r$//' "$navigation_save_patch" | git apply
+elif ! sed 's/\r$//' "$navigation_save_patch" | git apply --reverse --check; then
+    echo "JOTOFix navigation save visibility patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix live MapNav visibility fallback during puzzle saves active"
+puzzle_save_policy_patch="$root/engine/patches/0035-jotofix-respect-original-puzzle-save-availability.patch"
+if sed 's/\r$//' "$puzzle_save_policy_patch" | git apply --check; then
+    sed 's/\r$//' "$puzzle_save_policy_patch" | git apply
+elif ! sed 's/\r$//' "$puzzle_save_policy_patch" | git apply --reverse --check; then
+    echo "JOTOFix original puzzle save policy patch does not match pinned source" >&2
+    exit 1
+fi
+echo "JOTOFix original puzzle save availability enforced"
+bitmap_palette_patch="$root/engine/patches/0036-director-use-score-palette-for-missing-bitmap-palettes.patch"
+if sed 's/\r$//' "$bitmap_palette_patch" | git apply --check; then
+    sed 's/\r$//' "$bitmap_palette_patch" | git apply
+elif ! sed 's/\r$//' "$bitmap_palette_patch" | git apply --reverse --check; then
+    echo "Director bitmap palette fallback patch does not match pinned source" >&2
+    exit 1
+fi
+echo "Director missing indexed bitmap palette fallback active"
 for patch_name in \
-    0036-director-use-score-palette-for-missing-bitmap-palettes.patch \
     0037-director-resolve-initial-score-palette.patch \
     0038-director-d4-hidden-drag-source-mouseup.patch \
+    0039-jotofix-refine-flat-retro-menu-appearance.patch \
+    0040-jotofix-restore-retro-checkmarks-and-mouse-menu.patch \
     0041-director-d4-real-named-mouse-events.patch \
+    0042-jotofix-sync-retained-menu-checkmarks.patch \
     0043-director-capture-correspondences-tile-release.patch \
     0044-director-normalize-right-click-and-guard-unpaired-tile-release.patch \
     0046-director-matte-palette-and-serialize-tile-gestures.patch \
     0048-director-serialize-mouse-actions.patch \
+    0053-jotofix-integrated-menu-and-retro-pointer.patch \
     0054-director-safe-lingo-rectangles-and-diagnostics.patch \
     0055-director-correct-rectangle-offset.patch \
     0056-director-enclose-two-point-lingo-rectangles.patch \
+    0057-jotofix-retro-cursor-for-all-ui-panels.patch \
+    0058-jotofix-sdl3-controller-hotplug.patch \
+    0059-jotofix-isolate-legacy-compatibility-trials.patch \
+    0060-director-discard-busy-directional-keydowns.patch \
     0061-director-unify-input-action-admission.patch \
     0062-director-honor-indexed-palette-remap-policy.patch \
     0063-director-anticipate-one-held-input-action.patch \
     0064-director-detect-transferred-drag-source.patch \
     0065-director-clear-failed-video-playback-rate.patch \
     0066-director-index-resolved-resource-directories.patch \
+    0067-jotofix-protect-menu-cursor-ownership.patch \
     0068-director-correct-video-playback-time-and-stop-state.patch \
     0069-director-preserve-recursive-frame-self-jumps.patch \
-    0084-director-restore-native-input-admission-main.patch \
+    0070-jotofix-lock-game-layer-windows.patch \
+    0071-director-trace-short-score-pointer-dispatch.patch \
+    0072-director-discard-expired-queued-key-repeats.patch \
+    0073-director-restore-native-input-admission.patch \
+    0074-jotofix-resync-retained-save-commands.patch \
+    0075-jotofix-trace-native-menu-requests.patch \
+    0076-director-render-installed-menubar-in-fullscreen.patch \
     0080-director-release-constraint-on-cast-type-change.patch \
+    0081-jotofix-route-hidden-menu-shortcuts-to-lingo.patch \
     0082-director-initialize-new-cast-reload-state.patch \
     0083-director-preserve-bitmap-copy-flags.patch \
     0085-director-trial-remove-puzzle-specific-drag.patch \
@@ -968,19 +1025,11 @@ for patch_name in \
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply
     elif ! sed 's/\r$//' "$patch_path" | git apply --reverse --check; then
-        echo "JOTOFix Director patch $patch_name does not match pinned source" >&2
+        echo "JOTOFix patch $patch_name does not match pinned source" >&2
         exit 1
     fi
     echo "Applied $patch_name"
 done
-hotplug_patch="$root/engine/patches/0058-jotofix-sdl3-controller-hotplug.patch"
-if sed 's/\r$//' "$hotplug_patch" | git apply --check; then
-    sed 's/\r$//' "$hotplug_patch" | git apply
-elif ! sed 's/\r$//' "$hotplug_patch" | git apply --reverse --check; then
-    echo "SDL3 controller hotplug patch does not match pinned source" >&2
-    exit 1
-fi
-echo "SDL3 controller hotplug and instance-ID routing active"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-3}"

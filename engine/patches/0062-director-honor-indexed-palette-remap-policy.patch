@@ -1,5 +1,5 @@
 diff --git a/engines/director/castmember/bitmap.cpp b/engines/director/castmember/bitmap.cpp
-index 04f7662..6f8e4d7 100644
+index 8b11781..1dc3b0d 100644
 --- a/engines/director/castmember/bitmap.cpp
 +++ b/engines/director/castmember/bitmap.cpp
 @@ -42,6 +42,7 @@
@@ -10,7 +10,7 @@ index 04f7662..6f8e4d7 100644
  #include "director/lingo/lingo-the.h"
  
  namespace Director {
-@@ -466,64 +467,52 @@ Graphics::Surface *BitmapCastMember::getDitherImg() {
+@@ -466,81 +467,52 @@ Graphics::Surface *BitmapCastMember::getDitherImg() {
  			dither = _picture->_surface.convertTo(g_director->_wm->_pixelformat, srcPal.palette, srcPal.length, dstPalette, dstPaletteCount, Graphics::kDitherNaive);
  		}
  		break;
@@ -46,8 +46,25 @@ index 04f7662..6f8e4d7 100644
 -				castPaletteId == CastMemberID(kClutSystemMac, -1) &&
 -				!strcmp(g_director->getGameId(), "jewels1") && _cast->getArchive() &&
 -				_cast->getArchive()->getFileName().equalsIgnoreCase("navload.dxr")) {
--			const PaletteV4 *thermoPalette = g_director->getPalette(CastMemberID(91, 1));
--			if (thermoPalette && thermoPalette->length == 256) {
+-			// A/B test the original loading-only override against the
+-			// Director-wide palette handling. Preserve it by default.
+-			const bool legacyNavload = !ConfMan.hasKey("director_legacy_navload_palette") ||
+-					ConfMan.getBool("director_legacy_navload_palette");
+-			const PaletteV4 *thermoPalette = legacyNavload ? g_director->getPalette(CastMemberID(91, 1)) : nullptr;
+-			const bool useThermo = thermoPalette && thermoPalette->length == 256;
+-			// Report each loading cast once, not every rendered frame.
+-			static uint32 loggedLoadingCasts = 0;
+-			const uint32 castBit = 1U << (_castId - 92);
+-			if (!(loggedLoadingCasts & castBit)) {
+-				loggedLoadingCasts |= castBit;
+-				const char *route = useThermo ? "legacy-thermo" :
+-						(score->_puppetPalette ? "score-puppet" :
+-						(g_director->getLoadedPalettes().contains(castPaletteId) ? "cast-source" : "score-fallback"));
+-				debug("JOTOFix palette trial: cast=%d legacy=%d route=%s score=%s source=%s puppet=%d",
+-						_castId, (int)legacyNavload, route, currentPaletteId.asString().c_str(),
+-						castPaletteId.asString().c_str(), (int)score->_puppetPalette);
+-			}
+-			if (useThermo) {
 -				dither = _picture->_surface.convertTo(g_director->_wm->_pixelformat,
 -						thermoPalette->palette, thermoPalette->length, nullptr, 0, Graphics::kDitherNaive);
 -				debugC(3, kDebugImages, "Jewels: loading bitmap %d uses thermoPalette", _castId);
@@ -117,7 +134,7 @@ index 04f7662..6f8e4d7 100644
  	default:
  		break;
  	}
-@@ -560,7 +549,7 @@ bool BitmapCastMember::isModified() {
+@@ -577,7 +549,7 @@ bool BitmapCastMember::isModified() {
  	// will dither the image so that it fits within the current palette.
  	// When the score palette changes, we need to flag that the widget needs
  	// to be recreated.
@@ -126,7 +143,7 @@ index 04f7662..6f8e4d7 100644
  		Movie *movie = g_director->getCurrentMovie();
  		Score *score = movie->getScore();
  		CastMemberID currentPaletteId = score->getCurrentPalette();
-@@ -586,14 +575,11 @@ void BitmapCastMember::createMatte(const Common::Rect &bbox) {
+@@ -603,14 +575,11 @@ void BitmapCastMember::createMatte(const Common::Rect &bbox) {
  	Graphics::Surface tmp;
  	tmp.create(bbox.width(), bbox.height(), g_director->_pixelformat);
  

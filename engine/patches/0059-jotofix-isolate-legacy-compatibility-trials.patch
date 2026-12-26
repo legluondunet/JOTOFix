@@ -1,0 +1,57 @@
+diff --git a/engines/director/castmember/bitmap.cpp b/engines/director/castmember/bitmap.cpp
+index 9fe71c1..8b11781 100644
+--- a/engines/director/castmember/bitmap.cpp
++++ b/engines/director/castmember/bitmap.cpp
+@@ -481,8 +481,25 @@ Graphics::Surface *BitmapCastMember::getDitherImg() {
+ 				castPaletteId == CastMemberID(kClutSystemMac, -1) &&
+ 				!strcmp(g_director->getGameId(), "jewels1") && _cast->getArchive() &&
+ 				_cast->getArchive()->getFileName().equalsIgnoreCase("navload.dxr")) {
+-			const PaletteV4 *thermoPalette = g_director->getPalette(CastMemberID(91, 1));
+-			if (thermoPalette && thermoPalette->length == 256) {
++			// A/B test the original loading-only override against the
++			// Director-wide palette handling. Preserve it by default.
++			const bool legacyNavload = !ConfMan.hasKey("director_legacy_navload_palette") ||
++					ConfMan.getBool("director_legacy_navload_palette");
++			const PaletteV4 *thermoPalette = legacyNavload ? g_director->getPalette(CastMemberID(91, 1)) : nullptr;
++			const bool useThermo = thermoPalette && thermoPalette->length == 256;
++			// Report each loading cast once, not every rendered frame.
++			static uint32 loggedLoadingCasts = 0;
++			const uint32 castBit = 1U << (_castId - 92);
++			if (!(loggedLoadingCasts & castBit)) {
++				loggedLoadingCasts |= castBit;
++				const char *route = useThermo ? "legacy-thermo" :
++						(score->_puppetPalette ? "score-puppet" :
++						(g_director->getLoadedPalettes().contains(castPaletteId) ? "cast-source" : "score-fallback"));
++				debug("JOTOFix palette trial: cast=%d legacy=%d route=%s score=%s source=%s puppet=%d",
++						_castId, (int)legacyNavload, route, currentPaletteId.asString().c_str(),
++						castPaletteId.asString().c_str(), (int)score->_puppetPalette);
++			}
++			if (useThermo) {
+ 				dither = _picture->_surface.convertTo(g_director->_wm->_pixelformat,
+ 						thermoPalette->palette, thermoPalette->length, nullptr, 0, Graphics::kDitherNaive);
+ 				debugC(3, kDebugImages, "Jewels: loading bitmap %d uses thermoPalette", _castId);
+diff --git a/engines/director/events.cpp b/engines/director/events.cpp
+index bf9c742..81b0089 100644
+--- a/engines/director/events.cpp
++++ b/engines/director/events.cpp
+@@ -390,10 +390,16 @@ bool Movie::processSysEvent(Common::Event &event) {
+ 			// A Score tempo that expressly waits for a new click is not an
+ 			// animation lock. The corresponding release is still paired.
+ 			const bool busy = !sc->_waitForClick && (dispatching || pending);
+-			// Retain the game's previously validated drag guard for this
+-			// experimental build; the generic policy does not need it.
+-			const bool compatibilityBusy = JotoStoneDrag::heldTile(this) != 0;
+-			const bool accepted = _mouseGesture.press(button, busy || compatibilityBusy);
++			// A/B test only the puzzle-specific extra busy guard.
++			// Do not bypass release routing, pairing or the generic guard.
++			const bool stone25 = JotoStoneDrag::isPuzzle(this);
++			const bool legacyGuard = !stone25 || !ConfMan.hasKey("director_legacy_stone25_guard") ||
++					ConfMan.getBool("director_legacy_stone25_guard");
++			const bool heldTile = JotoStoneDrag::heldTile(this) != 0;
++			const bool accepted = _mouseGesture.press(button, busy || (legacyGuard && heldTile));
++			if (stone25)
++				debug("JOTOFix stone25 trial: legacy_guard=%d held_tile=%d generic_busy=%d accepted=%d",
++						(int)legacyGuard, (int)heldTile, (int)busy, (int)accepted);
+ 			debug("Director mouse action: movie=%s press=%d accepted=%d pending=%d handler=%d wait=%d",
+ 					_macName.c_str(), (int)button, (int)accepted, pending, (int)dispatching, (int)sc->_waitForClick);
+ 			if (!accepted)

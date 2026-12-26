@@ -1,16 +1,16 @@
 diff --git a/engines/director/events.cpp b/engines/director/events.cpp
-index 8195537..5f94a07 100644
+index 30f1dc9..9c5c825 100644
 --- a/engines/director/events.cpp
 +++ b/engines/director/events.cpp
-@@ -34,7 +34,6 @@
- #include "graphics/macgui/macwindowmanager.h"
+@@ -37,7 +37,6 @@
  
  #include "director/director.h"
+ #include "director/joto-save-policy.h"
 -#include "director/joto-stone-drag.h"
  #include "director/archive.h"
  #include "director/movie.h"
  #include "director/score.h"
-@@ -118,20 +117,17 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
+@@ -160,20 +159,17 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
  			}
  		}
  
@@ -36,7 +36,7 @@ index 8195537..5f94a07 100644
  					continue;
  				if (event.type == Common::EVENT_LBUTTONUP)
  					_wm->_mouseDown = false;
-@@ -144,46 +140,11 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
+@@ -186,46 +182,11 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
  					Common::Event release = event;
  					window->getMacWindow()->processEvent(release);
  				}
