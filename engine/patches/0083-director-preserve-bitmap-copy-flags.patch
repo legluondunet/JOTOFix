@@ -1,0 +1,14 @@
+diff --git a/engines/director/castmember/bitmap.cpp b/engines/director/castmember/bitmap.cpp
+index dd7795e..e49ccba 100644
+--- a/engines/director/castmember/bitmap.cpp
++++ b/engines/director/castmember/bitmap.cpp
+@@ -290,7 +290,8 @@ BitmapCastMember::BitmapCastMember(Cast *cast, uint16 castId, BitmapCastMember &
+ 	_pitch = source._pitch;
+ 	_regX = source._regX;
+ 	_regY = source._regY;
+-	_flags2 = source._regY;
++	_flags1 = source._flags1;
++	_flags2 = source._flags2;
+ 	_bytes = source._bytes;
+ 	_clut = source._clut;
+ 	_ditheredTargetClut = source._ditheredTargetClut;

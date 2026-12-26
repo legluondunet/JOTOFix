@@ -953,7 +953,9 @@ for patch_name in \
     0061-director-unify-input-action-admission.patch \
     0062-director-honor-indexed-palette-remap-policy.patch \
     0063-director-anticipate-one-held-input-action.patch \
-    0080-director-release-constraint-on-cast-type-change.patch; do
+    0080-director-release-constraint-on-cast-type-change.patch \
+    0082-director-initialize-new-cast-reload-state.patch \
+    0083-director-preserve-bitmap-copy-flags.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply
