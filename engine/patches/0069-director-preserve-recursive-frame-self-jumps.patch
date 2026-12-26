@@ -1,0 +1,117 @@
+diff --git a/engines/director/score.cpp b/engines/director/score.cpp
+index a286367..e084bc2 100644
+--- a/engines/director/score.cpp
++++ b/engines/director/score.cpp
+@@ -313,6 +313,7 @@ int Score::getPreviousLabelNumber(int referenceFrame) {
+ }
+ 
+ void Score::startPlay() {
++	_repeatFrameAfterRecursion = false;
+ 	_playState = kPlayStarted;
+ 	_nextFrameTime = 0;
+ 	_nextFrameDelay = 0;
+@@ -477,14 +478,15 @@ void Score::updateCurrentFrame() {
+ 			// With the advent of demand loading frames and due to partial updates, we rebuild our channel data
+ 			// when jumping.
+ 			nextFrameNumberToLoad = _nextFrame;
+-		} else if (!_window->_newMovieStarted)
++		} else if (!_window->_newMovieStarted && !_repeatFrameAfterRecursion)
+ 			nextFrameNumberToLoad = (_curFrameNumber+1);
+ 	}
+ 
+ 	// whether this frame is held by an explicit jump (go the frame), which
+ 	// film loops treat differently from a natural single-frame loop
+-	_frameHeldByJump = (_nextFrame != 0);
++	_frameHeldByJump = (_nextFrame != 0) || (_repeatFrameAfterRecursion && !_window->_playbackPaused);
+ 
++	_repeatFrameAfterRecursion = false;
+ 	_nextFrame = 0;
+ 	_window->_skipFrameAdvance = false;
+ 
+@@ -726,9 +728,18 @@ void Score::update() {
+ 		return;
+ 	}
+ 
++	// Remember an explicit jump to the current frame before updateCurrentFrame()
++	// consumes it. A D4 recursive enterFrame can be skipped *after* that point.
++	const bool repeatCurrentFrame = !_window->_playbackPaused &&
++			((_nextFrame && _nextFrame == _curFrameNumber) ||
++			 (!_nextFrame && _repeatFrameAfterRecursion));
++	const uint16 previousFrame = _curFrameNumber;
++	const uint16 requestedFrame = _nextFrame;
++	const bool deferredRepeat = _repeatFrameAfterRecursion;
++
+ 	// Kill behaviors if they are going to expire next frame
+ 	if (!_window->_playbackPaused)
+-		killScriptInstances(_nextFrame ? _nextFrame : _curFrameNumber + 1);
++		killScriptInstances(_nextFrame ? _nextFrame : (deferredRepeat ? _curFrameNumber : _curFrameNumber + 1));
+ 
+ 	CastMemberID oldSound1 = _currentFrame->_mainChannels.sound1;
+ 	CastMemberID oldSound2 = _currentFrame->_mainChannels.sound2;
+@@ -736,6 +747,33 @@ void Score::update() {
+ 	// change current frame and load frame data, if required
+ 	updateCurrentFrame();
+ 
++	// Leave a bounded trace of D4 short scores, where a lost frame hold may
++	// silently wrap around and replay the initialization handlers.
++	if (_version >= kFileVer400 && _version < kFileVer500 && getFramesNum() <= 16 && _shortScoreTraceCount < 24) {
++		++_shortScoreTraceCount;
++		debug("Director score: movie=%s previous=%u requested=%u current=%u action=%s marker=%d frozen=%u recursion=%u deferred=%d",
++				_movie->getMacName().c_str(), (unsigned)previousFrame, (unsigned)requestedFrame, (unsigned)_curFrameNumber,
++				_currentFrame->_mainChannels.actionId.asString().c_str(), getCurrentLabelNumber(),
++				(unsigned)_window->frozenLingoStateCount(), (unsigned)_window->frozenLingoRecursionCount(), deferredRepeat);
++	}
++
++	// A recursive enterFrame may be dropped to let its callers finish, but
++	// that must not turn a self-jump into natural playback on the next step.
++	// Leave the normal jump slot free for input and for jumps issued by thawed
++	// handlers; an explicit subsequent jump always takes precedence.
++	const auto preserveRecursiveSelfJump = [&]() {
++		if (repeatCurrentFrame && _curFrameNumber == previousFrame && !_nextFrame &&
++				_window->_nextMovie.movie.empty() && _playState != kPlayStopped && !_window->_playbackPaused) {
++			_repeatFrameAfterRecursion = true;
++			_window->_skipFrameAdvance = true;
++			if (!_recursionHoldLogged) {
++				_recursionHoldLogged = true;
++				debug("Director score: movie=%s preserving recursive self-jump frame=%u",
++						_movie->getMacName().c_str(), (unsigned)_curFrameNumber);
++			}
++		}
++	};
++
+ 	// set the delay time/condition until the next frame
+ 	updateNextFrameTime();
+ 
+@@ -774,6 +812,7 @@ void Score::update() {
+ 		if (_version >= kFileVer400 && _window->frozenLingoRecursionCount() >= 2) {
+ 			debugC(1, kDebugEvents, "Score::update(): hitting D4 recursion depth limit, defrosting");
+ 			processFrozenScripts(true);
++			preserveRecursiveSelfJump();
+ 			return;
+ 		} else if (_window->frozenLingoStateCount() >= 64) {
+ 			warning("Score::update(): Stopping runaway script recursion. By this point D3 will have run out of stack space");
+@@ -848,6 +887,7 @@ void Score::update() {
+ 	// If we've hit the recursion limit, don't enterFrame
+ 	if (_version >= kFileVer400 && _window->frozenLingoRecursionCount() >= 2) {
+ 		debugC(1, kDebugEvents, "Score::update: exiting early due to recursion depth limit");
++		preserveRecursiveSelfJump();
+ 		return;
+ 	}
+ 
+diff --git a/engines/director/score.h b/engines/director/score.h
+index efd7c30..4527121 100644
+--- a/engines/director/score.h
++++ b/engines/director/score.h
+@@ -260,6 +260,12 @@ private:
+ 	// frame) rather than natural playback; in D4 this freezes film loops.
+ 	bool _frameHeldByJump = false;
+ 
++	// An enterFrame self-jump must survive the recursion-limit defrost cycle.
++	// Keep it separate from _nextFrame so input/idle can run while thawed.
++	bool _repeatFrameAfterRecursion = false;
++	uint8 _shortScoreTraceCount = 0;
++	bool _recursionHoldLogged = false;
++
+ 	int _previousBuildBotBuild = -1;
+ 	bool _firstRun = true;
+ };

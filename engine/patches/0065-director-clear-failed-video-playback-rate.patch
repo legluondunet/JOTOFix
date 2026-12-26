@@ -1,0 +1,119 @@
+diff --git a/engines/director/castmember/digitalvideo.cpp b/engines/director/castmember/digitalvideo.cpp
+index 5c68032..7183a1c 100644
+--- a/engines/director/castmember/digitalvideo.cpp
++++ b/engines/director/castmember/digitalvideo.cpp
+@@ -285,7 +285,8 @@ bool DigitalVideoCastMember::loadVideo(Common::String path) {
+ 
+ 	Common::SeekableReadStream *copiedStream = Common::MacResManager::openFileOrDataFork(location);
+ 	if (!copiedStream) {
+-		warning("DigitalVideoCastMember::loadVideo Failed to open %s", path.c_str());
++		warning("DigitalVideoCastMember::loadVideo Failed to open %s (resolved=%s)", path.c_str(),
++				location.toString(Common::Path::kNativeSeparator).c_str());
+ 		return false;
+ 	}
+ 
+@@ -389,9 +390,23 @@ bool DigitalVideoCastMember::loadVideo(Common::String path) {
+ 	return result;
+ }
+ 
++void DigitalVideoCastMember::clearFailedPlayback() {
++	// A Lingo movieRate assignment is written to the channel before the
++	// decoder is opened. Do not leave a phantom playing video on failure:
++	// scripts may poll movieRate until playback stops.
++	if (_channel && _channel->_movieRate != 0.0) {
++		warning("Director video: cast=%d playback unavailable, resetting movieRate=%g to 0 (file=%s)",
++				_castId, _channel->_movieRate, _filename.c_str());
++		_channel->_movieRate = 0.0;
++	}
++	_getFirstFrame = false;
++}
++
+ bool DigitalVideoCastMember::isModified() {
+-	if (!_video || !_video->isVideoLoaded())
++	if (!_video || !_video->isVideoLoaded()) {
++		clearFailedPlayback();
+ 		return true;
++	}
+ 
+ 	if (_dirty) {
+ 		_dirty = false;
+@@ -421,6 +436,7 @@ bool DigitalVideoCastMember::isModified() {
+ void DigitalVideoCastMember::startVideo() {
+ 	if (!_video || !_video->isVideoLoaded()) {
+ 		warning("DigitalVideoCastMember::startVideo: No video %s", !_video ? "decoder" : "loaded");
++		clearFailedPlayback();
+ 		return;
+ 	}
+ 
+@@ -446,6 +462,7 @@ void DigitalVideoCastMember::stopVideo() {
+ 	if (!_video || !_video->isVideoLoaded()) {
+ 		if (!_emptyFile)
+ 			warning("DigitalVideoCastMember::stopVideo: No video decoder");
++		clearFailedPlayback();
+ 		return;
+ 	}
+ 
+@@ -676,8 +693,10 @@ void DigitalVideoCastMember::setMovieRate(double rate) {
+ 		return;
+ 
+ 	if (!_video || !_video->isVideoLoaded()) {
+-		if (!loadVideoFromCast())
++		if (!loadVideoFromCast()) {
++			clearFailedPlayback();
+ 			return;
++		}
+ 	}
+ 
+ 	_channel->_movieRate = rate;
+@@ -941,8 +960,10 @@ bool DigitalVideoCastMember::canWriteCastData() {
+ void DigitalVideoCastMember::reloadVideo() {
+ 	_emptyFile = false;
+ 
+-	if (!loadVideoFromCast())
++	if (!loadVideoFromCast()) {
++		clearFailedPlayback();
+ 		return;
++	}
+ 
+ 	debugC(2, kDebugLoading, "DigitalVideoCastMember::reloadVideo(): cast %d now uses %s", _castId, _filename.c_str());
+ 
+diff --git a/engines/director/castmember/digitalvideo.h b/engines/director/castmember/digitalvideo.h
+index 0053a2e..7436c04 100644
+--- a/engines/director/castmember/digitalvideo.h
++++ b/engines/director/castmember/digitalvideo.h
+@@ -60,6 +60,7 @@ public:
+ 	void rewindVideo();
+ 	bool endOfVideo();
+ 	void reloadVideo();
++	void clearFailedPlayback();
+ 
+ 	uint getTimeScale();
+ 	uint getMovieCurrentTime();
+diff --git a/engines/director/lingo/lingo.cpp b/engines/director/lingo/lingo.cpp
+index 5339f88..10c2246 100644
+--- a/engines/director/lingo/lingo.cpp
++++ b/engines/director/lingo/lingo.cpp
+@@ -649,6 +649,7 @@ bool Lingo::execute(int targetFrame) {
+ 	uint localCounter = 0;
+ 	uint lastUpdate = 0;
+ 	uint32 lastRestoreTrace = 0;
++	uint32 lastLongExecutionTrace = g_system->getMillis();
+ 	Common::EventManager *events = g_system->getEventManager();
+ 	const auto exitRequested = [events]() {
+ 		return events->shouldQuit() || events->shouldReturnToLauncher();
+@@ -689,6 +690,15 @@ bool Lingo::execute(int targetFrame) {
+ 			// failure. Report the active handler at most once every 3 seconds.
+ 			if (localCounter % 20000 == 0) {
+ 				const uint32 now = g_system->getMillis();
++				// Diagnose a busy script without interrupting legitimate long
++				// running handlers. Only log periodically, never every opcode.
++				if (now - lastLongExecutionTrace >= 5000 && !_state->callstack.empty()) {
++					Movie *activeMovie = _vm->getCurrentMovie();
++					debug("Director Lingo: running loop movie=%s instructions=%u pc=%u\n%s",
++							activeMovie ? activeMovie->getMacName().c_str() : "<none>",
++							(unsigned)localCounter, (unsigned)_state->pc, formatCallStack(_state->pc).c_str());
++					lastLongExecutionTrace = now;
++				}
+ 				if (now - lastRestoreTrace >= 3000) {
+ 					for (const auto *frame : _state->callstack) {
+ 						if (frame && frame->sp.name && frame->sp.name->equalsIgnoreCase("openGame")) {
