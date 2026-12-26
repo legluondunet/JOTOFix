@@ -1,0 +1,71 @@
+diff --git a/engines/director/d4-window-drag-policy.h b/engines/director/d4-window-drag-policy.h
+new file mode 100644
+index 0000000..53f9043
+--- /dev/null
++++ b/engines/director/d4-window-drag-policy.h
+@@ -0,0 +1,20 @@
++/* ScummVM - Graphic Adventure Engine
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License, version 3 or later.
++ */
++#ifndef DIRECTOR_D4_WINDOW_DRAG_POLICY_H
++#define DIRECTOR_D4_WINDOW_DRAG_POLICY_H
++
++namespace Director {
++
++// Compatibility policy for D4 movie-in-a-window (MIAW) objects: a hidden
++// title bar should not offer an invisible user drag area. Keep scripted
++// moves and the existing behavior for titled and non-D4 windows.
++inline bool directorWindowDragAllowed(int version, bool stage, bool titleVisible) {
++	return !stage && (version < 400 || version >= 500 || titleVisible);
++}
++
++} // namespace Director
++
++#endif
+diff --git a/engines/director/window.cpp b/engines/director/window.cpp
+index c0b2042..e749177 100644
+--- a/engines/director/window.cpp
++++ b/engines/director/window.cpp
+@@ -34,6 +34,7 @@
+ #include "director/lingo/lingo-profiler.h"
+ #include "director/movie.h"
+ #include "director/window.h"
++#include "director/d4-window-drag-policy.h"
+ #include "director/score.h"
+ #include "director/channel.h"
+ #include "director/sound.h"
+@@ -76,11 +77,6 @@ Window::Window(int id, bool scrollable, bool resizable, bool editable, Graphics:
+ 
+ 	// Owned by the window manager
+ 	_window = new Graphics::MacWindow(id, scrollable, resizable, editable, wm);
+-	// Jewels uses movie-in-a-window objects as fixed layers of its stage,
+-	// not as desktop windows. Do not let a user drag those layers by the
+-	// (often invisible) border. Lingo remains free to move/resize them.
+-	const bool fixedGameLayers = !strcmp(_vm->getGameId(), "jewels1");
+-	_window->setDraggable(!_isStage && !fixedGameLayers);
+ 
+ 	_window->setCallback(commandsWindowCallback, this);
+ 
+@@ -556,9 +552,19 @@ bool Window::setNextMovie(Common::String &movieFilenameRaw) {
+ }
+ 
+ void Window::updateBorderType() {
++	// The Lingo titleVisible property can change after a MIAW is created.
++	// Keep stage and titleless D4 layers fixed to prevent invisible-border
++	// drags, while allowing normal titled windows and scripted moves.
++	const bool titleVisible = _window->isTitleVisible();
++	const int version = _vm->getVersion();
++	const bool draggable = directorWindowDragAllowed(version, _isStage, titleVisible);
++	_window->setDraggable(draggable);
++	if (version >= 400 && version < 500)
++		debug("Director D4 window drag policy: id=%d stage=%d title_visible=%d draggable=%d",
++				_window->getId(), (int)_isStage, (int)titleVisible, (int)draggable);
+ 	if (_isStage) {
+ 		_window->setBorderType(3);
+-	} else if (!_window->isTitleVisible()) {
++	} else if (!titleVisible) {
+ 		_window->setBorderType(2);
+ 	} else {
+ 		_window->setBorderType(MAX(0, MIN(_windowType, 16)));
