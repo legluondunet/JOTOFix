@@ -1,0 +1,236 @@
+diff --git a/engines/director/d4-drag-release.h b/engines/director/d4-drag-release.h
+new file mode 100644
+index 0000000..23a2c57
+--- /dev/null
++++ b/engines/director/d4-drag-release.h
+@@ -0,0 +1,42 @@
++/* ScummVM - Graphic Adventure Engine
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License, version 3 or later.
++ */
++#ifndef DIRECTOR_D4_DRAG_RELEASE_H
++#define DIRECTOR_D4_DRAG_RELEASE_H
++
++namespace Director {
++
++// A D4 script may hide its pressed channel and create a visible copy for
++// dragging. Capture only an unambiguous transfer to a newly visible copy,
++// then keep the selected channel stable throughout the release event chain.
++class D4DragRelease {
++public:
++	void begin(unsigned channel) {
++		_pressed = channel;
++		_target = 0;
++		_eventId = -1;
++	}
++
++	unsigned pressed() const { return _pressed; }
++
++	unsigned finish(int eventId, bool hiddenSource, bool namedRelease, unsigned newCopies) {
++		_eventId = eventId;
++		_target = hiddenSource && namedRelease && newCopies == 1 ? _pressed : 0;
++		_pressed = 0;
++		return _target;
++	}
++
++	unsigned target(int eventId) const {
++		return _eventId == eventId ? _target : 0;
++	}
++
++private:
++	unsigned _pressed = 0;
++	unsigned _target = 0;
++	int _eventId = -1;
++};
++
++} // namespace Director
++#endif
+diff --git a/engines/director/events.cpp b/engines/director/events.cpp
+index e702099..7e129f9 100644
+--- a/engines/director/events.cpp
++++ b/engines/director/events.cpp
+@@ -497,6 +497,7 @@ bool Movie::processSysEvent(Common::Event &event) {
+ 	// A mouse gesture owns its release even if it is rejected or the
+ 	// subsequent action handler is still running. All new gameplay presses
+ 	// use the same Lingo admission policy; pointer movement is not a press.
++	bool pairedRelease = false;
+ 	if (usesSerializedInputActions()) {
+ 		const bool down = event.type == Common::EVENT_LBUTTONDOWN || event.type == Common::EVENT_RBUTTONDOWN;
+ 		const bool up = event.type == Common::EVENT_LBUTTONUP || event.type == Common::EVENT_RBUTTONUP;
+@@ -521,6 +522,7 @@ bool Movie::processSysEvent(Common::Event &event) {
+ 			if (_anticipatedInput.matches(AnticipatedInput::Pointer, (int)button))
+ 				cancelAnticipatedInput("released");
+ 			const MouseGesture::Release result = _mouseGesture.release(button);
++			pairedRelease = result == MouseGesture::kAccepted;
+ 			debug("Director input release: movie=%s source=pointer code=%d result=%d",
+ 					_macName.c_str(), (int)button, (int)result);
+ 			// Preserve untracked releases for legacy movies that intentionally
+@@ -620,6 +622,8 @@ bool Movie::processSysEvent(Common::Event &event) {
+ 	case Common::EVENT_RBUTTONDOWN:
+ 		pos = event.mouse;
+ 		if (sc->_waitForClick) {
++			_d4DragRelease.begin(0);
++			_d4VisiblePressCopies.clear();
+ 			sc->_waitForClick = false;
+ 			sc->renderCursor(pos, true);
+ 		} else {
+@@ -690,7 +694,7 @@ bool Movie::processSysEvent(Common::Event &event) {
+ 				}
+ 			}
+ 
+-			result = processInputEvent(ev, 0, pos);
++			result = processInputEvent(ev, 0, pos, pairedRelease);
+ 
+ 			// D5 has special behavior here
+ 			if (g_director->getVersion() >= 500 && g_director->getVersion() < 600) {
+diff --git a/engines/director/lingo/lingo-events.cpp b/engines/director/lingo/lingo-events.cpp
+index be4e8dc..b204038 100644
+--- a/engines/director/lingo/lingo-events.cpp
++++ b/engines/director/lingo/lingo-events.cpp
+@@ -154,14 +154,52 @@ void Movie::resolveScriptEvent(LingoEvent &event) {
+ 			// non-interactive copy until their mouseUp handler restores it.
+ 			// A hit test alone cannot find the hidden original. Preserve
+ 			// normal release-target dispatch unless the press script owns
+-			// an explicit mouseUp and the original is now hidden, with
+-			// either no interactive target or its drag copy under the mouse.
+-			if (JotoStoneDrag::isPuzzle(this)) {
++			// an explicit mouseUp, a hidden source and a newly visible copy.
++			// Prefer this evidence to the release hit test (even over another
++			// interactive sprite); keep legacy handling as a trial fallback.
++			if (director4 && event.eventHandlerSourceType == kPrimaryHandler) {
++				const uint16 pressedId = _d4DragRelease.pressed();
++				Channel *pressed = pressedId && pressedId < _score->_channels.size() ?
++						_score->_channels[pressedId] : nullptr;
++				const bool hiddenSource = event.eventId == _d4PairedReleaseEventId &&
++						pressed && pressed->_sprite && !pressed->_visible &&
++						pressed->_sprite->_castId == _currentMouseDownCastID &&
++						pressed->_sprite->_scriptId == _currentMouseDownSpriteScriptID;
++				ScriptContext *script = hiddenSource ?
++						getScriptContext(kScoreScript, _currentMouseDownSpriteScriptID) : nullptr;
++				const bool namedRelease = script && script->_eventHandlers.contains(event.event);
++				unsigned copies = 0;
++				uint16 proxyId = 0;
++				if (namedRelease) {
++					for (uint i = 1; i < _score->_channels.size(); ++i) {
++						Channel *proxy = _score->_channels[i];
++						if (proxy == pressed || !proxy || !proxy->_sprite || !proxy->_visible ||
++								proxy->_sprite->_castId != _currentMouseDownCastID ||
++								proxy->_sprite->respondsToMouse())
++							continue;
++						if (i < _d4VisiblePressCopies.size() && _d4VisiblePressCopies[i])
++							continue; // already visible at the beginning of mouseDown
++						++copies;
++						proxyId = i;
++					}
++				}
++				if (_d4DragRelease.finish(event.eventId, hiddenSource, namedRelease, copies))
++					debug("Director D4 drag: movie=%s release=%d source=%d proxy=%d hit=%d",
++							_macName.c_str(), event.eventId, pressedId, proxyId, spriteId);
++				_d4VisiblePressCopies.clear();
++				if (event.eventId == _d4PairedReleaseEventId)
++					_d4PairedReleaseEventId = -1;
++			}
++			const uint16 capturedSource = director4 ? _d4DragRelease.target(event.eventId) : 0;
++			if (capturedSource) {
++				spriteId = capturedSource;
++				event.channelId = capturedSource;
++			} else if (JotoStoneDrag::isPuzzle(this)) {
+ 				const uint16 heldTile = JotoStoneDrag::heldTile(this);
+ 				const uint16 target = event.channelId ? event.channelId : spriteId;
+ 				if (heldTile) {
+ 					if (event.eventHandlerSourceType == kPrimaryHandler)
+-						debug("JOTOFix stone25: captured release id=%d tile=%d hit=%d",
++						debug("JOTOFix stone25: legacy drag fallback id=%d tile=%d hit=%d",
+ 								event.eventId, heldTile, target);
+ 					spriteId = heldTile;
+ 					event.channelId = heldTile;
+@@ -252,6 +290,25 @@ void Movie::resolveScriptEvent(LingoEvent &event) {
+ 				_currentMouseDownSpriteImmediate = false;
+ 			}
+ 
++			if (_vm->getVersion() >= 400 && _vm->getVersion() < 500) {
++				// Take a snapshot before executing any mouseDown script.
++				// A copy already visible at press time is not evidence of a drag.
++				_d4DragRelease.begin(0);
++				_d4VisiblePressCopies.clear();
++				ScriptContext *script = _currentMouseDownSpriteScriptID.member ?
++						getScriptContext(kScoreScript, _currentMouseDownSpriteScriptID) : nullptr;
++				if (usesSerializedInputActions() && event.channelId && script && script->_eventHandlers.contains(event.event) &&
++						script->_eventHandlers.contains(kEventMouseUp)) {
++					_d4DragRelease.begin(event.channelId);
++					_d4VisiblePressCopies.resize(_score->_channels.size());
++					for (uint i = 1; i < _score->_channels.size(); ++i) {
++						Channel *channel = _score->_channels[i];
++						_d4VisiblePressCopies[i] = channel && channel->_sprite && channel->_visible &&
++								channel->_sprite->_castId == _currentMouseDownCastID;
++					}
++				}
++			}
++
+ 		} else if ((event.event == kEventMouseUp) || (event.event == kEventRightMouseUp)) {
+ 			if (_currentHiliteChannelId && _score->_channels[_currentHiliteChannelId]) {
+ 				g_director->getCurrentWindow()->setDirty(true);
+@@ -765,16 +822,18 @@ static bool isInputActionEvent(LEvent event) {
+ 			event == kEventKeyDown || event == kEventKeyUp;
+ }
+ 
+-void Movie::queueInputEvent(LEvent event, int targetId, Common::Point pos) {
++void Movie::queueInputEvent(LEvent event, int targetId, Common::Point pos, bool pairedRelease) {
+ 	const int oldCount = _inputEventQueue.size();
+ 	_pendingInputActions.sync(oldCount);
+ 	queueEvent(_inputEventQueue, event, targetId, pos);
++	if (pairedRelease)
++		_d4PairedReleaseEventId = _nextEventId;
+ 	if (isInputActionEvent(event))
+ 		_pendingInputActions.queued(_inputEventQueue.size() - oldCount);
+ }
+ 
+ 
+-bool Movie::processInputEvent(LEvent event, int targetId, Common::Point pos) {
++bool Movie::processInputEvent(LEvent event, int targetId, Common::Point pos, bool pairedRelease) {
+ 	// Route a mouse event on a movie cast member into its linked movie so that
+ 	// movie's own scripts (mouseUp, the clickOn) handle it.
+ 	if (event >= kEventMouseUp && event <= kEventMouseWithin) {
+@@ -786,7 +845,7 @@ bool Movie::processInputEvent(LEvent event, int targetId, Common::Point pos) {
+ 		}
+ 	}
+ 
+-	queueInputEvent(event, targetId, pos);
++	queueInputEvent(event, targetId, pos, pairedRelease);
+ 	if (_lingo->_executionDepth != 0 || !_lingo->_state->callstack.empty() || _lingo->_currentInputEvent.type != VOIDSYM) {
+ 		// We're in the middle of executing something else, queue input event for later
+ 		return true;
+diff --git a/engines/director/movie.h b/engines/director/movie.h
+index 067950f..7c74cc2 100644
+--- a/engines/director/movie.h
++++ b/engines/director/movie.h
+@@ -26,6 +26,7 @@
+ #include "common/keyboard.h"
+ #include "director/input-action.h"
+ #include "director/mouse-gesture.h"
++#include "director/d4-drag-release.h"
+ 
+ #define DEFAULT_CAST_LIB 1
+ #define SHARED_CAST_LIB -1337
+@@ -154,8 +155,8 @@ public:
+ 	void setPrimaryEventHandler(LEvent event, const Common::String &code);
+ 	void resolveScriptEvent(LingoEvent &event);
+ 	void processEvent(LEvent event, int targetId = 0);
+-	void queueInputEvent(LEvent event, int targetId = 0, Common::Point pos = Common::Point(-1, -1));
+-	bool processInputEvent(LEvent event, int targetId = 0, Common::Point pos = Common::Point(-1, -1));
++	void queueInputEvent(LEvent event, int targetId = 0, Common::Point pos = Common::Point(-1, -1), bool pairedRelease = false);
++	bool processInputEvent(LEvent event, int targetId = 0, Common::Point pos = Common::Point(-1, -1), bool pairedRelease = false);
+ 
+ 	Common::String formatMovieInfo();
+ 
+@@ -172,6 +173,9 @@ public:
+ 	Common::Rect _movieRect;
+ 	uint16 _lastClickedSpriteId;
+ 	MouseGesture _mouseGesture;
++	D4DragRelease _d4DragRelease;
++	int _d4PairedReleaseEventId = -1;
++	Common::Array<uint8> _d4VisiblePressCopies;
+ 	PendingInputActions _pendingInputActions;
+ 	AnticipatedInput _anticipatedInput;
+ 	Common::Event _anticipatedPress;
