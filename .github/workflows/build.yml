@@ -1,9 +1,9 @@
 name: Build JOTOFix
 
 on:
-  # Integration build 137: generic Lingo menu cursor ownership (Windows only).
+  # Integration build 138: diagnostic Lingo load profiling (Windows only).
   push:
-    branches: [integration/menu-cursor-ownership]
+    branches: [integration/lingo-load-profile]
     paths: ['.github/workflows/build.yml']
   workflow_dispatch:
     inputs:

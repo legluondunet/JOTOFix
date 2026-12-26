@@ -1,0 +1,97 @@
+diff --git a/engines/director/lingo/lingo.cpp b/engines/director/lingo/lingo.cpp
+index 10c2246..df4126f 100644
+--- a/engines/director/lingo/lingo.cpp
++++ b/engines/director/lingo/lingo.cpp
+@@ -649,7 +649,25 @@ bool Lingo::execute(int targetFrame) {
+ 	uint localCounter = 0;
+ 	uint lastUpdate = 0;
+ 	uint32 lastRestoreTrace = 0;
+-	uint32 lastLongExecutionTrace = g_system->getMillis();
++	const uint32 executionStarted = g_system->getMillis();
++	uint32 lastLongExecutionTrace = executionStarted;
++	// Measure the existing service work without changing polling, rendering,
++	// scheduling, or opcode execution. Times are inclusive of nested calls.
++	uint32 eventServiceMs = 0, widgetServiceMs = 0, screenServiceMs = 0;
++	uint serviceCalls = 0, screenCalls = 0;
++	static uint slowTraceCount = 0;
++	const auto traceExecution = [&](const char *phase, uint32 now) {
++		if (slowTraceCount >= 96)
++			return;
++		++slowTraceCount;
++		const uint32 elapsed = now - executionStarted;
++		const uint32 serviceMs = eventServiceMs + widgetServiceMs + screenServiceMs;
++		debug("Director Lingo timing: phase=%s ms=%u elapsed_ms=%u instructions=%u event_ms=%u widget_ms=%u screen_ms=%u other_ms=%u service_calls=%u screen_calls=%u depth=%u",
++				phase, (unsigned)now, (unsigned)elapsed, (unsigned)localCounter,
++				(unsigned)eventServiceMs, (unsigned)widgetServiceMs, (unsigned)screenServiceMs,
++				(unsigned)(elapsed >= serviceMs ? elapsed - serviceMs : 0),
++				(unsigned)serviceCalls, (unsigned)screenCalls, (unsigned)_executionDepth);
++	};
+ 	Common::EventManager *events = g_system->getEventManager();
+ 	const auto exitRequested = [events]() {
+ 		return events->shouldQuit() || events->shouldReturnToLauncher();
+@@ -683,7 +701,10 @@ bool Lingo::execute(int targetFrame) {
+ 
+ 		// process events every so often
+ 		if (localCounter > 0 && localCounter % 100 == 0) {
++			const uint32 eventStarted = g_system->getMillis();
+ 			_vm->processSysEvents();
++			eventServiceMs += g_system->getMillis() - eventStarted;
++			++serviceCalls;
+ 			if (exitRequested())
+ 				break;
+ 			// A long-running restore must be distinguishable from a file picker
+@@ -697,6 +718,7 @@ bool Lingo::execute(int targetFrame) {
+ 					debug("Director Lingo: running loop movie=%s instructions=%u pc=%u\n%s",
+ 							activeMovie ? activeMovie->getMacName().c_str() : "<none>",
+ 							(unsigned)localCounter, (unsigned)_state->pc, formatCallStack(_state->pc).c_str());
++					traceExecution("running", now);
+ 					lastLongExecutionTrace = now;
+ 				}
+ 				if (now - lastRestoreTrace >= 3000) {
+@@ -712,13 +734,17 @@ bool Lingo::execute(int targetFrame) {
+ 			// Also process update widgets!
+ 			Movie *movie = g_director->getCurrentMovie();
+ 			Score *score = movie->getScore();
++			const uint32 widgetStarted = g_system->getMillis();
+ 			score->updateWidgets(true);
++			widgetServiceMs += g_system->getMillis() - widgetStarted;
+ 
+ 			if (g_system->getMillis() - lastUpdate > 20) {
+ 				lastUpdate = g_system->getMillis();
+ 				g_system->updateScreen();
+ 				// On Emscripten, updateScreen() may skip the swap, so force a yield here; a no-op elsewhere.
+ 				g_system->delayMillis(0);
++				screenServiceMs += g_system->getMillis() - lastUpdate;
++				++screenCalls;
+ 			}
+ 		}
+ 
+@@ -816,6 +842,11 @@ bool Lingo::execute(int targetFrame) {
+ 	_playDone = false;
+ 
+ 	g_debugger->stepHook();
++	// Short routine script invocations do not need a summary. Long loops
++	// and blocking calls are distinguishable from ordinary score progression.
++	const uint32 executionEnded = g_system->getMillis();
++	if (localCounter >= 1000 && executionEnded - executionStarted >= 500)
++		traceExecution(result ? "finished" : "frozen", executionEnded);
+ 	// return true if execution finished, false if the context froze for later
+ 	return result;
+ }
+diff --git a/engines/director/score.cpp b/engines/director/score.cpp
+index 418620d..04db48b 100644
+--- a/engines/director/score.cpp
++++ b/engines/director/score.cpp
+@@ -751,10 +751,10 @@ void Score::update() {
+ 	// silently wrap around and replay the initialization handlers.
+ 	if (_version >= kFileVer400 && _version < kFileVer500 && getFramesNum() <= 16 && _shortScoreTraceCount < 24) {
+ 		++_shortScoreTraceCount;
+-		debug("Director score: movie=%s previous=%u requested=%u current=%u action=%s marker=%d frozen=%u recursion=%u deferred=%d",
++		debug("Director score: movie=%s previous=%u requested=%u current=%u action=%s marker=%d frozen=%u recursion=%u deferred=%d ms=%u",
+ 				_movie->getMacName().c_str(), (unsigned)previousFrame, (unsigned)requestedFrame, (unsigned)_curFrameNumber,
+ 				_currentFrame->_mainChannels.actionId.asString().c_str(), getCurrentLabelNumber(),
+-				(unsigned)_window->frozenLingoStateCount(), (unsigned)_window->frozenLingoRecursionCount(), deferredRepeat);
++				(unsigned)_window->frozenLingoStateCount(), (unsigned)_window->frozenLingoRecursionCount(), deferredRepeat, (unsigned)g_system->getMillis());
+ 	}
+ 
+ 	// A recursive enterFrame may be dropped to let its callers finish, but
