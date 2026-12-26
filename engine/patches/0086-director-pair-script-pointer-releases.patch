@@ -1,0 +1,296 @@
+diff --git a/engines/director/d4-drag-release.h b/engines/director/d4-drag-release.h
+index f63073f..18b53a2 100644
+--- a/engines/director/d4-drag-release.h
++++ b/engines/director/d4-drag-release.h
+@@ -14,7 +14,11 @@ class PointerReleaseOwner {
+ public:
+ 	enum Button { kLeft = 1, kRight = 2 };
+ 	void press(Button button) { _buttons |= button; }
+-	void release(Button button) { _buttons &= ~button; }
++	bool release(Button button) {
++		const bool owned = owns(button);
++		_buttons &= ~button;
++		return owned;
++	}
+ 	bool owns(Button button) const { return (_buttons & button) != 0; }
+ 	void reconcile(bool left, bool right) {
+ 		_buttons &= (left ? kLeft : 0) | (right ? kRight : 0);
+@@ -24,6 +28,13 @@ private:
+ 	unsigned _buttons = 0;
+ };
+ 
++// An orphan physical release must not complete a named press/release
++// pair that never started in this movie. Standalone mouseUp scripts and
++// ordinary movement between sprites during a real press remain eligible.
++inline bool skipUnpairedD4SpriteRelease(bool unpaired, bool hasMouseDown, bool hasMouseUp) {
++	return unpaired && hasMouseDown && hasMouseUp;
++}
++
+ // A D4 script may hide its pressed channel and create a visible copy for
+ // dragging. Capture only an unambiguous transfer to a newly visible copy,
+ // then keep the selected channel stable throughout the release event chain.
+diff --git a/engines/director/events.cpp b/engines/director/events.cpp
+index 5f94a07..41064a0 100644
+--- a/engines/director/events.cpp
++++ b/engines/director/events.cpp
+@@ -72,10 +72,12 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
+ 				const int buttons = g_system->getEventManager()->getButtonState();
+ 				for (Window *window : _windowList) {
+ 					Movie *movie = window ? window->getCurrentMovie() : nullptr;
+-					if (movie)
+-						movie->_pointerReleaseOwner.reconcile(
+-								(buttons & Common::EventManager::LBUTTON) != 0,
+-								(buttons & Common::EventManager::RBUTTON) != 0);
++					if (movie) {
++						const bool left = (buttons & Common::EventManager::LBUTTON) != 0;
++						const bool right = (buttons & Common::EventManager::RBUTTON) != 0;
++						movie->_pointerReleaseOwner.reconcile(left, right);
++						movie->_d4ScriptPressOwner.reconcile(left, right);
++					}
+ 				}
+ 			}
+ 			// R2 may have been polled by a script, movie transition, or
+@@ -134,6 +136,7 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
+ 				if (!window->getMacWindow()->isVisible()) {
+ 					// The movie no longer accepts user input; end ownership.
+ 					movie->_pointerReleaseOwner.release(button);
++					movie->_d4ScriptPressOwner.release(button);
+ 				} else {
+ 					// Use the normal MacWindow path, including widget and
+ 					// border cleanup, but preserve ownership across windows.
+@@ -253,22 +256,25 @@ bool Movie::processSysEvent(Common::Event &event) {
+ 		warning("Movie::processSysEvent: request to access frame %d of %d", sc->getCurrentFrameNum(), sc->getFramesNum());
+ 		return false;
+ 	}
+-	// All genuine inputs go through the native Director event path.
+-	// Keep only D4 window ownership for a physical release that would
+-	// otherwise be routed to a different window. No admission policy.
+-	if (_vm->getVersion() >= 400 && _vm->getVersion() < 500) {
++	// Preserve physical window ownership and separately remember whether
++	// each button press actually entered this movie's Lingo input queue.
++	// A click that only ends a Score wait does not start a script gesture.
++	const bool director4 = _vm->getVersion() >= 400 && _vm->getVersion() < 500;
++	const PointerReleaseOwner::Button button =
++			(event.type == Common::EVENT_RBUTTONDOWN || event.type == Common::EVENT_RBUTTONUP) ?
++			PointerReleaseOwner::kRight : PointerReleaseOwner::kLeft;
++	bool unpairedD4Release = false;
++	if (director4) {
+ 		switch (event.type) {
+ 		case Common::EVENT_LBUTTONDOWN:
+-			_pointerReleaseOwner.press(PointerReleaseOwner::kLeft);
+-			break;
+ 		case Common::EVENT_RBUTTONDOWN:
+-			_pointerReleaseOwner.press(PointerReleaseOwner::kRight);
++			_pointerReleaseOwner.press(button);
++			_d4ScriptPressOwner.release(button);
+ 			break;
+ 		case Common::EVENT_LBUTTONUP:
+-			_pointerReleaseOwner.release(PointerReleaseOwner::kLeft);
+-			break;
+ 		case Common::EVENT_RBUTTONUP:
+-			_pointerReleaseOwner.release(PointerReleaseOwner::kRight);
++			_pointerReleaseOwner.release(button);
++			unpairedD4Release = !_d4ScriptPressOwner.release(button);
+ 			break;
+ 		default:
+ 			break;
+@@ -401,6 +407,8 @@ bool Movie::processSysEvent(Common::Event &event) {
+ 			}
+ 
+ 			debugC(3, kDebugEvents, "Movie::processSysEvent(): Button Down @(%d, %d), movie '%s'", pos.x, pos.y, _macName.c_str());
++			if (director4)
++				_d4ScriptPressOwner.press(button);
+ 			result = processInputEvent(ev, 0, pos);
+ 
+ 			// D5 has special behavior here
+@@ -435,7 +443,9 @@ bool Movie::processSysEvent(Common::Event &event) {
+ 				}
+ 			}
+ 
+-			result = processInputEvent(ev, 0, pos);
++			if (unpairedD4Release)
++				debug("Director D4 unpaired release: movie=%s button=%d pos=%d,%d", _macName.c_str(), (int)button, pos.x, pos.y);
++			result = processInputEvent(ev, 0, pos, unpairedD4Release);
+ 
+ 			// D5 has special behavior here
+ 			if (g_director->getVersion() >= 500 && g_director->getVersion() < 600) {
+diff --git a/engines/director/lingo/lingo-events.cpp b/engines/director/lingo/lingo-events.cpp
+index ae53967..02cd0b7 100644
+--- a/engines/director/lingo/lingo-events.cpp
++++ b/engines/director/lingo/lingo-events.cpp
+@@ -157,6 +157,8 @@ void Movie::resolveScriptEvent(LingoEvent &event) {
+ 			// Prefer this evidence to the release hit test, even over another
+ 			// interactive sprite. No movie-specific dispatch override.
+ 			if (director4 && event.eventHandlerSourceType == kPrimaryHandler) {
++				if (event.unpairedD4Release)
++					_d4DragRelease.begin(0);
+ 				const uint16 pressedId = _d4DragRelease.pressed();
+ 				Channel *pressed = pressedId && pressedId < _score->_channels.size() ?
+ 						_score->_channels[pressedId] : nullptr;
+@@ -195,7 +197,7 @@ void Movie::resolveScriptEvent(LingoEvent &event) {
+ 			if (capturedSource) {
+ 				spriteId = capturedSource;
+ 				event.channelId = capturedSource;
+-			} else if (director4 && !event.channelId && _lastClickedSpriteId &&
++			} else if (director4 && !event.unpairedD4Release && !event.channelId && _lastClickedSpriteId &&
+ 					(uint)_lastClickedSpriteId < _score->_channels.size()) {
+ 				Channel *pressed = _score->_channels[_lastClickedSpriteId];
+ 				if (pressed && pressed->_sprite && !pressed->_visible && _currentMouseDownSpriteScriptID.member) {
+@@ -399,6 +401,14 @@ void Movie::resolveScriptEvent(LingoEvent &event) {
+ 			// Sprite (score) script
+ 			ScriptContext *script = getScriptContext(kScoreScript, scriptId);
+ 			if (script) {
++				// A real press may end over a different sprite in D4. Only
++				// prevent a named mouseUp from completing a wholly absent
++				// press chain; standalone mouseUp handlers still run.
++				if (event.event == kEventMouseUp && skipUnpairedD4SpriteRelease(event.unpairedD4Release,
++						script->_eventHandlers.contains(kEventMouseDown), script->_eventHandlers.contains(kEventMouseUp))) {
++					debug("Director D4 unpaired release: movie=%s id=%d skipped_sprite=%d", _macName.c_str(), event.eventId, event.channelId);
++					return;
++				}
+ 				if (script->_eventHandlers.contains(event.event)) {
+ 					// D4-style event handler
+ 					event.scriptType = kScoreScript;
+@@ -418,6 +428,10 @@ void Movie::resolveScriptEvent(LingoEvent &event) {
+ 		break;
+ 	case kCastHandler:
+ 		{
++			// D4 cast mouseUp uses the cast recorded during mouseDown.
++			// An orphan release has no such cast; never reuse stale state.
++			if (event.unpairedD4Release)
++				return;
+ 			// Cast script
+ 			// A strange quirk; if we're in a mouseDown event, Director will test
+ 			// at runtime to find out whatever is under the mouse and use that.
+@@ -534,7 +548,7 @@ void Movie::resolveScriptEvent(LingoEvent &event) {
+ 	}
+ }
+ 
+-void Movie::queueEvent(Common::Queue<LingoEvent> &queue, LEvent event, int targetId, Common::Point pos) {
++void Movie::queueEvent(Common::Queue<LingoEvent> &queue, LEvent event, int targetId, Common::Point pos, bool unpairedD4Release) {
+ 	if (_nextEventId < 0)
+ 		_nextEventId = 0;
+ 	_nextEventId++;
+@@ -579,7 +593,7 @@ void Movie::queueEvent(Common::Queue<LingoEvent> &queue, LEvent event, int targe
+ 			// Queue a call to the the primary event handler.
+ 			// As per above, by default this will pass through to any subsequent handlers,
+ 			// unless the script calls "dontPassEvent".
+-			queue.push(LingoEvent(event, eventId, kPrimaryHandler, true, pos));
++			queue.push(LingoEvent(event, eventId, kPrimaryHandler, true, pos, 0, -1, unpairedD4Release));
+ 
+ 			// Key up and key down events can be sent to the channel with an active widget
+ 			if ((event == kEventKeyUp) || (event == kEventKeyDown)) {
+@@ -743,16 +757,16 @@ void Movie::queueEvent(Common::Queue<LingoEvent> &queue, LEvent event, int targe
+ 					// We have no sprite under the mouse, no SpriteHandler to queue.
+ 				}
+ 			} else {
+-				queue.push(LingoEvent(event, eventId, kSpriteHandler, false, pos, channelId));
++				queue.push(LingoEvent(event, eventId, kSpriteHandler, false, pos, channelId, -1, unpairedD4Release));
+ 			}
+-			queue.push(LingoEvent(event, eventId, kCastHandler, false, pos, channelId));
++			queue.push(LingoEvent(event, eventId, kCastHandler, false, pos, channelId, -1, unpairedD4Release));
+ 			// fall through
+ 
+ 		case kEventIdle:
+ 		case kEventEnterFrame:
+ 		case kEventExitFrame:
+ 		case kEventTimeout:
+-			queue.push(LingoEvent(event, eventId, kFrameHandler, false, pos, channelId));
++			queue.push(LingoEvent(event, eventId, kFrameHandler, false, pos, channelId, -1, unpairedD4Release));
+ 			// fall through
+ 
+ 		case kEventStartUp:
+@@ -769,7 +783,7 @@ void Movie::queueEvent(Common::Queue<LingoEvent> &queue, LEvent event, int targe
+ 		case kEventOpenWindow:  		// D5
+ 		case kEventCloseWindow:  		// D5
+ 		case kEventZoomWindow:  		// D5
+-			queue.push(LingoEvent(event, eventId, kMovieHandler, false, pos, channelId));
++			queue.push(LingoEvent(event, eventId, kMovieHandler, false, pos, channelId, -1, unpairedD4Release));
+ 			break;
+ 
+ 		default:
+@@ -782,12 +796,12 @@ void Movie::queueEvent(Common::Queue<LingoEvent> &queue, LEvent event, int targe
+ 	}
+ }
+ 
+-void Movie::queueInputEvent(LEvent event, int targetId, Common::Point pos) {
+-	queueEvent(_inputEventQueue, event, targetId, pos);
++void Movie::queueInputEvent(LEvent event, int targetId, Common::Point pos, bool unpairedD4Release) {
++	queueEvent(_inputEventQueue, event, targetId, pos, unpairedD4Release);
+ }
+ 
+ 
+-bool Movie::processInputEvent(LEvent event, int targetId, Common::Point pos) {
++bool Movie::processInputEvent(LEvent event, int targetId, Common::Point pos, bool unpairedD4Release) {
+ 	// Route a mouse event on a movie cast member into its linked movie so that
+ 	// movie's own scripts (mouseUp, the clickOn) handle it.
+ 	if (event >= kEventMouseUp && event <= kEventMouseWithin) {
+@@ -807,7 +821,7 @@ bool Movie::processInputEvent(LEvent event, int targetId, Common::Point pos) {
+ 			event == kEventMouseDown || event == kEventMouseUp ||
+ 			event == kEventRightMouseDown || event == kEventRightMouseUp);
+ 	const unsigned before = _inputEventQueue.size();
+-	queueInputEvent(event, targetId, pos);
++	queueInputEvent(event, targetId, pos, unpairedD4Release);
+ 	if (traceInput) {
+ 		++_nativeInputTraceCount;
+ 		debug("Director native input: movie=%s event=%s tick=%d queued_before=%u queued_after=%u",
+diff --git a/engines/director/lingo/lingo.h b/engines/director/lingo/lingo.h
+index 665904b..8a8bbfc 100644
+--- a/engines/director/lingo/lingo.h
++++ b/engines/director/lingo/lingo.h
+@@ -277,6 +277,7 @@ struct LingoEvent {
+ 	Common::Point mousePos;
+ 	int behaviorIndex;
+ 	AbstractObject *scriptInstance;
++	bool unpairedD4Release = false; // captured on receipt, never inferred from later OS state
+ 
+ 	LingoEvent(LEvent e, int ei, ScriptType st, bool pass, CastMemberID si = CastMemberID(), Common::Point mp = Common::Point(-1, -1), int bi = -1) {
+ 		event = e;
+@@ -294,7 +295,7 @@ struct LingoEvent {
+ 			leventType2str(event), eventId, scriptType, passByDefault, scriptId.member, scriptId.castLib, mousePos.x, mousePos.y, behaviorIndex);
+ 	}
+ 
+-	LingoEvent(LEvent e, int ei, EventHandlerSourceType ehst, bool pass, Common::Point mp = Common::Point(-1, -1), uint16 ci = 0, int bi = -1) {
++	LingoEvent(LEvent e, int ei, EventHandlerSourceType ehst, bool pass, Common::Point mp = Common::Point(-1, -1), uint16 ci = 0, int bi = -1, bool unpairedRelease = false) {
+ 		event = e;
+ 		eventId = ei;
+ 		eventHandlerSourceType = ehst;
+@@ -305,6 +306,7 @@ struct LingoEvent {
+ 		mousePos = mp;
+ 		behaviorIndex = bi;
+ 		scriptInstance = nullptr;
++		unpairedD4Release = unpairedRelease;
+ 
+ 		debugC(7, kDebugEvents, "LingoEvent: event=%s, eventId=%d, eventHandlerSourceType=%s, passByDefault=%d, channelId=%d, mousePos=(%d,%d), behaviorIndex=%d",
+ 			leventType2str(event), eventId, eventHandlerSourceType2str(eventHandlerSourceType), passByDefault, channelId, mousePos.x, mousePos.y, behaviorIndex);
+diff --git a/engines/director/movie.h b/engines/director/movie.h
+index 15c23f0..fb3a596 100644
+--- a/engines/director/movie.h
++++ b/engines/director/movie.h
+@@ -147,15 +147,15 @@ public:
+ 	void setPrimaryEventHandler(LEvent event, const Common::String &code);
+ 	void resolveScriptEvent(LingoEvent &event);
+ 	void processEvent(LEvent event, int targetId = 0);
+-	void queueInputEvent(LEvent event, int targetId = 0, Common::Point pos = Common::Point(-1, -1));
+-	bool processInputEvent(LEvent event, int targetId = 0, Common::Point pos = Common::Point(-1, -1));
++	void queueInputEvent(LEvent event, int targetId = 0, Common::Point pos = Common::Point(-1, -1), bool unpairedD4Release = false);
++	bool processInputEvent(LEvent event, int targetId = 0, Common::Point pos = Common::Point(-1, -1), bool unpairedD4Release = false);
+ 
+ 	Common::String formatMovieInfo();
+ 
+ private:
+ 	void loadFileInfo(Common::SeekableReadStreamEndian &stream);
+ 
+-	void queueEvent(Common::Queue<LingoEvent> &queue, LEvent event, int targetId = 0, Common::Point pos = Common::Point(-1, -1));
++	void queueEvent(Common::Queue<LingoEvent> &queue, LEvent event, int targetId = 0, Common::Point pos = Common::Point(-1, -1), bool unpairedD4Release = false);
+ 	void queueSpriteEvent(Common::Queue<LingoEvent> &queue, LEvent event, int eventId, int spriteId);
+ 
+ public:
+@@ -166,6 +166,7 @@ public:
+ 	uint16 _lastClickedSpriteId;
+ 	uint8 _nativeInputTraceCount = 0;
+ 	PointerReleaseOwner _pointerReleaseOwner;
++	PointerReleaseOwner _d4ScriptPressOwner; // physical presses submitted to the Lingo queue
+ 	D4DragRelease _d4DragRelease;
+ 	Common::Array<uint8> _d4VisiblePressCopies;
+ 	uint16 _currentHoveredSpriteId;
