@@ -1022,7 +1022,9 @@ for patch_name in \
     0085-director-trial-remove-puzzle-specific-drag.patch \
     0086-director-pair-script-pointer-releases.patch \
     0087-jotofix-remove-r2-menu-fallback.patch \
-    0088-director-trace-pointer-edge-routing.patch; do
+    0088-director-trace-pointer-edge-routing.patch \
+    0089-backends-preserve-input-during-virtual-mouse-warp.patch \
+    0090-jotofix-trace-native-menu-script-decisions.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply

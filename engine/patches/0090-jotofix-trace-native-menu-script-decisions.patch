@@ -1,0 +1,136 @@
+diff --git a/backends/events/default/default-events.cpp b/backends/events/default/default-events.cpp
+index f251116..c0d79a7 100644
+--- a/backends/events/default/default-events.cpp
++++ b/backends/events/default/default-events.cpp
+@@ -348,24 +348,24 @@ void DefaultEventManager::pushEvent(const Common::Event &event) {
+ 
+ void DefaultEventManager::purgeMouseEvents() {
+ 	_dispatcher.dispatch();
+-	purgeQueuedMouseEvents();
++	purgeQueuedMouseEvents("explicit");
+ }
+ 
+ void DefaultEventManager::syncMousePosition(const Common::Point &pos) {
+ 	// Events queued before the graphics transition contain old virtual
+ 	// coordinates. Preserve button state but don't redispatch sources from
+ 	// inside a graphics callback, where dispatch might already be active.
+-	purgeQueuedMouseEvents();
++	purgeQueuedMouseEvents("coordinate-sync");
+ 	_mousePos = pos;
+ }
+ 
+-void DefaultEventManager::purgeQueuedMouseEvents() {
++void DefaultEventManager::purgeQueuedMouseEvents(const char *reason) {
+ 	Common::Queue<Common::Event> filteredQueue;
+ 	while (!_eventQueue.empty()) {
+ 		Common::Event event = _eventQueue.pop();
+ 		if (tracePointerEdge(event))
+-			debug("Director pointer trace: purge ms=%u type=%d pos=%d,%d",
+-					g_system->getMillis(true), (int)event.type, event.mouse.x, event.mouse.y);
++			debug("Director pointer trace: purge ms=%u type=%d pos=%d,%d reason=%s",
++					g_system->getMillis(true), (int)event.type, event.mouse.x, event.mouse.y, reason);
+ 
+ 		switch (event.type) {
+ 		// Update button state even when purging events to avoid desynchronisation with real button state
+diff --git a/backends/events/default/default-events.h b/backends/events/default/default-events.h
+index c1dd770..b1b2dd1 100644
+--- a/backends/events/default/default-events.h
++++ b/backends/events/default/default-events.h
+@@ -49,7 +49,7 @@ class DefaultEventManager : public Common::EventManager, Common::EventObserver {
+ 	Common::Queue<Common::Event> _eventQueue;
+ 	Joto::ArrowKeys _jotoArrowKeys;
+ 	bool notifyEvent(const Common::Event &ev) override;
+-	void purgeQueuedMouseEvents();
++	void purgeQueuedMouseEvents(const char *reason);
+ 
+ 	Common::Point _mousePos;
+ 	int _buttonState;
+diff --git a/engines/director/events.cpp b/engines/director/events.cpp
+index 2702794..817e0be 100644
+--- a/engines/director/events.cpp
++++ b/engines/director/events.cpp
+@@ -116,6 +116,18 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
+ 			}
+ 		}
+ 
++		if (Common::String(getGameId()) == "jewels1" && event.type == Common::EVENT_KEYDOWN &&
++				!event.kbdRepeat) {
++			int blockKeys = -1;
++			if (g_lingo && g_lingo->_globalvars.contains("blockKeys")) {
++				const Datum value = g_lingo->_globalvars["blockKeys"];
++				if (value.type == INT)
++					blockKeys = value.u.i;
++			}
++			debug("JOTOFix native menu trace: key=%d ascii=%d blockKeys=%d installed=%d",
++					(int)event.kbd.keycode, (int)event.kbd.ascii, blockKeys, (int)(_wm->getMenu() != nullptr));
++		}
++
+ 		// Respect the original installed menu's native enabled flags.
+ 		// The separate puzzle guard never re-enables a script-disabled action.
+ 		if (!skipWindowManager && Common::String(getGameId()) == "jewels1") {
+diff --git a/engines/director/lingo/lingo-builtins.cpp b/engines/director/lingo/lingo-builtins.cpp
+index 6c17be7..d2bfa19 100644
+--- a/engines/director/lingo/lingo-builtins.cpp
++++ b/engines/director/lingo/lingo-builtins.cpp
+@@ -2892,6 +2892,9 @@ void LB::b_installMenu(int nargs) {
+ 	CastMemberID memberID = d.asMemberID(kCastText);
+ 	if (memberID.member == 0) {
+ 		debugC(3, kDebugLoading, "LB::b_installMenu(): removing menu");
++		if (Common::String(g_director->getGameId()) == "jewels1")
++			debug("JOTOFix native menu trace: installMenu(0) installed=%d",
++					(int)(g_director->_wm->getMenu() != nullptr));
+ 		g_director->_wm->removeMenu();
+ 		return;
+ 	}
+diff --git a/engines/director/lingo/lingo-code.cpp b/engines/director/lingo/lingo-code.cpp
+index 6d53a88..a8d7cda 100644
+--- a/engines/director/lingo/lingo-code.cpp
++++ b/engines/director/lingo/lingo-code.cpp
+@@ -320,6 +320,14 @@ void Lingo::pushContext(const Symbol funcSym, bool allowRetVal, Datum defaultRet
+ 	g_debugger->pushContextHook();
+ }
+ 
++// Inspect script state without invoking handlers or changing its variables.
++static int traceMenuInt(DatumHash *vars, const char *name) {
++	if (!vars || !vars->contains(name))
++		return -1;
++	const Datum value = (*vars)[name];
++	return value.type == INT ? value.u.i : -1;
++}
++
+ void Lingo::popContext(bool aborting) {
+ 	Common::Array<CFrame *> &callstack = _state->callstack;
+ 
+@@ -327,6 +335,32 @@ void Lingo::popContext(bool aborting) {
+ 	CFrame *fp = callstack.back();
+ 	callstack.pop_back();
+ 
++	// Trace only the original menu handlers. Do not execute extra Lingo
++	// or inspect every handler's variables during gameplay.
++	static unsigned traceCount = 0;
++	if (!aborting && traceCount < 100 && fp->sp.name) {
++		const Common::String &name = *fp->sp.name;
++		const bool changedMenu = name.equalsIgnoreCase("showMenuBar") || name.equalsIgnoreCase("hideMenuBar");
++		const bool cursorMenu = name.equalsIgnoreCase("drawCursor") || name.equalsIgnoreCase("tellMenuShown");
++		if ((changedMenu || cursorMenu) && Common::String(_vm->getGameId()) == "jewels1") {
++			const Common::Point pointer = g_system->getEventManager()->getMousePos();
++			const bool topClick = pointer.y >= 0 && pointer.y < 25 &&
++					g_system->getEventManager()->getButtonState();
++			if (changedMenu || topClick) {
++				++traceCount;
++				int result = -1;
++				if (_state->stack.size() == fp->stackSizeBefore + 1 &&
++						_state->stack.back().type == INT)
++					result = _state->stack.back().u.i;
++				debug("JOTOFix native menu trace: handler=%s result=%d installed=%d pos=%d,%d menuBarState=%d withinMBar=%d lightsOff=%d hideCursor=%d blockKeys=%d",
++						name.c_str(), result, (int)(_vm->_wm->getMenu() != nullptr), pointer.x, pointer.y,
++						traceMenuInt(_state->localVars, "menuBarState"), traceMenuInt(_state->localVars, "withinMBar"),
++						traceMenuInt(&_globalvars, "lightsOff"), traceMenuInt(&_globalvars, "hideCursor"),
++						traceMenuInt(&_globalvars, "blockKeys"));
++			}
++		}
++	}
++
+ 	if (_state->stack.size() == fp->stackSizeBefore + 1) {
+ 		if (!fp->allowRetVal) {
+ 			debugC(5, kDebugLingoExec, "dropping return value, storing as the result");
