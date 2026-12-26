@@ -1,0 +1,138 @@
+diff --git a/engines/director/d4-drag-release.h b/engines/director/d4-drag-release.h
+index 18b53a2..c5a36d7 100644
+--- a/engines/director/d4-drag-release.h
++++ b/engines/director/d4-drag-release.h
+@@ -28,11 +28,12 @@ private:
+ 	unsigned _buttons = 0;
+ };
+ 
+-// An orphan physical release must not complete a named press/release
+-// pair that never started in this movie. Standalone mouseUp scripts and
+-// ordinary movement between sprites during a real press remain eligible.
+-inline bool skipUnpairedD4SpriteRelease(bool unpaired, bool hasMouseDown, bool hasMouseUp) {
+-	return unpaired && hasMouseDown && hasMouseUp;
++// A named press/release pair must not finish after an orphan release
++// or a press on noninteractive background. This compatibility guard
++// deliberately preserves standalone mouseUp handlers and real sprite-to-
++// sprite drop gestures, rather than forcing every release to its source.
++inline bool skipUnpairedD4SpriteRelease(bool unpaired, bool hasMouseDown, bool hasMouseUp, bool backgroundPress = false) {
++	return (unpaired || backgroundPress) && hasMouseDown && hasMouseUp;
+ }
+ 
+ // A D4 script may hide its pressed channel and create a visible copy for
+@@ -40,10 +41,20 @@ inline bool skipUnpairedD4SpriteRelease(bool unpaired, bool hasMouseDown, bool h
+ // then keep the selected channel stable throughout the release event chain.
+ class D4DragRelease {
+ public:
+-	void begin(unsigned channel) {
+-		_pressed = channel;
++	void reset() {
++		_pressed = 0;
+ 		_target = 0;
+ 		_eventId = -1;
++		_backgroundPress = false;
++		_backgroundRelease = false;
++	}
++
++	// Record the actual primary press hit in Lingo queue order, even
++	// when its sprite has no drag handler or the hit test returned zero.
++	void begin(unsigned channel, bool mayCaptureDrag = true) {
++		reset();
++		_pressed = mayCaptureDrag ? channel : 0;
++		_backgroundPress = channel == 0;
+ 	}
+ 
+ 	unsigned pressed() const { return _pressed; }
+@@ -51,6 +62,8 @@ public:
+ 	unsigned finish(int eventId, bool hiddenSource, bool namedRelease, unsigned newCopies) {
+ 		_eventId = eventId;
+ 		_target = hiddenSource && namedRelease && newCopies == 1 ? _pressed : 0;
++		_backgroundRelease = _backgroundPress;
++		_backgroundPress = false;
+ 		_pressed = 0;
+ 		return _target;
+ 	}
+@@ -59,10 +72,16 @@ public:
+ 		return _eventId == eventId ? _target : 0;
+ 	}
+ 
++	bool beganOnBackground(int eventId) const {
++		return _eventId == eventId && _backgroundRelease;
++	}
++
+ private:
+ 	unsigned _pressed = 0;
+ 	unsigned _target = 0;
+ 	int _eventId = -1;
++	bool _backgroundPress = false;
++	bool _backgroundRelease = false;
+ };
+ 
+ } // namespace Director
+diff --git a/engines/director/events.cpp b/engines/director/events.cpp
+index 817e0be..1b2422c 100644
+--- a/engines/director/events.cpp
++++ b/engines/director/events.cpp
+@@ -416,7 +416,7 @@ bool Movie::processSysEvent(Common::Event &event) {
+ 	case Common::EVENT_RBUTTONDOWN:
+ 		pos = event.mouse;
+ 		if (sc->_waitForClick) {
+-			_d4DragRelease.begin(0);
++			_d4DragRelease.reset();
+ 			_d4VisiblePressCopies.clear();
+ 			sc->_waitForClick = false;
+ 			sc->renderCursor(pos, true);
+diff --git a/engines/director/lingo/lingo-events.cpp b/engines/director/lingo/lingo-events.cpp
+index 02cd0b7..98c67f0 100644
+--- a/engines/director/lingo/lingo-events.cpp
++++ b/engines/director/lingo/lingo-events.cpp
+@@ -158,7 +158,7 @@ void Movie::resolveScriptEvent(LingoEvent &event) {
+ 			// interactive sprite. No movie-specific dispatch override.
+ 			if (director4 && event.eventHandlerSourceType == kPrimaryHandler) {
+ 				if (event.unpairedD4Release)
+-					_d4DragRelease.begin(0);
++					_d4DragRelease.reset();
+ 				const uint16 pressedId = _d4DragRelease.pressed();
+ 				Channel *pressed = pressedId && pressedId < _score->_channels.size() ?
+ 						_score->_channels[pressedId] : nullptr;
+@@ -271,13 +271,13 @@ void Movie::resolveScriptEvent(LingoEvent &event) {
+ 			if (_vm->getVersion() >= 400 && _vm->getVersion() < 500) {
+ 				// Take a snapshot before executing any mouseDown script.
+ 				// A copy already visible at press time is not evidence of a drag.
+-				_d4DragRelease.begin(0);
+ 				_d4VisiblePressCopies.clear();
+ 				ScriptContext *script = _currentMouseDownSpriteScriptID.member ?
+ 						getScriptContext(kScoreScript, _currentMouseDownSpriteScriptID) : nullptr;
+-				if (event.channelId && script && script->_eventHandlers.contains(event.event) &&
+-						script->_eventHandlers.contains(kEventMouseUp)) {
+-					_d4DragRelease.begin(event.channelId);
++				const bool mayCaptureDrag = event.channelId && script && script->_eventHandlers.contains(event.event) &&
++						script->_eventHandlers.contains(kEventMouseUp);
++				_d4DragRelease.begin(event.channelId, mayCaptureDrag);
++				if (mayCaptureDrag) {
+ 					_d4VisiblePressCopies.resize(_score->_channels.size());
+ 					for (uint i = 1; i < _score->_channels.size(); ++i) {
+ 						Channel *channel = _score->_channels[i];
+@@ -401,12 +401,16 @@ void Movie::resolveScriptEvent(LingoEvent &event) {
+ 			// Sprite (score) script
+ 			ScriptContext *script = getScriptContext(kScoreScript, scriptId);
+ 			if (script) {
+-				// A real press may end over a different sprite in D4. Only
+-				// prevent a named mouseUp from completing a wholly absent
+-				// press chain; standalone mouseUp handlers still run.
+-				if (event.event == kEventMouseUp && skipUnpairedD4SpriteRelease(event.unpairedD4Release,
+-						script->_eventHandlers.contains(kEventMouseDown), script->_eventHandlers.contains(kEventMouseUp))) {
+-					debug("Director D4 unpaired release: movie=%s id=%d skipped_sprite=%d", _macName.c_str(), event.eventId, event.channelId);
++				// A real sprite press may end over another sprite in D4.
++				// A background press, however, cannot establish a named
++				// sprite press/release pair. Keep standalone mouseUp and
++				// frame/movie handlers eligible. No title or channel IDs.
++				const bool backgroundPress = _d4DragRelease.beganOnBackground(event.eventId);
++				if (_vm->getVersion() >= 400 && _vm->getVersion() < 500 && event.event == kEventMouseUp &&
++						skipUnpairedD4SpriteRelease(event.unpairedD4Release,
++								script->_eventHandlers.contains(kEventMouseDown), script->_eventHandlers.contains(kEventMouseUp), backgroundPress)) {
++					debug("Director D4 unpaired release: movie=%s id=%d skipped_sprite=%d background=%d",
++							_macName.c_str(), event.eventId, event.channelId, (int)backgroundPress);
+ 					return;
+ 				}
+ 				if (script->_eventHandlers.contains(event.event)) {

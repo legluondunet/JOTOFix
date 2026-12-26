@@ -1,7 +1,7 @@
 name: Build JOTOFix
 
 on:
-  # Integration build 134: preserve queued pointer edges during virtual mouse motion (Windows only).
+  # Integration build 135: guard background-to-paired-sprite releases (Windows only).
   push:
     branches: [integration/native-input-main]
     paths: ['.github/workflows/build.yml']

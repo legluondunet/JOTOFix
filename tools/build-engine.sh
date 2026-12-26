@@ -1024,7 +1024,8 @@ for patch_name in \
     0087-jotofix-remove-r2-menu-fallback.patch \
     0088-director-trace-pointer-edge-routing.patch \
     0089-backends-preserve-input-during-virtual-mouse-warp.patch \
-    0090-jotofix-trace-native-menu-script-decisions.patch; do
+    0090-jotofix-trace-native-menu-script-decisions.patch \
+    0091-director-guard-background-to-paired-sprite-release.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply
