@@ -1,0 +1,224 @@
+diff --git a/engines/director/events.cpp b/engines/director/events.cpp
+index 1b2422c..3b510a9 100644
+--- a/engines/director/events.cpp
++++ b/engines/director/events.cpp
+@@ -34,7 +34,6 @@
+ #include "graphics/macgui/macwindowmanager.h"
+ 
+ #include "director/director.h"
+-#include "director/joto-save-policy.h"
+ #include "director/archive.h"
+ #include "director/movie.h"
+ #include "director/score.h"
+@@ -128,17 +127,6 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
+ 					(int)event.kbd.keycode, (int)event.kbd.ascii, blockKeys, (int)(_wm->getMenu() != nullptr));
+ 		}
+ 
+-		// Respect the original installed menu's native enabled flags.
+-		// The separate puzzle guard never re-enables a script-disabled action.
+-		if (!skipWindowManager && Common::String(getGameId()) == "jewels1") {
+-			if (Graphics::MacMenu *menu = _wm->getMenu()) {
+-				const JotoSavePolicy::PuzzleState state = JotoSavePolicy::puzzleState();
+-				const bool blocked = JotoSavePolicy::saveBlocked(state);
+-				if (menu->setJotoSaveBlocked(blocked))
+-					debug("JOTOFix save menu: puzzle_state=%d blocked=%d", (int)state, (int)blocked);
+-			}
+-		}
+-
+ 		// A release can land outside the Director window that owns its
+ 		// physical press, or over a different overlapping window. Use the
+ 		// same real release path for every Director 4 movie.
+diff --git a/engines/director/joto-save-policy.h b/engines/director/joto-save-policy.h
+deleted file mode 100644
+index 5c9bed8..0000000
+--- a/engines/director/joto-save-policy.h
++++ /dev/null
+@@ -1,41 +0,0 @@
+-/* JOTOFix's original-game save availability policy. GPL-3.0-or-later. */
+-#ifndef DIRECTOR_JOTO_SAVE_POLICY_H
+-#define DIRECTOR_JOTO_SAVE_POLICY_H
+-
+-#include "director/lingo/lingo.h"
+-#include "director/lingo/lingo-object.h"
+-
+-namespace Director {
+-namespace JotoSavePolicy {
+-
+-enum PuzzleState { Unknown, Inactive, Active };
+-
+-// The original shared cast's drawMenu disables Save and Save As whenever
+-// tellPuzzAlive(theGameStatus) is true. That handler only reads the field
+-// puzzAlive. Read it without running a Lingo handler or changing its state.
+-inline PuzzleState puzzleState() {
+-	if (!g_lingo || !g_lingo->_globalvars.contains("theGameStatus"))
+-		return Unknown;
+-	const Datum status = g_lingo->_globalvars["theGameStatus"];
+-	if (status.type != OBJECT || !status.u.obj || status.u.obj->isDisposed() ||
+-			!(status.u.obj->getObjType() & (kFactoryObj | kScriptObj)) ||
+-			!status.u.obj->hasProp("puzzAlive"))
+-		return Unknown;
+-	const Datum alive = status.u.obj->getProp("puzzAlive");
+-	if (alive.type != INT)
+-		return Unknown;
+-	return alive.u.i ? Active : Inactive;
+-}
+-
+-// Do not expose a Save command before the game's status exists.
+-inline bool saveBlocked(PuzzleState state) { return state != Inactive; }
+-
+-// Identify event scripts, not localized labels or dynamically allocated IDs.
+-inline bool isSaveCommand(const Common::String &command) {
+-	return command.equalsIgnoreCase("saveGame()") || command.equalsIgnoreCase("saveGameAs()") ||
+-		command.equalsIgnoreCase("saveGame") || command.equalsIgnoreCase("saveGameAs");
+-}
+-
+-} // namespace JotoSavePolicy
+-} // namespace Director
+-#endif
+diff --git a/engines/director/lingo/lingo-builtins.cpp b/engines/director/lingo/lingo-builtins.cpp
+index 34b5f95..105951a 100644
+--- a/engines/director/lingo/lingo-builtins.cpp
++++ b/engines/director/lingo/lingo-builtins.cpp
+@@ -31,7 +31,6 @@
+ #include "graphics/macgui/macwindowmanager.h"
+ 
+ #include "director/director.h"
+-#include "director/joto-save-policy.h"
+ #include "director/cast.h"
+ #include "director/channel.h"
+ #include "director/debugger.h"
+@@ -2867,12 +2866,6 @@ static Joto::MenuStyle jotoConfiguredMenuStyle() {
+ void menuCommandsCallback(int action, Common::String &text, void *data) {
+ 	if (Common::String(g_director->getGameId()) == "jewels1") {
+ 		debug("JOTOFix menu: command action=%d text=%s", action, Common::toPrintable(text).c_str());
+-		Graphics::MacMenu *menu = g_director->_wm->getMenu();
+-		if (menu && menu->isJotoSaveAction(action) &&
+-				JotoSavePolicy::saveBlocked(JotoSavePolicy::puzzleState())) {
+-			debug("JOTOFix save menu: blocked command action=%d by original puzzle state", action);
+-			return;
+-		}
+ 	}
+ 	if (action == Joto::kAboutCommand) {
+ 		g_director->_jotoAboutRequested = true;
+@@ -3054,10 +3047,6 @@ void LB::b_installMenu(int nargs) {
+ 					commandId++;
+ 				}
+ 				mainArchive->replaceCode(command.decode(utf8Menu ? Common::kUtf8 : Common::kMacRoman), kEventScript, commandId);
+-				if (jotoMenu) {
+-					if (JotoSavePolicy::isSaveCommand(command))
+-						menu->markJotoSaveAction(commandId);
+-				}
+ 				debugC(3, kDebugLoading, "LB::b_installMenu(): %s -> %s (EventScript %d)", text.c_str(), command.c_str(), commandId);
+ 				submenuText += Common::String::format("[%d];", commandId);
+ 			} else {
+@@ -3089,7 +3078,6 @@ void LB::b_installMenu(int nargs) {
+ 				}
+ 			}
+ 		}
+-		menu->setJotoSaveBlocked(JotoSavePolicy::saveBlocked(JotoSavePolicy::puzzleState()));
+ 		debug("JOTOFix menu: game installed menu movie=%s", movie->getMacName().c_str());
+ 		int id = menu->addMenuItem(nullptr, Common::String("JOTOFix"));
+ 		Graphics::MacMenuSubMenu *items = menu->addSubMenu(nullptr, id);
+diff --git a/graphics/macgui/macmenu.cpp b/graphics/macgui/macmenu.cpp
+index fed2968..3a4d64e 100644
+--- a/graphics/macgui/macmenu.cpp
++++ b/graphics/macgui/macmenu.cpp
+@@ -691,48 +691,6 @@ void MacMenu::setEnabled(MacMenuItem *menuItem, bool enabled) {
+ 	}
+ }
+ 
+-bool MacMenu::isJotoSaveAction(int action) const {
+-	for (int id : _jotoSaveActions) {
+-		if (id == action)
+-			return true;
+-	}
+-	return false;
+-}
+-
+-bool MacMenu::setJotoSaveBlocked(bool blocked) {
+-	bool changed = false;
+-	for (MacMenuItem *top : _items) {
+-		if (!top || !top->submenu)
+-			continue;
+-		for (MacMenuItem *item : top->submenu->items) {
+-			const bool next = isJotoSaveAction(item->action) && blocked;
+-			if (item->jotoSaveBlocked != next) {
+-				item->jotoSaveBlocked = next;
+-				changed = true;
+-			}
+-		}
+-	}
+-	if (changed) {
+-		_contentIsDirty = true;
+-		_dimensionsDirty = true;
+-		_overlayDirty = false;
+-	}
+-	return changed;
+-}
+-
+-bool MacMenu::jotoBlockedSaveShortcut(uint16 key) const {
+-	for (MacMenuItem *top : _items) {
+-		if (!top || !top->submenu)
+-			continue;
+-		for (MacMenuItem *item : top->submenu->items) {
+-			if (item->jotoSaveBlocked && item->shortcut &&
+-					tolower((unsigned char)item->shortcut) == tolower(key))
+-				return true;
+-		}
+-	}
+-	return false;
+-}
+-
+ void MacMenu::setName(MacMenuItem *menuItem, const Common::String &name) {
+ 	if (menuItem) {
+ 		menuItem->text = name;
+@@ -1716,7 +1674,7 @@ bool MacMenu::keyEvent(Common::Event &event) {
+ 		int menuItem, submenuItem;
+ 		getMenuShortCut(key, menuItem, submenuItem);
+ 		if (menuItem < 0 || submenuItem < 0)
+-			return jotoBlockedSaveShortcut(key);
++			return false;
+ 		MacMenuItem *target = _items[menuItem]->submenu->items[submenuItem];
+ 		if (!jotoShortcutAvailable(target))
+ 			return false;
+diff --git a/graphics/macgui/macmenu.h b/graphics/macgui/macmenu.h
+index 77c5c0d..7cc016f 100644
+--- a/graphics/macgui/macmenu.h
++++ b/graphics/macgui/macmenu.h
+@@ -67,8 +67,6 @@ struct MacMenuItem {
+ 	char shortcut;
+ 	int shortcutPos;
+ 	bool enabled;
+-	// Independent of the native enabled flag; never re-enable a script-disabled action.
+-	bool jotoSaveBlocked = false;
+ 	bool checked;
+ 	int checkSymbol;
+ 	Common::Rect bbox;
+@@ -86,7 +84,7 @@ struct MacMenuItem {
+ 		if (submenu)
+ 			delete submenu;
+ 	}
+-	bool isEnabled() const { return enabled && !jotoSaveBlocked; }
++	bool isEnabled() const { return enabled; }
+ };
+ 
+ struct MacMenuData {
+@@ -117,9 +115,6 @@ public:
+ 
+ 	// Dynamically generated Director menus can store their labels in UTF-8.
+ 	void setUTF8Text(bool enabled) { _utf8Text = enabled; _dimensionsDirty = true; _contentIsDirty = true; }
+-	void markJotoSaveAction(int action) { _jotoSaveActions.push_back(action); }
+-	bool isJotoSaveAction(int action) const;
+-	bool setJotoSaveBlocked(bool blocked);
+ 
+ 	void setCommandsCallback(void (*callback)(int, Common::String &, void *), void *data) { _ccallback = callback; _cdata = data; }
+ 	void setCommandsCallback(void (*callback)(int, Common::U32String &, void *), void *data) { _unicodeccallback = callback; _cdata = data; }
+@@ -271,8 +266,6 @@ private:
+ 	bool menuCursorHit(const Common::Point &pos) const;
+ 	void updateMenuCursor(const Common::Point &pos);
+ 	void restoreMenuCursor();
+-	Common::Array<int> _jotoSaveActions;
+-	bool jotoBlockedSaveShortcut(uint16 key) const;
+ 	bool jotoRetroMenu() const;
+ 	uint32 jotoMenuColor(uint32 rgb) const;
+ 	void jotoMenuFrame(const Common::Rect &r, const Joto::MenuPalette &palette);

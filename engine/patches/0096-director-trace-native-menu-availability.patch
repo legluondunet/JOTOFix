@@ -1,0 +1,28 @@
+diff --git a/engines/director/lingo/lingo-the.cpp b/engines/director/lingo/lingo-the.cpp
+index 59ba1d3..dd5f00c 100644
+--- a/engines/director/lingo/lingo-the.cpp
++++ b/engines/director/lingo/lingo-the.cpp
+@@ -1390,9 +1390,21 @@ void Lingo::setTheEntity(int entity, Datum &id, int field, Datum &d) {
+ 		case kTheCheckMark:
+ 			g_director->_wm->setMenuItemCheckMark(menuItem, d.asInt());
+ 			break;
+-		case kTheEnabled:
+-			g_director->_wm->setMenuItemEnabled(menuItem, d.asInt());
++		case kTheEnabled: {
++			const int enabled = d.asInt();
++			g_director->_wm->setMenuItemEnabled(menuItem, enabled);
++			// Bounded diagnostics for script-controlled menu availability.
++			// Inspect the exact item already resolved by Lingo, without calling
++			// another handler or changing command dispatch.
++			static uint enabledTraceCount = 0;
++			if (enabledTraceCount < 512) {
++				++enabledTraceCount;
++				debug("Director menu enabled: menu=%d item=%d action=%d requested=%d actual=%d",
++						id.u.menu->menuIdNum, id.u.menu->menuItemIdNum, menuItem->action,
++						enabled != 0, menuItem->isEnabled());
++			}
+ 			break;
++		}
+ 		case kTheName:
+ 			g_director->_wm->setMenuItemName(menuItem, d.asString());
+ 			break;
