@@ -1,0 +1,130 @@
+diff --git a/engines/director/lingo/lingo-events.cpp b/engines/director/lingo/lingo-events.cpp
+index 98c67f0..0dcfa6a 100644
+--- a/engines/director/lingo/lingo-events.cpp
++++ b/engines/director/lingo/lingo-events.cpp
+@@ -19,6 +19,10 @@
+  *
+  */
+ 
++// Temporary JOTOFix ticket #17547 experiment; never persist as a feature.
++#define FORBIDDEN_SYMBOL_EXCEPTION_getenv
++#include <cstdlib>
++
+ #include "director/director.h"
+ #include "director/debugger.h"
+ #include "director/lingo/lingo.h"
+@@ -38,6 +42,44 @@
+ 
+ namespace Director {
+ 
++// Trial-only mask: bit 0 keeps patch 0001, bit 1 keeps patch 0002.
++// Unset or malformed values always preserve the validated runtime.
++static unsigned parseLegacyEventPatchMask(const char *value) {
++	if (value && value[0] >= '0' && value[0] <= '3' && value[1] == '\0')
++		return static_cast<unsigned>(value[0] - '0');
++	return 3;
++}
++
++static unsigned legacyEventPatchMask() {
++	static const unsigned mask = []() {
++		const char *value = std::getenv("JOTOFIX_EVENT_PATCHES");
++		const unsigned parsed = parseLegacyEventPatchMask(value);
++		if (value && !(value[0] >= '0' && value[0] <= '3' && value[1] == '\0'))
++			warning("JOTOFix event trial: invalid mask; keeping both fixes");
++		warning("JOTOFix event trial: mask=%u patch0001=%u patch0002=%u",
++			parsed, parsed & 1u, (parsed >> 1) & 1u);
++		return parsed;
++	}();
++	return mask;
++}
++
++static bool legacyInputTrialShouldDefer(bool nativeBusy, unsigned depth, unsigned mask) {
++	return nativeBusy || ((mask & 1u) && depth != 0);
++}
++
++static bool legacyWindowTrialShouldSync(bool eligible, unsigned mask) {
++	return eligible && (mask & 2u);
++}
++
++// Count only opportunities where the historical patch alone changes the
++// decision. Use power-of-two samples rather than logging every frame.
++static void traceLegacyEventOpportunity(const char *site, const char *movie, unsigned &count, bool enabled) {
++	++count;
++	if (count && !(count & (count - 1)))
++		warning("JOTOFix event trial: site=%s movie=%s opportunities=%u enabled=%u",
++			site, movie, count, static_cast<unsigned>(enabled));
++}
++
+ struct EventHandlerType {
+ 	LEvent handler;
+ 	const char *name;
+@@ -832,7 +874,13 @@ bool Movie::processInputEvent(LEvent event, int targetId, Common::Point pos, boo
+ 				_macName.c_str(), _lingo->_eventHandlerTypes[event], _vm->getMacTicks(),
+ 				before, (unsigned)_inputEventQueue.size());
+ 	}
+-	if (_lingo->_executionDepth != 0 || !_lingo->_state->callstack.empty() || _lingo->_currentInputEvent.type != VOIDSYM) {
++	const unsigned eventTrialMask = legacyEventPatchMask();
++	const bool nativeBusy = !_lingo->_state->callstack.empty() || _lingo->_currentInputEvent.type != VOIDSYM;
++	if (!nativeBusy && _lingo->_executionDepth != 0) {
++		static unsigned opportunities = 0;
++		traceLegacyEventOpportunity("0001-input-admission", _macName.c_str(), opportunities, (eventTrialMask & 1u) != 0);
++	}
++	if (legacyInputTrialShouldDefer(nativeBusy, _lingo->_executionDepth, eventTrialMask)) {
+ 		// We're in the middle of executing something else, queue input event for later
+ 		return true;
+ 	}
+@@ -857,9 +905,15 @@ void Movie::processEvent(LEvent event, int targetId) {
+ 	const bool crossWindow = savedWindow && targetWindow != savedWindow;
+ 	// Only select the target's state if the caller owns its current state
+ 	// and the target has no active handler.
+-	const bool syncState = crossWindow &&
++	const bool eligible = crossWindow &&
+ 		_lingo->_state == savedWindow->getLingoState() &&
+ 		targetWindow->getLingoState()->callstack.empty();
++	const unsigned eventTrialMask = legacyEventPatchMask();
++	const bool syncState = legacyWindowTrialShouldSync(eligible, eventTrialMask);
++	if (eligible) {
++		static unsigned opportunities = 0;
++		traceLegacyEventOpportunity("0002-processEvent", _macName.c_str(), opportunities, syncState);
++	}
+ 	_vm->setCurrentWindow(targetWindow);
+ 	if (syncState)
+ 		_lingo->switchStateFromWindow();
+@@ -894,9 +948,15 @@ void Movie::broadcastEvent(LEvent event) {
+ 	const bool crossWindow = savedWindow && targetWindow != savedWindow;
+ 	// Only select the target's state if the caller owns its current state
+ 	// and the target has no active handler.
+-	const bool syncState = crossWindow &&
++	const bool eligible = crossWindow &&
+ 		_lingo->_state == savedWindow->getLingoState() &&
+ 		targetWindow->getLingoState()->callstack.empty();
++	const unsigned eventTrialMask = legacyEventPatchMask();
++	const bool syncState = legacyWindowTrialShouldSync(eligible, eventTrialMask);
++	if (eligible) {
++		static unsigned opportunities = 0;
++		traceLegacyEventOpportunity("0002-broadcastEvent", _macName.c_str(), opportunities, syncState);
++	}
+ 	_vm->setCurrentWindow(targetWindow);
+ 	if (syncState)
+ 		_lingo->switchStateFromWindow();
+@@ -910,9 +970,17 @@ void Movie::broadcastEvent(LEvent event) {
+ }
+ 
+ void Lingo::processEvents(Common::Queue<LingoEvent> &queue, bool isInputEvent) {
+-	if (isInputEvent && (_executionDepth != 0 || _currentInputEvent.type != VOIDSYM)) {
+-		// only one input event should be in flight at a time.
+-		return;
++	if (isInputEvent) {
++		const unsigned eventTrialMask = legacyEventPatchMask();
++		const bool nativeBusy = _currentInputEvent.type != VOIDSYM;
++		if (!nativeBusy && _executionDepth != 0) {
++			static unsigned opportunities = 0;
++			traceLegacyEventOpportunity("0001-processEvents", "(input queue)", opportunities, (eventTrialMask & 1u) != 0);
++		}
++		if (legacyInputTrialShouldDefer(nativeBusy, _executionDepth, eventTrialMask)) {
++			// only one input event should be in flight at a time.
++			return;
++		}
+ 	}
+ 	Movie *movie = _vm->getCurrentMovie();
+ 	Score *sc = movie->getScore();

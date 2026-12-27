@@ -128,6 +128,12 @@ Use `JOTOFix --extract-icon` (Windows: `.\\JOTOFix.exe --extract-icon`) to regen
 
 See [development validation](docs/development/media-validation.md), [save confirmation](docs/development/message-xlib.md) and [single-executable integration](docs/development/single-executable.md) and [Windows validation](docs/development/windows-native.md) for the scope of tests and known limitations. See [executable size measurements](docs/development/executable-size.md) for current player builds.
 
+## Ticket #17547 isolated event-context trial (integration build 142)
+
+Temporary experiment only, not a feature or a replacement for the stable player. Patch 0099 switches the effect of 0001 (cross-window Lingo reentrance guard) and 0002 (synchronizing Lingo window state during event dispatch) independently. All later Director fixes and existing native input guards stay enabled. Set the process environment variable `JOTOFIX_EVENT_PATCHES` before launch: 3 (default, both on), 0 (both off), 1 (0001 only), 2 (0002 only). Invalid values fall back to 3; restart the game between modes. The run log prints the active mask and power-of-two opportunity samples at all four decision sites, counting only cases where the historical patch alone would change the old dispatch decision. A run with no opportunities does not validate removal. The execution-depth counter added by 0001 remains for measurement even with that patch bypassed. For tests, work from a copied save and never overwrite it with an experimental session. Reproduce the reported tile-movement issue and try ordinary navigation, entering/leaving puzzles and rapid but normal pointer actions with the mouse (then controller); no puzzle solution is required. Run a mode-3 baseline and mode 0 first; if a regression occurs, use modes 1 and 2 to isolate which guard matters. Do not merge this instrumentation into main. No upstream change or runtime validation yet.
+
+The 82 active patch entries were checked for changes to lingo-events.cpp; the 15 relevant patches replayed exactly from the pinned engine source, matching the prior validated event snapshot. Trial patch applied and replayed byte-for-byte; extracted-production source test passed all four modes, unset and malformed environment values, native guard truth tables and sampled counters. This is not a full engine build or gameplay validation.
+
 ## Director runtime diagnostics
 
 The integrated executable can enter the original engine command path for debugging. After a normal launch has generated the resource cache:
