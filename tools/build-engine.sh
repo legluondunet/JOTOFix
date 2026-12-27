@@ -1028,8 +1028,7 @@ for patch_name in \
     0091-director-guard-background-to-paired-sprite-release.patch \
     0092-director-respect-d4-window-title-drag-policy.patch \
     0093-director-generic-menu-cursor-ownership.patch \
-    0095-jotofix-defer-save-availability-to-lingo.patch \
-    0096-director-trace-native-menu-availability.patch; do
+    0095-jotofix-defer-save-availability-to-lingo.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply
