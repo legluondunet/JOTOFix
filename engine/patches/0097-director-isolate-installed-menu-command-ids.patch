@@ -1,0 +1,81 @@
+diff --git a/engines/director/lingo/lingo-builtins.cpp b/engines/director/lingo/lingo-builtins.cpp
+index 105951a..f16c8ba 100644
+--- a/engines/director/lingo/lingo-builtins.cpp
++++ b/engines/director/lingo/lingo-builtins.cpp
+@@ -2875,6 +2875,9 @@ void menuCommandsCallback(int action, Common::String &text, void *data) {
+ 		g_director->_jotoOptionsRequested = true;
+ 		return; // Open only after the menu loop restores the game frame.
+ 	}
++	// Lingo menu rows without a script have no event to dispatch.
++	if (action == 0)
++		return;
+ 	g_director->getStage()->getCurrentMovie()->queueInputEvent(kEventMenuCallback, action);
+ }
+ 
+@@ -3050,7 +3053,10 @@ void LB::b_installMenu(int nargs) {
+ 				debugC(3, kDebugLoading, "LB::b_installMenu(): %s -> %s (EventScript %d)", text.c_str(), command.c_str(), commandId);
+ 				submenuText += Common::String::format("[%d];", commandId);
+ 			} else {
+-				submenuText += ';';
++				// Each Lingo row has its own script (or none). The MacGUI
++				// string parser can carry a preceding explicit command ID
++				// forward, so encode the absence of a command explicitly.
++				submenuText += "[0];";
+ 			}
+ 		}
+ 
+@@ -3062,22 +3068,24 @@ void LB::b_installMenu(int nargs) {
+ 		menu->createSubMenuFromString(submenu, submenuText.c_str(), 0);
+ 	}
+ 
+-	// Keep the order and action IDs of the remaining original commands.
+-	if (jotoMenu) {
+-		// Do not advertise a raw menu accelerator when no Lingo event handler
+-		// exists. Keep the menu label, action ID, and enabled state untouched.
+-		for (int i = 0; i < menu->numberOfMenus(); ++i) {
+-			Graphics::MacMenuItem *top = menu->getMenuItem(i);
+-			if (!top || !top->submenu)
+-				continue;
+-			for (Graphics::MacMenuItem *item : top->submenu->items) {
+-				if (item->shortcut && (!Joto::menuShortcutKeySupported((unsigned char)item->shortcut) ||
+-					item->action <= 0 || !mainArchive->getScriptContext(kEventScript, item->action))) {
+-					item->shortcut = 0;
+-					item->shortcutPos = -1;
+-				}
++	// A Lingo accelerator must belong to its own event script, independently
++	// of the game's identity or the appearance of the menu. Preserve labels,
++	// row indices and enabled states. JOTOFix retains its existing printable
++	// ASCII shortcut policy, which is not part of this generic correction.
++	for (int i = 0; i < menu->numberOfMenus(); ++i) {
++		Graphics::MacMenuItem *top = menu->getMenuItem(i);
++		if (!top || !top->submenu)
++			continue;
++		for (Graphics::MacMenuItem *item : top->submenu->items) {
++			if (item->shortcut && (item->action <= 0 ||
++					!mainArchive->getScriptContext(kEventScript, item->action) ||
++					(jotoMenu && !Joto::menuShortcutKeySupported((unsigned char)item->shortcut)))) {
++				item->shortcut = 0;
++				item->shortcutPos = -1;
+ 			}
+ 		}
++	}
++	if (jotoMenu) {
+ 		debug("JOTOFix menu: game installed menu movie=%s", movie->getMacName().c_str());
+ 		int id = menu->addMenuItem(nullptr, Common::String("JOTOFix"));
+ 		Graphics::MacMenuSubMenu *items = menu->addSubMenu(nullptr, id);
+diff --git a/graphics/macgui/macmenu.cpp b/graphics/macgui/macmenu.cpp
+index 3a4d64e..6c54148 100644
+--- a/graphics/macgui/macmenu.cpp
++++ b/graphics/macgui/macmenu.cpp
+@@ -828,11 +828,6 @@ void MacMenu::appendMenu(MacMenuSubMenu *submenu, const Common::String &string,
+ 				item = item.substr(2, Common::String::npos);
+ 			}
+ 
+-			// A Jewels row without its own event script can inherit commandId
+-			// from the preceding row in this parser. Never advertise that
+-			// inherited action as the row's accelerator.
+-			if (_jotoMenuStyleConfigured && !explicitAction)
+-				shortcut = 0;
+ 			addMenuItem(submenu, item, commandId, style, shortcut, enabled, checked);
+ 		}
+ 
