@@ -76,6 +76,29 @@ def audit_map(data):
     return nodes
 
 
+def audit_legacy_hidden(data, nodes, node, hotspot):
+    """Model the original Windows MapNav hidden table, not a proposed engine fix."""
+    # The original DLL initializes one byte per hotspot by walking records
+    # consecutively from the first record. Confirm that this is equivalent
+    # to the parsed node ordering before predicting any initial flag.
+    flat = []
+    pos = next((offset for count, offset, _ in nodes if count), None)
+    for i, (count, offset, _) in enumerate(nodes, 1):
+        if count and pos != offset:
+            raise ValueError("legacy sequential hidden table differs from node ordering")
+        for j in range(1, count + 1):
+            flat.append((i, j, int(data[pos + 12] != 0)))
+            pos += struct.unpack_from(">H", data, pos)[0]
+    index = sum(count for count, _, _ in nodes[:node - 1]) + hotspot - 1
+    print(f"Legacy hidden table index: {index} (zero-based)")
+    if not 0 <= index < len(flat):
+        print("Legacy hidden access outside allocated table; no value predicted")
+        return
+    target_node, target_hotspot, initial = flat[index]
+    print(f"Legacy hidden target: Lingo node {target_node}, hotspot {target_hotspot}")
+    print(f"Legacy initial flag: {initial} (live flag may change)")
+
+
 def audit_save_requests(nodes, dump):
     # The optional authoring check is specific to the game's original save
     # helpers. Neither their source nor the map's contents are redistributed.
@@ -118,17 +141,23 @@ def main():
     parser.add_argument("--dump-zip", type=Path, help="optional original Lingo script dump, not included")
     parser.add_argument("--node", type=int, help="one-based Lingo node index")
     parser.add_argument("--hotspot", type=int, help="one-based Lingo hotspot index")
+    parser.add_argument("--legacy-hidden", action="store_true", help="compare Windows DLL flattened hidden-table indexing")
     args = parser.parse_args()
     if (args.node is None) != (args.hotspot is None):
         parser.error("--node and --hotspot must be supplied together")
+    if args.legacy_hidden and args.node is None:
+        parser.error("--legacy-hidden requires --node and --hotspot")
     try:
-        nodes = audit_map(args.map.read_bytes())
+        data = args.map.read_bytes()
+        nodes = audit_map(data)
         if args.node is not None:
             if not 1 <= args.node <= len(nodes):
                 raise ValueError("requested node does not exist")
             count = nodes[args.node - 1][0]
             valid = 1 <= args.hotspot <= count
             print(f"Lingo node {args.node}: {count} hotspots; query {args.hotspot}: {'valid' if valid else 'out of range'}")
+            if args.legacy_hidden:
+                audit_legacy_hidden(data, nodes, args.node, args.hotspot)
         if args.dump_zip is not None:
             audit_save_requests(nodes, args.dump_zip)
     except (OSError, ValueError, KeyError, zipfile.BadZipFile) as exc:
