@@ -1,10 +1,6 @@
 name: Build JOTOFix
 
 on:
-  # Integration build 152: one native Linux overlay-font trial.
-  push:
-    branches: [integration/jotofix-overlay-hd-text]
-    paths: ['.github/workflows/build.yml']
   workflow_dispatch:
     inputs:
       platform:
@@ -52,7 +48,7 @@ jobs:
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
   linux:
-    if: github.event_name == 'push' || inputs.platform == 'linux' || inputs.platform == 'both'
+    if: inputs.platform == 'linux' || inputs.platform == 'both'
     name: Linux x86_64 (SDL3)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
