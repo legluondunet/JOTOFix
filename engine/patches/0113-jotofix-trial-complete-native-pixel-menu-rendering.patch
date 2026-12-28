@@ -1,0 +1,547 @@
+diff --git a/graphics/joto-menu-hd-math.h b/graphics/joto-menu-hd-math.h
+index a2beaf6..ba3f09c 100644
+--- a/graphics/joto-menu-hd-math.h
++++ b/graphics/joto-menu-hd-math.h
+@@ -25,5 +25,42 @@ inline MenuHDSize menuHDFit(int safeW, int safeH, int logicalW, int logicalH) {
+ 	}
+ 	return {w, h};
+ }
++// A display-pixel text layout independent of the legacy bitmap font's ink box.
++// Bearings can be negative, and the actual ink may exceed the advance width.
++struct MenuHDTextMetrics { int advance, left, top, right, bottom; };
++struct MenuHDTextLayout { int labelX, shortcutX, y; bool fits; };
++inline int menuHDMin(int a, int b) { return a < b ? a : b; }
++inline int menuHDMax(int a, int b) { return a > b ? a : b; }
++inline MenuHDTextLayout menuHDLayoutText(int width, int height, int fontHeight,
++		MenuHDTextMetrics label, MenuHDTextMetrics shortcut, int gap, bool center) {
++	const int l = menuHDMin(0, label.left);
++	const int r = menuHDMax(label.advance, label.right);
++	const int sl = menuHDMin(0, shortcut.left);
++	const int sr = menuHDMax(shortcut.advance, shortcut.right);
++	const int lw = r - l, sw = sr - sl;
++	const int top = sw ? menuHDMin(label.top, shortcut.top) : label.top;
++	const int bottom = sw ? menuHDMax(label.bottom, shortcut.bottom) : label.bottom;
++	if (width < lw + sw + (sw ? gap : 0) || height < bottom - top)
++		return {0, 0, 0, false};
++	const int y = menuHDMax(-top, menuHDMin((height - fontHeight) / 2, height - bottom));
++	return {(center ? (width - lw) / 2 : 0) - l, width - sr, y, true};
++}
++
++// Four-by-four subpixel coverage for short round-ended indicator strokes.
++inline unsigned menuHDStrokeCoverage(int x, int y, float ax, float ay, float bx, float by, float radius) {
++	unsigned hit = 0;
++	const float dx = bx - ax, dy = by - ay, length = dx * dx + dy * dy;
++	for (int sy = 0; sy < 4; ++sy) {
++		for (int sx = 0; sx < 4; ++sx) {
++			const float px = x + (sx + .5f) / 4 - ax, py = y + (sy + .5f) / 4 - ay;
++			float t = length > 0 ? (px * dx + py * dy) / length : 0;
++			if (t < 0) t = 0;
++			if (t > 1) t = 1;
++			const float rx = px - t * dx, ry = py - t * dy;
++			if (rx * rx + ry * ry <= radius * radius) ++hit;
++		}
++	}
++	return (hit * 255 + 8) / 16;
++}
+ }
+ #endif
+diff --git a/graphics/joto-menu-hd-overlay.h b/graphics/joto-menu-hd-overlay.h
+index 09f22f7..2c654fe 100644
+--- a/graphics/joto-menu-hd-overlay.h
++++ b/graphics/joto-menu-hd-overlay.h
+@@ -1,4 +1,4 @@
+-/* JOTOFix opt-in native-resolution menu labels. GPL-3.0-or-later. */
++/* JOTOFix opt-in native-resolution menus. GPL-3.0-or-later. */
+ #ifndef GRAPHICS_JOTO_MENU_HD_OVERLAY_H
+ #define GRAPHICS_JOTO_MENU_HD_OVERLAY_H
+ 
+@@ -19,8 +19,9 @@
+ namespace Joto {
+ 
+ // Transparent non-GUI layer. The classic MacMenu surface still renders all
+-// geometry and all text: this only covers individual successfully re-rastered
+-// labels. It never takes event, cursor, or keymapper ownership.
++// geometry and text as a reliable fallback. The full trial paints the complete
++// menu into the overlay; the earlier labels-only trial remains available.
++// Neither path takes event or keymapper ownership.
+ class MenuHDOverlay {
+ 	Graphics::Surface _frame;
+ 	Common::Rect _area;
+@@ -30,9 +31,11 @@ class MenuHDOverlay {
+ 	bool _cursorAboveBefore = false;
+ 	MenuStyle _style = Macintosh;
+ 	bool _hostFont = false;
++	bool _full = false;
++	bool _fullFailed = false;
+ 	int _labels = 0, _fallbacks = 0;
+ 	int _reportedLabels = -1, _reportedFallbacks = -1;
+-	struct CachedFont { int size; Graphics::Font *font; };
++	struct CachedFont { int size; bool alternate; Graphics::Font *font; };
+ 	Common::Array<CachedFont> _fonts;
+ 
+ 	static MenuHDOverlay *&active() {
+@@ -50,7 +53,7 @@ class MenuHDOverlay {
+ 	// ScummVM already ships a scalable Chicago face alongside its bitmap
+ 	// strike in classicmacfonts.dat. Read the sfnt resource directly rather
+ 	// than scaling the NFNT. FreeType synthesizes its Unicode character map.
+-	static Graphics::Font *loadChicagoOutline(int size) {
++	static Graphics::Font *loadChicagoOutline(int size, bool characterSize) {
+ 		Common::Archive *archive = Common::makeZipArchive("classicmacfonts.dat");
+ 		if (!archive)
+ 			return nullptr;
+@@ -66,7 +69,8 @@ class MenuHDOverlay {
+ 					if (!sfnt)
+ 						continue;
+ 					font = Graphics::loadTTFFont(sfnt, DisposeAfterUse::YES, size,
+-							Graphics::kTTFSizeModeCell, 0, 0, Graphics::kTTFRenderModeLightOutline);
++							characterSize ? Graphics::kTTFSizeModeCharacter : Graphics::kTTFSizeModeCell,
++							0, 0, Graphics::kTTFRenderModeLightOutline);
+ 					if (font)
+ 						break;
+ 					delete sfnt; // loadTTFFont takes ownership only on success
+@@ -86,36 +90,38 @@ class MenuHDOverlay {
+ 			!font->getBoundingBox(0x00e7).isEmpty();
+ 	}
+ 
+-	static Graphics::Font *archiveOutline(const char *face, int size) {
+-		return Graphics::loadTTFFontFromArchive(face, size, Graphics::kTTFSizeModeCell,
++	static Graphics::Font *archiveOutline(const char *face, int size, bool characterSize) {
++		return Graphics::loadTTFFontFromArchive(face, size,
++				characterSize ? Graphics::kTTFSizeModeCharacter : Graphics::kTTFSizeModeCell,
+ 				0, 0, Graphics::kTTFRenderModeLightOutline);
+ 	}
+ #endif
+ 
+-	const Graphics::Font *fontAt(int size) {
++	const Graphics::Font *fontAt(int size, bool alternate = false) {
+ #ifdef USE_FREETYPE2
+ 		for (const CachedFont &entry : _fonts)
+-			if (entry.size == size)
++			if (entry.size == size && entry.alternate == alternate)
+ 				return entry.font;
+ 
+ 		Graphics::Font *font = nullptr;
+ 		const char *face = "host";
+ 		bool fallback = false;
+-		if (!_hostFont) {
++		if (!_hostFont && !alternate) {
+ 			if (_style == Macintosh) {
+ 				face = "Chicago (sfnt)";
+-				font = loadChicagoOutline(size);
++				font = loadChicagoOutline(size, _full);
+ 			} else {
+ 				// Reuse the existing Windows-style faces from ScummVM.
+ 				face = _style == Windows31 ? "system.ttf" : "ms_sans_serif.ttf";
+-				font = archiveOutline(face, size);
++				font = archiveOutline(face, size, _full);
+ 			}
+ 			if (!hasFrenchGlyphs(font)) {
+ 				delete font;
+ 				// An authentic scalable face may not be available on every
+ 				// installation. Use an existing smooth archive substitute.
+-				face = _style == Macintosh ? "LiberationSans-Bold.ttf" : "LiberationSans-Regular.ttf";
+-				font = archiveOutline(face, size);
++				face = (_style == Macintosh || (_full && _style == Windows31)) ?
++						"LiberationSans-Bold.ttf" : "LiberationSans-Regular.ttf";
++				font = archiveOutline(face, size, _full);
+ 				fallback = true;
+ 			}
+ 		}
+@@ -138,7 +144,7 @@ class MenuHDOverlay {
+ 		}
+ 		debug("JOTOFix HD menu font: style=%s face=%s size=%d fallback=%d",
+ 				menuStyleKey(_style), face, size, fallback || !font);
+-		_fonts.push_back(CachedFont{size, font});
++		_fonts.push_back(CachedFont{size, alternate, font});
+ 		return font;
+ #else
+ 		return nullptr;
+@@ -177,6 +183,129 @@ class MenuHDOverlay {
+ 		mask.free();
+ 	}
+ 
++	MenuPalette fullPalette() const {
++		if (_style != Macintosh)
++			return menuPalette(_style);
++		// JOTOFix's own monochrome appearance, not an OS widget skin.
++		return {0xf6f6f5, 0xf6f6f5, 0x202124, 0x88898b, 0x353639, 0xffffff,
++			0xb5b6b7, 0x303134, 0x303134, 0xffffff};
++	}
++
++	uint32 rgbPixel(uint32 rgb) const {
++		return _frame.format.ARGBToColor(255, (rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255);
++	}
++
++	int hairline() const { return MAX(1, _area.height() / 1080); }
++	int scaledX(int n) const { return MAX(1, menuHDEdge(n, _area.width(), _logicalW)); }
++
++	Common::Rect pixels(Common::Rect logical) const {
++		logical.clip(Common::Rect(_logicalW, _logicalH));
++		return logical.isEmpty() ? Common::Rect() : map(logical);
++	}
++
++	void fillPixels(Common::Rect r, uint32 rgb) {
++		r.clip(_area);
++		if (!r.isEmpty())
++			_frame.fillRect(r, rgbPixel(rgb));
++	}
++
++	void outline(const Common::Rect &r, uint32 rgb, int n) {
++		if (r.width() <= 2 * n || r.height() <= 2 * n)
++			return;
++		fillPixels(Common::Rect(r.left, r.top, r.right, r.top + n), rgb);
++		fillPixels(Common::Rect(r.left, r.bottom - n, r.right, r.bottom), rgb);
++		fillPixels(Common::Rect(r.left, r.top, r.left + n, r.bottom), rgb);
++		fillPixels(Common::Rect(r.right - n, r.top, r.right, r.bottom), rgb);
++	}
++
++	void stroke(const Common::Rect &clip, float ax, float ay, float bx, float by, float radius, uint32 rgb) {
++		Common::Rect r(clip);
++		r.clip(_area);
++		for (int y = r.top; y < r.bottom; ++y) {
++			for (int x = r.left; x < r.right; ++x) {
++				const unsigned a = menuHDStrokeCoverage(x, y, ax, ay, bx, by, radius);
++				if (!a) continue;
++				byte br, bg, bb;
++				_frame.format.colorToRGB(_frame.getPixel(x, y), br, bg, bb);
++				_frame.setPixel(x, y, _frame.format.ARGBToColor(255,
++						menuHDBlend((rgb >> 16) & 255, br, a), menuHDBlend((rgb >> 8) & 255, bg, a),
++						menuHDBlend(rgb & 255, bb, a)));
++			}
++		}
++	}
++
++	void indicator(Common::Rect r, uint32 rgb, int kind) {
++		if (r.width() < 5 || r.height() < 5)
++			return;
++		const float cx = (r.left + r.right) * .5f, cy = (r.top + r.bottom) * .5f;
++		const float d = MIN(r.width(), r.height()) * .24f;
++		const float radius = MAX(0.65f, d * .19f);
++		if (kind == 0) { // check
++			stroke(r, cx - d, cy, cx - d * .3f, cy + d * .7f, radius, rgb);
++			stroke(r, cx - d * .3f, cy + d * .7f, cx + d, cy - d, radius, rgb);
++		} else if (kind == 1) { // submenu chevron
++			stroke(r, cx - d * .5f, cy - d, cx + d * .5f, cy, radius, rgb);
++			stroke(r, cx + d * .5f, cy, cx - d * .5f, cy + d, radius, rgb);
++		} else { // scroll up/down chevron
++			const float direction = kind == 2 ? -1.f : 1.f;
++			stroke(r, cx - d, cy - direction * d * .5f, cx, cy + direction * d * .5f, radius, rgb);
++			stroke(r, cx, cy + direction * d * .5f, cx + d, cy - direction * d * .5f, radius, rgb);
++		}
++	}
++
++	static bool supports(const Graphics::Font &font, const Common::U32String &text) {
++		for (uint32 ch : text)
++			if (ch != ' ' && font.getBoundingBox(ch).isEmpty())
++				return false;
++		return true;
++	}
++
++	static MenuHDTextMetrics measure(const Graphics::Font &font, const Common::U32String &text) {
++		if (text.empty()) return {0, 0, 0, 0, 0};
++		const Common::Rect ink = font.getBoundingBox(text, 0, 0, 0, Graphics::kTextAlignLeft, 0, true);
++		return {font.getStringWidth(text), ink.left, ink.top, ink.right, ink.bottom};
++	}
++
++	// Fit both columns as a unit against actual outline metrics, not the low
++	// resolution bitmap's glyph bounds. No per-label patch or partial frame.
++	void fullText(const Common::Rect &r, const Common::U32String &label,
++			const Common::U32String &shortcut, uint32 rgb, bool center, int mnemonic = -1) {
++		if (_fullFailed || (label.empty() && shortcut.empty()))
++			return;
++		const int desired = MIN(128, MAX(8, r.height() * 82 / 100));
++		const int minimum = MAX(8, desired * 60 / 100);
++		for (int alternative = 0; alternative < 2; ++alternative) {
++			for (int size = desired; size >= minimum; --size) {
++				const Graphics::Font *font = fontAt(size, alternative != 0);
++				if (!font) break;
++				if (!supports(*font, label) || !supports(*font, shortcut)) continue;
++				const MenuHDTextMetrics lm = measure(*font, label), sm = measure(*font, shortcut);
++				const MenuHDTextLayout layout = menuHDLayoutText(r.width(), r.height(),
++						font->getFontHeight(), lm, sm, scaledX(6), center);
++				if (!layout.fits) continue;
++				if (!label.empty()) {
++					blendGlyph(*font, label, r, layout.labelX, layout.y, _frame.format, rgbPixel(rgb));
++					++_labels;
++					if (mnemonic >= 0 && (uint)mnemonic < label.size()) {
++						const int x1 = r.left + layout.labelX + font->getStringWidth(label.substr(0, mnemonic));
++						const int x2 = r.left + layout.labelX + font->getStringWidth(label.substr(0, mnemonic + 1));
++						const int y = MIN((int)r.bottom - hairline(), r.top + layout.y + lm.bottom + hairline());
++						if (x2 > x1 && x1 >= r.left && x2 <= r.right)
++							fillPixels(Common::Rect(x1, y, x2, y + hairline()), rgb);
++					}
++				}
++				if (!shortcut.empty()) {
++					blendGlyph(*font, shortcut, r, layout.shortcutX, layout.y, _frame.format, rgbPixel(rgb));
++					++_labels;
++				}
++				return;
++			}
++		}
++		++_fallbacks;
++		_fullFailed = true; // show the complete legacy menu, never hide commands
++		debug("JOTOFix HD full menu: cannot fit label or shortcut (%d display pixels)", r.width());
++	}
++
+ public:
+ 	~MenuHDOverlay() {
+ 		release();
+@@ -215,12 +344,13 @@ public:
+ 			(_refresh && (!g_system->isOverlayVisible() || ownsOverlay()));
+ 	}
+ 
+-	bool begin(int logicalW, int logicalH, MenuStyle style, bool hostFont) {
+-		if (_style != style || _hostFont != hostFont) {
++	bool begin(int logicalW, int logicalH, MenuStyle style, bool hostFont, bool full = false) {
++		if (_style != style || _hostFont != hostFont || _full != full) {
+ 			release();
+ 			clearFonts();
+ 			_style = style;
+ 			_hostFont = hostFont;
++			_full = full;
+ 			_reportedLabels = _reportedFallbacks = -1;
+ 		}
+ 		_painting = false;
+@@ -265,14 +395,109 @@ public:
+ 		_logicalH = logicalH;
+ 		_frame.fillRect(Common::Rect(w, h), 0);
+ 		_labels = _fallbacks = 0;
++		_fullFailed = false;
+ 		_painting = true;
+ 		return true;
+ 	}
+ 
++	bool fullPainting() const { return _painting && _full; }
++	void failFull() { if (fullPainting()) { _fullFailed = true; ++_fallbacks; } }
++
++	void fullBar(const Common::Rect &bar) {
++		if (!fullPainting()) return;
++		const Common::Rect r = pixels(bar);
++		if (r.isEmpty()) return;
++		const MenuPalette p = fullPalette();
++		fillPixels(r, p.bar);
++		const int n = hairline();
++		fillPixels(Common::Rect(r.left, r.bottom - n, r.right, r.bottom), p.border);
++		if (_style == Windows95)
++			fillPixels(Common::Rect(r.left, r.top, r.right, r.top + n), p.light);
++	}
++
++	void fullTitle(Common::Rect title, const Common::Rect &bar, const Common::U32String &text,
++			bool selected, bool enabled) {
++		if (!fullPainting()) return;
++		title.clip(bar);
++		Common::Rect r = pixels(title);
++		if (r.isEmpty()) return;
++		const MenuPalette p = fullPalette();
++		const int n = hairline();
++		if (selected && enabled)
++			fillPixels(Common::Rect(r.left, r.top, r.right, r.bottom - n), p.active);
++		const int margin = scaledX(3);
++		if (r.width() <= 2 * margin) { _fullFailed = true; ++_fallbacks; return; }
++		r.left += margin;
++		r.right -= margin;
++		fullText(r, text, Common::U32String(), !enabled ? p.disabled : selected ? p.selectedText : p.text, true);
++	}
++
++	void fullPopup(const Common::Rect &popup) {
++		if (!fullPainting()) return;
++		const Common::Rect r = pixels(popup);
++		if (r.isEmpty()) return;
++		const MenuPalette p = fullPalette();
++		const int n = hairline();
++		// Cover the inherited Macintosh shadow too, keeping the old surface as
++		// a complete safety fallback while using our own restrained HD border.
++		if (_style == Macintosh) {
++			Common::Rect shadow(popup);
++			shadow.right += 2;
++			shadow.bottom += 2;
++			fillPixels(pixels(shadow), p.border);
++		}
++		fillPixels(r, p.popup);
++		outline(r, p.border, n);
++		if (_style == Windows95 && r.width() > n * 4 && r.height() > n * 4) {
++			fillPixels(Common::Rect(r.left + n, r.top + n, r.right - n, r.top + n * 2), p.light);
++			fillPixels(Common::Rect(r.left + n, r.bottom - n * 2, r.right - n, r.bottom - n), p.shadow);
++		}
++	}
++
++	void fullRow(Common::Rect row, const Common::Rect &popup, int labelLeft,
++			const Common::U32String &text, const Common::U32String &shortcut, bool checked,
++			bool selected, bool disabled, bool submenu, int mnemonic, int scroll = 0) {
++		if (!fullPainting() || _fullFailed) return;
++		row.clip(popup);
++		Common::Rect r = pixels(row), pr = pixels(popup);
++		if (r.isEmpty()) return;
++		const MenuPalette p = fullPalette();
++		const int n = hairline(), border = _style == Windows95 ? n * 2 : n;
++		r.left = MAX((int)r.left, (int)pr.left + border);
++		r.right = MIN((int)r.right, (int)pr.right - border);
++		r.top = MAX((int)r.top, (int)pr.top + border);
++		r.bottom = MIN((int)r.bottom, (int)pr.bottom - border);
++		if (r.isEmpty()) return;
++		if (scroll) {
++			const int mid = (r.left + r.right) / 2, half = r.height() / 2;
++			indicator(Common::Rect(mid - half, r.top, mid + half, r.bottom), p.text, scroll > 0 ? 2 : 3);
++			return;
++		}
++		if (text.empty() && shortcut.empty() && !submenu) {
++			const int margin = scaledX(5), y = (r.top + r.bottom) / 2;
++			if (r.width() > margin * 2)
++				fillPixels(Common::Rect(r.left + margin, y, r.right - margin, y + n), p.shadow);
++			return;
++		}
++		if (selected && !disabled) fillPixels(r, p.selected);
++		const uint32 color = disabled ? p.disabled : selected ? p.selectedText : p.text;
++		const int x = MAX((int)r.left + scaledX(4), mapX(labelLeft));
++		const int right = (int)r.right - scaledX(6);
++		if (checked && x > r.left)
++			indicator(Common::Rect(r.left, r.top, MIN(x, (int)r.right), r.bottom), color, 0);
++		int end = right;
++		if (submenu) {
++			end -= MIN(r.height(), (int)r.width() / 3);
++			if (end < right) indicator(Common::Rect(end, r.top, right, r.bottom), color, 1);
++		}
++		if (x >= end) { _fullFailed = true; ++_fallbacks; return; }
++		fullText(Common::Rect(x, r.top, end, r.bottom), text, shortcut, color, false, mnemonic);
++	}
++
+ 	// A later submenu paints over the parent. Its classic opaque background
+ 	// must also erase any higher-resolution labels underneath that rectangle.
+ 	void occlude(const Common::Rect &r) {
+-		if (!_painting)
++		if (!_painting || _full)
+ 			return;
+ 		Common::Rect clipped(r);
+ 		clipped.clip(Common::Rect(_logicalW, _logicalH));
+@@ -285,7 +510,7 @@ public:
+ 			const Text &legacyText, const Common::U32String &visual, int x, int y,
+ 			int width, const Common::Rect &clip, uint32 color, uint32 key,
+ 			bool shadow = false, uint32 shadowColor = 0) {
+-		if (!_painting || visual.empty() || !legacy)
++		if (!_painting || _full || visual.empty() || !legacy)
+ 			return;
+ 
+ 		// Leave clipped or unusual strings in their tested classic path.
+@@ -379,9 +604,9 @@ public:
+ 		if (!_painting)
+ 			return;
+ 		_painting = false;
+-		if (!_labels) {
++		if (!_labels || (_full && _fullFailed)) {
+ 			if (_reportedLabels != 0 || _reportedFallbacks != _fallbacks) {
+-				debug("JOTOFix HD menu: no labels replaced; fallback=%d", _fallbacks);
++				debug("JOTOFix HD menu: %s fallback=%d", _full ? "full frame reverted to classic" : "no labels replaced;", _fallbacks);
+ 				_reportedLabels = 0;
+ 				_reportedFallbacks = _fallbacks;
+ 			}
+@@ -401,8 +626,8 @@ public:
+ 		}
+ 		g_system->copyRectToOverlay(_frame.getPixels(), _frame.pitch, 0, 0, _frame.w, _frame.h);
+ 		if (_reportedLabels != _labels || _reportedFallbacks != _fallbacks) {
+-			debug("JOTOFix HD menu: overlay=%dx%d game-area=%dx%d labels=%d fallback=%d",
+-					_frame.w, _frame.h, _area.width(), _area.height(), _labels, _fallbacks);
++			debug("JOTOFix HD menu: overlay=%dx%d game-area=%dx%d labels=%d fallback=%d mode=%s",
++					_frame.w, _frame.h, _area.width(), _area.height(), _labels, _fallbacks, _full ? "full" : "labels");
+ 			_reportedLabels = _labels;
+ 			_reportedFallbacks = _fallbacks;
+ 		}
+diff --git a/graphics/macgui/macmenu.cpp b/graphics/macgui/macmenu.cpp
+index bdf38ec..f976601 100644
+--- a/graphics/macgui/macmenu.cpp
++++ b/graphics/macgui/macmenu.cpp
+@@ -1242,9 +1242,11 @@ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
+ 	if (_menuCursorStyle != MenuCursorStyle::Disabled)
+ 		updateMenuCursor(g_system->getEventManager()->getMousePos());
+ 
+-	static const bool hdTrial = []() {
++	static const int hdTrial = []() {
+ 		const char *flag = std::getenv("JOTOFIX_HD_MENU");
+-		return flag && flag[0] == '1' && flag[1] == 0;
++		if (flag && (flag[0] == '1' || flag[0] == '2') && flag[1] == 0)
++			return flag[0] - '0';
++		return 0;
+ 	}();
+ 	static const bool hdHostFont = []() {
+ 		const char *flag = std::getenv("JOTOFIX_HD_MENU_FONTS");
+@@ -1272,11 +1274,13 @@ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
+ 		releaseHDMenu();
+ 	} else {
+ 		if (hdWanted)
+-			_hdMenu->begin(_composeSurface->w, _composeSurface->h, _jotoMenuStyle, hdHostFont);
++			_hdMenu->begin(_composeSurface->w, _composeSurface->h, _jotoMenuStyle, hdHostFont, hdTrial == 2);
+ 		_composeSurface->clear(_wm->_colorGreen);
+ 
+ 		const bool retro = jotoRetroMenu();
+ 		const Joto::MenuPalette palette = Joto::menuPalette(_jotoMenuStyle);
++		if (_hdMenu && _hdMenu->fullPainting())
++			_hdMenu->fullBar(_bbox);
+ 		if (retro) {
+ 			_composeSurface->fillRect(r, jotoMenuColor(palette.bar));
+ 			_composeSurface->hLine(r.left, r.bottom - 1, r.right - 1, jotoMenuColor(palette.border));
+@@ -1304,6 +1308,19 @@ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
+ 			uint32 color = retro ? jotoMenuColor(palette.text) : _wm->_colorBlack;
+ 			MacMenuItem *it = _items[i];
+ 
++			if (_hdMenu && _hdMenu->fullPainting()) {
++				if (!it->unicode && it->text == "\xf0") {
++					// Special legacy icon; do not silently replace it with text.
++					_hdMenu->failFull();
++				} else {
++					const Common::U32String text = it->unicode ? it->unicodeText :
++							it->text.decode(_utf8Text ? Common::kUtf8 : getMenuEncoding());
++					Common::UnicodeBiDiText visual(text);
++					_hdMenu->fullTitle(it->bbox, _bbox, visual.visual,
++							(uint)_activeItem == i, it->isEnabled());
++				}
++			}
++
+ 			if ((uint)_activeItem == i) {
+ 				Common::Rect hbox = it->bbox;
+ 
+@@ -1433,6 +1450,9 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
+ 			_contentIsDirty = true; // scroll timer: regenerate in the menu's main loop
+ 	}
+ 
++	if (_hdMenu && _hdMenu->fullPainting())
++		_hdMenu->fullPopup(*r);
++
+ 	bool topMenuEnabled = _activeItem == -1 || _items[_activeItem]->isEnabled();
+ 
+ 	const bool retro = jotoRetroMenu();
+@@ -1469,6 +1489,9 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
+ 			int arrowY = direction == 1 ? menu->bbox.top + _menuDropdownItemHeight / 2 : menu->bbox.bottom - _menuDropdownItemHeight / 2;
+ 
+ 			drawScrollArrow(arrowX, arrowY, direction);
++			if (_hdMenu && _hdMenu->fullPainting())
++				_hdMenu->fullRow(Common::Rect(r->left, y, r->right, y + _menuDropdownItemHeight),
++						*r, x, Common::U32String(), Common::U32String(), false, false, false, false, -1, direction);
+ 
+ 			y += _menuDropdownItemHeight;
+ 			continue;
+@@ -1535,6 +1558,26 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
+ 		}
+ 
+ 		const bool disabled = !topMenuEnabled || !menu->items[i]->isEnabled();
++		if (_hdMenu && _hdMenu->fullPainting()) {
++			MacMenuItem *item = menu->items[i];
++			const Common::U32String label = item->unicode ? unicodeText :
++					item->text.decode(_utf8Text ? Common::kUtf8 : getMenuEncoding());
++			Common::UnicodeBiDiText visual(label);
++			Common::U32String shortcut;
++			if (!acceleratorText.empty() && shortcutPos == -1) {
++				// The Mac bitmap font uses a private control character for
++				// Command. Use a readable name rather than a missing glyph.
++				if (acceleratorText[0] == '\x11')
++					shortcut = Common::String::format("Cmd+%c", acceleratorText[acceleratorText.size() - 1]).decode(Common::kUtf8);
++				else
++					shortcut = acceleratorText.decode(getMenuEncoding());
++			}
++			const int mnemonic = item->unicode && showShortcut && shortcutPos >= 0 ?
++					visual.getVisualPosition(shortcutPos) : -1;
++			_hdMenu->fullRow(Common::Rect(r->left, y, r->right, y + _menuDropdownItemHeight),
++					*r, x, visual.visual, shortcut, item->checked, i == menu->highlight,
++					disabled, item->submenu != nullptr, mnemonic);
++		}
+ 		const bool embossed = retro && !flat && disabled;
+ 		if (retro && disabled)
+ 			color = jotoMenuColor(palette.disabled);
