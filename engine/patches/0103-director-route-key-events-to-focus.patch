@@ -1,5 +1,5 @@
 diff --git a/engines/director/lingo/lingo-events.cpp b/engines/director/lingo/lingo-events.cpp
-index 98c67f0..d668038 100644
+index 98c67f0..325bd3b 100644
 --- a/engines/director/lingo/lingo-events.cpp
 +++ b/engines/director/lingo/lingo-events.cpp
 @@ -124,7 +124,9 @@ void Movie::resolveScriptEvent(LingoEvent &event) {
@@ -13,7 +13,7 @@ index 98c67f0..d668038 100644
  		// Fetch the sprite underneath the mouse cursor.
  
  		// D3 doesn't have both mouse up and down.
-@@ -450,8 +452,26 @@ void Movie::resolveScriptEvent(LingoEvent &event) {
+@@ -450,8 +452,19 @@ void Movie::resolveScriptEvent(LingoEvent &event) {
  			//
  			// mouseEnter and mouseLeave events should also defer to the value of channelId.
  			CastMemberID targetCast = _currentMouseDownCastID;
@@ -25,13 +25,6 @@ index 98c67f0..d668038 100644
 +					// the sprite handler does. The widget update cache can
 +					// still refer to a field that no longer has focus.
 +					Sprite *sprite = event.channelId ? _score->getSpriteById(event.channelId) : nullptr;
-+					static unsigned focusTraceCount = 0;
-+					if (focusTraceCount < 24) {
-+						++focusTraceCount;
-+						warning("Director keyboard focus: event=%s channel=%u cached=%d target=%d",
-+								event.event == kEventKeyDown ? "down" : "up", (unsigned)event.channelId,
-+								(int)_currentKeyDownCastID.member, sprite ? (int)sprite->_castId.member : 0);
-+					}
 +					if (!sprite)
 +						return;
 +					targetCast = sprite->_castId;
@@ -42,7 +35,7 @@ index 98c67f0..d668038 100644
  			if ((event.event == kEventMouseDown) || (event.event == kEventRightMouseDown) ||
  				(event.event == kEventMouseEnter) || (event.event == kEventMouseLeave)) {
  				if (!event.channelId)
-@@ -562,6 +582,7 @@ void Movie::queueEvent(Common::Queue<LingoEvent> &queue, LEvent event, int targe
+@@ -562,6 +575,7 @@ void Movie::queueEvent(Common::Queue<LingoEvent> &queue, LEvent event, int targe
  
  	uint16 channelId = 0;
  	uint16 pointedSpriteId = 0;
@@ -50,7 +43,7 @@ index 98c67f0..d668038 100644
  
  	// In D6+ there are multiple behavors per sprite, find the sprite.
  	// prepareFrame is broadcast per channel, so for it targetId 0 means
-@@ -569,7 +590,7 @@ void Movie::queueEvent(Common::Queue<LingoEvent> &queue, LEvent event, int targe
+@@ -569,7 +583,7 @@ void Movie::queueEvent(Common::Queue<LingoEvent> &queue, LEvent event, int targe
  	if (g_director->getVersion() >= 600) {
  		if (targetId != 0) {
  			pointedSpriteId = targetId;
@@ -59,7 +52,7 @@ index 98c67f0..d668038 100644
  			pointedSpriteId = _score->getMouseSpriteIDFromPos(pos);
  		}
  	}
-@@ -689,8 +710,9 @@ void Movie::queueEvent(Common::Queue<LingoEvent> &queue, LEvent event, int targe
+@@ -689,8 +703,9 @@ void Movie::queueEvent(Common::Queue<LingoEvent> &queue, LEvent event, int targe
  		 * for the same event will be ignored unless the pass command was called.
  		 */
  
@@ -71,7 +64,7 @@ index 98c67f0..d668038 100644
  		bool synthesizeImmediate = sprite && sprite->_immediate;
  		if (synthesizeImmediate && _vm->getVersion() < 500) {
  			// Immediate mode controls the execution of legacy, scopeless
-@@ -713,8 +735,6 @@ void Movie::queueEvent(Common::Queue<LingoEvent> &queue, LEvent event, int targe
+@@ -713,8 +728,6 @@ void Movie::queueEvent(Common::Queue<LingoEvent> &queue, LEvent event, int targe
  		}
  
  		switch (event) {
@@ -80,7 +73,7 @@ index 98c67f0..d668038 100644
  		case kEventMouseUp:
  			if (synthesizeImmediate) {
  				break;
-@@ -731,6 +751,8 @@ void Movie::queueEvent(Common::Queue<LingoEvent> &queue, LEvent event, int targe
+@@ -731,6 +744,8 @@ void Movie::queueEvent(Common::Queue<LingoEvent> &queue, LEvent event, int targe
  				break;
  			}
  			// fall through
