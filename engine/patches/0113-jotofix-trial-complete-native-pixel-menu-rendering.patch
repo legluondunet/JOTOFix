@@ -46,7 +46,7 @@ index a2beaf6..ba3f09c 100644
  }
  #endif
 diff --git a/graphics/joto-menu-hd-overlay.h b/graphics/joto-menu-hd-overlay.h
-index 09f22f7..2c654fe 100644
+index 09f22f7..51b684d 100644
 --- a/graphics/joto-menu-hd-overlay.h
 +++ b/graphics/joto-menu-hd-overlay.h
 @@ -1,4 +1,4 @@
@@ -398,7 +398,7 @@ index 09f22f7..2c654fe 100644
 +			indicator(Common::Rect(r.left, r.top, MIN(x, (int)r.right), r.bottom), color, 0);
 +		int end = right;
 +		if (submenu) {
-+			end -= MIN(r.height(), (int)r.width() / 3);
++			end -= MIN<int>(r.height(), r.width() / 3);
 +			if (end < right) indicator(Common::Rect(end, r.top, right, r.bottom), color, 1);
 +		}
 +		if (x >= end) { _fullFailed = true; ++_fallbacks; return; }
