@@ -42,7 +42,25 @@ int main() {
                 unsigned expected = (unsigned)((fg * (a / 255.0) + bg * (1.0 - a / 255.0)) + .5);
                 assert(menuHDBlend(fg,bg,a) == expected);
             }
-    std::puts("HD menu coordinate fit, pixel-edge inverse, and all 16,777,216 coverage blends passed");
+    // Real bearings and a separate, right-aligned accelerator column.
+    const MenuHDTextMetrics label{120,-2,3,121,26};
+    const MenuHDTextMetrics shortcut{42,0,5,43,23};
+    auto fit = menuHDLayoutText(190, 36, 32, label, shortcut, 13, false);
+    assert(fit.fits && fit.labelX == 2 && fit.shortcutX == 147 && fit.y == 2);
+    assert(fit.labelX + label.right + 13 <= fit.shortcutX + shortcut.left);
+    assert(fit.y + label.top >= 0 && fit.y + label.bottom <= 36);
+    assert(!menuHDLayoutText(178,36,32,label,shortcut,13,false).fits);
+    assert(!menuHDLayoutText(190,20,32,label,shortcut,13,false).fits);
+    const MenuHDTextMetrics none{0,0,0,0,0};
+    const MenuHDTextMetrics tallInk{20,-1,-4,21,30};
+    fit = menuHDLayoutText(50,36,42,tallInk,none,0,true);
+    assert(fit.fits && fit.labelX == 15 && fit.y == 4);
+    assert(menuHDStrokeCoverage(10,10,10,10.5f,20,10.5f,1) == 255);
+    assert(menuHDStrokeCoverage(10,20,10,10.5f,20,10.5f,1) == 0);
+    const unsigned edge = menuHDStrokeCoverage(15,9,10,10.5f,20,10.5f,1);
+    assert(edge > 0 && edge < 255);
+    assert(menuHDStrokeCoverage(15,9,20,10.5f,10,10.5f,1) == edge);
+    std::puts("HD menu coordinate fit, 16,777,216 coverage blends, text fitting and stroke tests passed");
 }
 '''
 with tempfile.TemporaryDirectory() as temp:
