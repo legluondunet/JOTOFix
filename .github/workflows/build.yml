@@ -3,7 +3,7 @@ name: Build JOTOFix
 on:
   push:
     branches:
-      - integration/jotofix-hd-menu-labels
+      - integration/jotofix-hd-menu-cursor-fonts
     paths:
       - .github/workflows/build.yml
   workflow_dispatch:
