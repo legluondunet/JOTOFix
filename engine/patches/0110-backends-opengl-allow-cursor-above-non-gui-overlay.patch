@@ -1,0 +1,76 @@
+diff --git a/backends/graphics/opengl/opengl-graphics.cpp b/backends/graphics/opengl/opengl-graphics.cpp
+index 889664e..2aa6fb1 100644
+--- a/backends/graphics/opengl/opengl-graphics.cpp
++++ b/backends/graphics/opengl/opengl-graphics.cpp
+@@ -127,6 +127,7 @@ bool OpenGLGraphicsManager::hasFeature(OSystem::Feature f) const {
+ 	case OSystem::kFeatureStretchMode:
+ 	case OSystem::kFeatureCursorMask:
+ 	case OSystem::kFeatureCursorMaskInvert:
++	case OSystem::kFeatureOverlayCursorAbove:
+ #ifdef USE_SCALERS
+ 	case OSystem::kFeatureScalers:
+ #endif
+@@ -166,6 +167,11 @@ void OpenGLGraphicsManager::setFeatureState(OSystem::Feature f, bool enable) {
+ 		_currentState.filtering = enable;
+ 		break;
+ 
++	case OSystem::kFeatureOverlayCursorAbove:
++		_overlayCursorAbove = enable;
++		_forceRedraw = true;
++		break;
++
+ 	case OSystem::kFeatureCursorPalette:
+ 		_cursorPaletteEnabled = enable;
+ 		updateCursorPalette();
+@@ -184,6 +190,9 @@ bool OpenGLGraphicsManager::getFeatureState(OSystem::Feature f) const {
+ 	case OSystem::kFeatureFilteringMode:
+ 		return _currentState.filtering;
+ 
++	case OSystem::kFeatureOverlayCursorAbove:
++		return _overlayCursorAbove;
++
+ 	case OSystem::kFeatureCursorPalette:
+ 		return _cursorPaletteEnabled;
+ 
+@@ -832,7 +841,9 @@ void OpenGLGraphicsManager::updateScreen() {
+ 		// If we are in game, draw the cursor through scaler
+ 		// This has the disadvantage of having overlay (subtitles) drawn above it
+ 		// but the cursor will look nicer
+-		if (!_overlayInGUI && drawCursor) {
++		// A non-GUI overlay may explicitly put the cursor on top while
++		// retaining game coordinates (for example a native-resolution menu).
++		if (!_overlayInGUI && !(_overlayVisible && _overlayCursorAbove) && drawCursor) {
+ 			renderCursor();
+ 			drawCursor = false;
+ 
+diff --git a/backends/graphics/opengl/opengl-graphics.h b/backends/graphics/opengl/opengl-graphics.h
+index e998d0e..cf03bbb 100644
+--- a/backends/graphics/opengl/opengl-graphics.h
++++ b/backends/graphics/opengl/opengl-graphics.h
+@@ -463,6 +463,7 @@ protected:
+ 	 * Whether the special cursor palette is enabled.
+ 	 */
+ 	bool _cursorPaletteEnabled;
++	bool _overlayCursorAbove = false;
+ 
+ 	/**
+ 	 * The special cursor palette in case enabled.
+diff --git a/common/system.h b/common/system.h
+index a2fac44..d524f61 100644
+--- a/common/system.h
++++ b/common/system.h
+@@ -644,6 +644,14 @@ public:
+ 		* EventTests::staleMousePosition()).
+ 		*/
+ 		kFeatureStaleMousePositionWorkaround,
++
++		/**
++		 * Draw the cursor after a visible non-GUI overlay, without changing
++		 * game-space pointer coordinates or their event routing. Some
++		 * backends otherwise draw the game cursor through a scaler below
++		 * subtitle overlays. The default state is false.
++		 */
++		kFeatureOverlayCursorAbove,
+ 	};
+ 
+ 	/**
