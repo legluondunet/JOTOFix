@@ -1037,7 +1037,10 @@ for patch_name in \
     0103-director-route-key-events-to-focus.patch \
     0106-backends-select-last-used-sdl3-controller.patch \
     0108-jotofix-rasterize-overlay-text-at-output-resolution.patch \
-    0109-jotofix-trial-display-pixel-menu-labels.patch; do
+    0109-jotofix-trial-display-pixel-menu-labels.patch \
+    0110-backends-opengl-allow-cursor-above-non-gui-overlay.patch \
+    0111-graphics-rasterize-antialiased-ttf-outlines-without-bitmap-strikes.patch \
+    0112-jotofix-trial-hd-menu-retro-fonts-and-cursor-layer.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply
