@@ -1035,7 +1035,8 @@ for patch_name in \
     0101-director-respect-failed-state-thaw.patch \
     0102-director-invalidate-cast-name-cache.patch \
     0103-director-route-key-events-to-focus.patch \
-    0106-backends-select-last-used-sdl3-controller.patch; do
+    0106-backends-select-last-used-sdl3-controller.patch \
+    0107-director-trace-d4-pointer-continuations.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply
