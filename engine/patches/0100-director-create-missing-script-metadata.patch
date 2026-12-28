@@ -1,0 +1,58 @@
+diff --git a/engines/director/cast.cpp b/engines/director/cast.cpp
+index 9b72fcd..5eca6ef 100644
+--- a/engines/director/cast.cpp
++++ b/engines/director/cast.cpp
+@@ -207,6 +207,28 @@ CastMemberInfo *Cast::getCastMemberInfo(int castId) {
+ 	return result;
+ }
+ 
++CastMemberInfo *Cast::ensureCastMemberScriptInfo(CastMember *member) {
++	// Only create metadata for a member actually owned by this cast slot.
++	if (!member || member->getCast() != this || !_loadedCast ||
++			!_loadedCast->contains(member->getID()) ||
++			_loadedCast->getVal(member->getID()) != member)
++		return nullptr;
++
++	uint16 castId = member->getID();
++	CastMemberInfo *info = getCastMemberInfo(castId);
++	if (!info) {
++		// Protected or unnamed cast members may not have a CASt info block.
++		// Lingo can still assign them scriptText. The new block stores only
++		// the script string (index 0); initialize the serialization header.
++		info = new CastMemberInfo();
++		info->unk1 = info->unk2 = info->flags = 0;
++		info->count = 1;
++		_castsInfo[castId] = info;
++		warning("JOTOFix cast script metadata trial: created for cast member %u", (uint)castId);
++	}
++	return info;
++}
++
+ const Stxt *Cast::getStxt(int castId) {
+ 	const Stxt *result = nullptr;
+ 
+diff --git a/engines/director/cast.h b/engines/director/cast.h
+index 61df273..ebee365 100644
+--- a/engines/director/cast.h
++++ b/engines/director/cast.h
+@@ -134,6 +134,7 @@ public:
+ 	CastMember *getCastMemberByScriptId(int scriptId);
+ 	int getCastIdByScriptId(uint32 scriptId) const;
+ 	CastMemberInfo *getCastMemberInfo(int castId);
++	CastMemberInfo *ensureCastMemberScriptInfo(CastMember *member);
+ 	const Stxt *getStxt(int castId);
+ 	Common::String getLinkedPath(int castId);
+ 	Common::String getVideoPath(int castId);
+diff --git a/engines/director/castmember/castmember.cpp b/engines/director/castmember/castmember.cpp
+index d879b56..100b4af 100644
+--- a/engines/director/castmember/castmember.cpp
++++ b/engines/director/castmember/castmember.cpp
+@@ -320,6 +320,8 @@ void CastMember::setField(int field, const Datum &d) {
+ 		_purgePriority = CLIP<int>(d.asInt(), 0, 3);
+ 		return;
+ 	case kTheScriptText:
++		if (!castInfo)
++			castInfo = _cast->ensureCastMemberScriptInfo(this);
+ 		if (!castInfo) {
+ 			warning("CastMember::setField(): CastMember info for %d not found", _castId);
+ 			return;
