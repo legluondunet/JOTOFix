@@ -1,0 +1,621 @@
+diff --git a/graphics/joto-menu-hd-math.h b/graphics/joto-menu-hd-math.h
+new file mode 100644
+index 0000000..a2beaf6
+--- /dev/null
++++ b/graphics/joto-menu-hd-math.h
+@@ -0,0 +1,29 @@
++/* JOTOFix menu overlay coordinate and coverage helpers. GPL-3.0-or-later. */
++#ifndef GRAPHICS_JOTO_MENU_HD_MATH_H
++#define GRAPHICS_JOTO_MENU_HD_MATH_H
++
++namespace Joto {
++// Match the nearest-neighbour pixel boundaries of the 4:3 game texture.
++inline int menuHDEdge(int logical, int output, int extent) {
++	return (2 * logical * output + extent - 1) / (2 * extent);
++}
++inline int menuHDSource(int pixel, int output, int extent) {
++	return ((2 * pixel + 1) * extent) / (2 * output);
++}
++inline unsigned menuHDBlend(unsigned foreground, unsigned background, unsigned coverage) {
++	return (foreground * coverage + background * (255 - coverage) + 127) / 255;
++}
++
++struct MenuHDSize { int w, h; };
++inline MenuHDSize menuHDFit(int safeW, int safeH, int logicalW, int logicalH) {
++	if (safeW <= 0 || safeH <= 0 || logicalW <= 0 || logicalH <= 0)
++		return {0, 0};
++	int w = safeW, h = safeW * logicalH / logicalW;
++	if (h > safeH) {
++		h = safeH;
++		w = safeH * logicalW / logicalH;
++	}
++	return {w, h};
++}
++}
++#endif
+diff --git a/graphics/joto-menu-hd-overlay.h b/graphics/joto-menu-hd-overlay.h
+new file mode 100644
+index 0000000..5bc48d5
+--- /dev/null
++++ b/graphics/joto-menu-hd-overlay.h
+@@ -0,0 +1,300 @@
++/* JOTOFix opt-in native-resolution menu labels. GPL-3.0-or-later. */
++#ifndef GRAPHICS_JOTO_MENU_HD_OVERLAY_H
++#define GRAPHICS_JOTO_MENU_HD_OVERLAY_H
++
++#include "common/algorithm.h"
++#include "common/array.h"
++#include "common/debug.h"
++#include "common/system.h"
++#include "graphics/font.h"
++#include "graphics/managed_surface.h"
++#include "graphics/joto-ui-font.h"
++#include "graphics/joto-menu-hd-math.h"
++
++namespace Joto {
++
++// Transparent non-GUI layer. The classic MacMenu surface still renders all
++// geometry and all text: this only covers individual successfully re-rastered
++// labels. It never takes event, cursor, or keymapper ownership.
++class MenuHDOverlay {
++	Graphics::Surface _frame;
++	Common::Rect _area;
++	int _logicalW = 0, _logicalH = 0;
++	int _screenId = -1;
++	bool _painting = false, _refresh = true;
++	int _labels = 0, _fallbacks = 0;
++	int _reportedLabels = -1, _reportedFallbacks = -1;
++	struct CachedFont { int size; Graphics::Font *font; };
++	Common::Array<CachedFont> _fonts;
++
++	static MenuHDOverlay *&active() {
++		static MenuHDOverlay *owner = nullptr;
++		return owner;
++	}
++
++	const Graphics::Font *fontAt(int size) {
++#ifdef USE_FREETYPE2
++		for (const CachedFont &entry : _fonts)
++			if (entry.size == size)
++				return entry.font;
++		Graphics::Font *font = loadSystemFont(systemFontPath(), size);
++#ifdef WIN32
++		if (!font) {
++			Common::String face;
++			font = loadSystemFont(systemFontStream(face), size);
++		}
++#endif
++		_fonts.push_back(CachedFont{size, font});
++		return font;
++#else
++		return nullptr;
++#endif
++	}
++
++	int mapX(int x) const { return _area.left + menuHDEdge(x, _area.width(), _logicalW); }
++	int mapY(int y) const { return _area.top + menuHDEdge(y, _area.height(), _logicalH); }
++	Common::Rect map(const Common::Rect &r) const {
++		return Common::Rect(mapX(r.left), mapY(r.top), mapX(r.right), mapY(r.bottom));
++	}
++
++	void blendGlyph(const Graphics::Font &font, const Common::U32String &label,
++			const Common::Rect &dst, int x, int y, const Graphics::PixelFormat &sourceFormat,
++			uint32 color) {
++		Graphics::Surface mask;
++		mask.create(dst.width(), dst.height(), Graphics::PixelFormat::createFormatRGBA32());
++		mask.fillRect(Common::Rect(mask.w, mask.h), mask.format.ARGBToColor(255, 0, 0, 0));
++		font.drawString(&mask, label, x, y, mask.w - x,
++				mask.format.ARGBToColor(255, 255, 255, 255), Graphics::kTextAlignLeft);
++		byte fr, fg, fb;
++		sourceFormat.colorToRGB(color, fr, fg, fb);
++		for (int my = 0; my < mask.h; ++my)
++			for (int mx = 0; mx < mask.w; ++mx) {
++				byte coverage, unusedG, unusedB;
++				mask.format.colorToRGB(mask.getPixel(mx, my), coverage, unusedG, unusedB);
++				if (!coverage)
++					continue;
++				const int tx = dst.left + mx, ty = dst.top + my;
++				byte br, bg, bb;
++				_frame.format.colorToRGB(_frame.getPixel(tx, ty), br, bg, bb);
++				_frame.setPixel(tx, ty, _frame.format.ARGBToColor(255,
++						menuHDBlend(fr, br, coverage), menuHDBlend(fg, bg, coverage),
++						menuHDBlend(fb, bb, coverage)));
++			}
++		mask.free();
++	}
++
++public:
++	~MenuHDOverlay() {
++		release();
++		for (const CachedFont &entry : _fonts)
++			delete entry.font;
++		_frame.free();
++	}
++
++	// Modal JOTOFix panels need the same backend overlay, in GUI mode.
++	// Relinquish this layer before they show it, even for keyboard shortcuts.
++	static void suspendActive() {
++		if (active())
++			active()->release();
++	}
++
++	void release() {
++		_painting = false;
++		_refresh = true;
++		if (active() == this) {
++			active() = nullptr;
++			if (g_system && g_system->isOverlayVisible()) {
++				g_system->clearOverlay();
++				g_system->hideOverlay();
++				debug("JOTOFix HD menu: layer released");
++			}
++		}
++	}
++
++	bool painting() const { return _painting; }
++	bool ownsOverlay() const { return active() == this; }
++	bool needsRedraw() const {
++		return _screenId != g_system->getScreenChangeID() ||
++			(_refresh && (!g_system->isOverlayVisible() || ownsOverlay()));
++	}
++
++	bool begin(int logicalW, int logicalH) {
++		_painting = false;
++		_screenId = g_system->getScreenChangeID();
++		_refresh = false;
++		if (g_system->isOverlayVisible() && !ownsOverlay()) {
++			_refresh = true;
++			return false;
++		}
++		if (!g_system->hasFeature(OSystem::kFeatureOverlaySupportsAlpha) ||
++				logicalW != g_system->getWidth() || logicalH != g_system->getHeight()) {
++			release();
++			_refresh = false;
++			return false;
++		}
++		const Graphics::PixelFormat fmt = g_system->getOverlayFormat();
++		const int w = g_system->getOverlayWidth(), h = g_system->getOverlayHeight();
++		const Common::Rect safe = g_system->getSafeOverlayArea();
++		const MenuHDSize fit = menuHDFit(safe.width(), safe.height(), logicalW, logicalH);
++		// Avoid non-HD or non-alpha backends and invalid coordinate mappings.
++		if (fmt.aBits() < 4 || fit.w <= logicalW || fit.h <= logicalH ||
++				w <= 0 || h <= 0 || w > 8192 || h > 8192) {
++			release();
++			_refresh = false;
++			return false;
++		}
++		const int left = safe.left + (safe.width() - fit.w) / 2;
++		const int top = safe.top + (safe.height() - fit.h) / 2;
++		if (left < 0 || top < 0 || left + fit.w > w || top + fit.h > h) {
++			release();
++			_refresh = false;
++			return false;
++		}
++		if (_frame.w != w || _frame.h != h || _frame.format != fmt) {
++			_frame.free();
++			_frame.create(w, h, fmt);
++			_reportedLabels = _reportedFallbacks = -1;
++		}
++		_area = Common::Rect(left, top, left + fit.w, top + fit.h);
++		_logicalW = logicalW;
++		_logicalH = logicalH;
++		_frame.fillRect(Common::Rect(w, h), 0);
++		_labels = _fallbacks = 0;
++		_painting = true;
++		return true;
++	}
++
++	// A later submenu paints over the parent. Its classic opaque background
++	// must also erase any higher-resolution labels underneath that rectangle.
++	void occlude(const Common::Rect &r) {
++		if (!_painting)
++			return;
++		Common::Rect clipped(r);
++		clipped.clip(Common::Rect(_logicalW, _logicalH));
++		if (!clipped.isEmpty())
++			_frame.fillRect(map(clipped), 0);
++	}
++
++	template<class Text>
++	void label(const Graphics::ManagedSurface &source, const Graphics::Font *legacy,
++			const Text &legacyText, const Common::U32String &visual, int x, int y,
++			int width, const Common::Rect &clip, uint32 color, uint32 key,
++			bool shadow = false, uint32 shadowColor = 0) {
++		if (!_painting || visual.empty() || !legacy)
++			return;
++
++		// Leave clipped or unusual strings in their tested classic path.
++		const int oldWidth = legacy->getStringWidth(legacyText);
++		if (width <= 0 || oldWidth <= 0 || oldWidth > width) {
++			++_fallbacks;
++			return;
++		}
++		const Common::Rect old = legacy->getBoundingBox(legacyText, x, y, width,
++				Graphics::kTextAlignLeft, 0, true);
++		if (old.isEmpty()) {
++			++_fallbacks;
++			return;
++		}
++		const int l = MAX((int)clip.left, MIN(x, (int)old.left) - 1);
++		const int t = MAX((int)clip.top, MIN(y, (int)old.top) - 1);
++		const int r = MIN((int)clip.right, MAX(x + oldWidth, (int)old.right) + (shadow ? 3 : 2));
++		const int b = MIN((int)clip.bottom, MAX(y + legacy->getFontHeight(), (int)old.bottom) + (shadow ? 2 : 1));
++		if (l >= r || t >= b) {
++			++_fallbacks;
++			return;
++		}
++		Common::Rect logical(l, t, r, b);
++		logical.clip(Common::Rect(_logicalW, _logicalH));
++		if (logical.isEmpty() || old.left < logical.left || old.top < logical.top ||
++				old.right + (shadow ? 1 : 0) > logical.right ||
++				old.bottom + (shadow ? 1 : 0) > logical.bottom) {
++			++_fallbacks;
++			return;
++		}
++		const Common::Rect dst = map(logical);
++		const int dx = mapX(x) - dst.left;
++		const int dy = mapY(y) - dst.top;
++		const int sx = shadow ? MAX(1, mapX(x + 1) - mapX(x)) : 0;
++		const int sy = shadow ? MAX(1, mapY(y + 1) - mapY(y)) : 0;
++		const int available = dst.width() - dx - sx;
++		const int desired = menuHDEdge(legacy->getFontHeight(), _area.height(), _logicalH);
++		const Graphics::Font *font = nullptr;
++		if (dx >= 0 && dy >= 0 && available > 0) {
++			for (int size = MIN(128, desired); size >= MAX(8, desired * 3 / 4); --size) {
++				const Graphics::Font *candidate = fontAt(size);
++				if (!candidate)
++					break;
++				if (candidate->getStringWidth(visual) > available)
++					continue;
++				const Common::Rect bounds = candidate->getBoundingBox(visual, dx, dy, available);
++				if (bounds.left >= 0 && bounds.top >= 0 && bounds.right + sx <= dst.width() &&
++						bounds.bottom + sy <= dst.height()) {
++					font = candidate;
++					break;
++				}
++			}
++		}
++		if (!font) {
++			++_fallbacks;
++			return;
++		}
++
++		// Copy the actual unpainted background (selected, disabled, etc.)
++		// before the legacy font is drawn. Never cover a transparent game pixel.
++		for (int ly = logical.top; ly < logical.bottom; ++ly)
++			for (int lx = logical.left; lx < logical.right; ++lx)
++				if (source.getPixel(lx, ly) == key) {
++					++_fallbacks;
++					return;
++				}
++		for (int py = dst.top; py < dst.bottom; ++py) {
++			const int ly = CLIP(menuHDSource(py - _area.top, _area.height(), _logicalH),
++					(int)logical.top, (int)logical.bottom - 1);
++			for (int px = dst.left; px < dst.right; ++px) {
++				const int lx = CLIP(menuHDSource(px - _area.left, _area.width(), _logicalW),
++						(int)logical.left, (int)logical.right - 1);
++				byte r, g, b;
++				source.format.colorToRGB(source.getPixel(lx, ly), r, g, b);
++				_frame.setPixel(px, py, _frame.format.ARGBToColor(255, r, g, b));
++			}
++		}
++		if (shadow)
++			blendGlyph(*font, visual, dst, dx + sx, dy + sy, source.format, shadowColor);
++		blendGlyph(*font, visual, dst, dx, dy, source.format, color);
++		++_labels;
++	}
++
++	void present() {
++		if (!_painting)
++			return;
++		_painting = false;
++		if (!_labels) {
++			if (_reportedLabels != 0 || _reportedFallbacks != _fallbacks) {
++				debug("JOTOFix HD menu: no labels replaced; fallback=%d", _fallbacks);
++				_reportedLabels = 0;
++				_reportedFallbacks = _fallbacks;
++			}
++			release();
++			_refresh = false;
++			return;
++		}
++		if (g_system->isOverlayVisible() && !ownsOverlay()) {
++			_refresh = true;
++			return;
++		}
++		if (!ownsOverlay()) {
++			g_system->showOverlay(false); // keep logical game mouse coordinates
++			active() = this;
++		}
++		g_system->copyRectToOverlay(_frame.getPixels(), _frame.pitch, 0, 0, _frame.w, _frame.h);
++		if (_reportedLabels != _labels || _reportedFallbacks != _fallbacks) {
++			debug("JOTOFix HD menu: overlay=%dx%d game-area=%dx%d labels=%d fallback=%d",
++					_frame.w, _frame.h, _area.width(), _area.height(), _labels, _fallbacks);
++			_reportedLabels = _labels;
++			_reportedFallbacks = _fallbacks;
++		}
++	}
++};
++
++} // namespace Joto
++#endif
+diff --git a/graphics/joto-overlay.h b/graphics/joto-overlay.h
+index dccb8b6..7828a4c 100644
+--- a/graphics/joto-overlay.h
++++ b/graphics/joto-overlay.h
+@@ -13,6 +13,7 @@
+ #include "graphics/fontman.h"
+ #include "graphics/joto-ui-font.h"
+ #include "graphics/joto-overlay-text.h"
++#include "graphics/joto-menu-hd-overlay.h"
+ #include "graphics/joto-menu-style.h"
+ #include "graphics/macgui/macwindowmanager.h"
+ #include "common/debug.h"
+@@ -350,6 +351,7 @@ protected:
+ 		_mapped = mapper->isEnabled();
+ 		_mouseVisible = CursorMan.isVisible();
+ 		mapper->setEnabled(false);
++		MenuHDOverlay::suspendActive();
+ 		g_system->showOverlay(true);
+ 		// The panels are outside the game: use the same classic arrow as
+ 		// the selected menubar style. The live game cursor and its palette
+diff --git a/graphics/macgui/macmenu.cpp b/graphics/macgui/macmenu.cpp
+index 6c54148..2d68fc5 100644
+--- a/graphics/macgui/macmenu.cpp
++++ b/graphics/macgui/macmenu.cpp
+@@ -19,6 +19,8 @@
+  *
+  */
+ 
++#define FORBIDDEN_SYMBOL_EXCEPTION_getenv
++#include <cstdlib>
+ #include "common/system.h"
+ #include "common/stack.h"
+ #include "common/keyboard.h"
+@@ -35,6 +37,7 @@
+ #include "graphics/macgui/macwindow.h"
+ #include "graphics/macgui/macmenu.h"
+ #include "graphics/cursorman.h"
++#include "graphics/joto-menu-hd-overlay.h"
+ 
+ #define SCROLL_DELAY 100000
+ 
+@@ -136,6 +139,7 @@ MacMenu::MacMenu(int id, const Common::Rect &bounds, MacWindowManager *wm)
+ }
+ 
+ MacMenu::~MacMenu() {
++	delete _hdMenu;
+ 	restoreMenuCursor();
+ 	for (uint i = 0; i < _items.size(); i++)
+ 		delete _items[i];
+@@ -281,8 +285,10 @@ void MacMenu::setMenuCursorStyle(MenuCursorStyle style) {
+ 
+ void MacMenu::setJotoMenuStyle(Joto::MenuStyle style) {
+ 	const bool changed = !_jotoMenuStyleConfigured || _jotoMenuStyle != style;
+-	if (changed)
++	if (changed) {
++		releaseHDMenu();
+ 		restoreMenuCursor();
++	}
+ 	_jotoMenuStyle = style;
+ 	_jotoMenuStyleConfigured = true;
+ 	// Appearance selects the arrow; ownership is a separate MacGUI policy.
+@@ -622,6 +628,7 @@ void MacMenu::calcDimensions() {
+ }
+ 
+ void MacMenu::resize(int width, int height) {
++	releaseHDMenu();
+ 	_composeSurface->create(width, height, _wm->_pixelformat);
+ 	_tempSurface.create(width, _font->getFontHeight(), _wm->_pixelformat);
+ 	_bbox.right = width;
+@@ -1137,8 +1144,10 @@ void MacMenu::jotoMenuFrame(const Common::Rect &r, const Joto::MenuPalette &pale
+ }
+ 
+ void MacMenu::setVisible(bool visible, bool silent) {
+-	if (!visible)
++	if (!visible) {
++		releaseHDMenu();
+ 		restoreMenuCursor();
++	}
+ 	_isVisible = visible;
+ 	_contentIsDirty = true;
+ }
+@@ -1213,10 +1222,16 @@ void MacMenu::restoreMenuCursor() {
+ 		debug("MacGUI menu cursor: game cursor restored");
+ }
+ 
++void MacMenu::releaseHDMenu() {
++	if (_hdMenu)
++		_hdMenu->release();
++}
++
+ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
+ 	Common::Rect r(_bbox);
+ 
+ 	if (!_isVisible) {
++		releaseHDMenu();
+ 		restoreMenuCursor();
+ 		return false;
+ 	}
+@@ -1227,6 +1242,20 @@ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
+ 	if (_menuCursorStyle != MenuCursorStyle::Disabled)
+ 		updateMenuCursor(g_system->getEventManager()->getMousePos());
+ 
++	static const bool hdTrial = []() {
++		const char *flag = std::getenv("JOTOFIX_HD_MENU");
++		return flag && flag[0] == '1' && flag[1] == 0;
++	}();
++	const bool hdWanted = hdTrial &&
++			_jotoMenuStyleConfigured && jotoRetroMenu() && _align == kTextAlignLeft;
++	if (hdWanted) {
++		if (!_hdMenu)
++			_hdMenu = new Joto::MenuHDOverlay();
++		forceRedraw |= _hdMenu->needsRedraw();
++	} else {
++		releaseHDMenu();
++	}
++
+ 	if (!_contentIsDirty && !forceRedraw)
+ 		return false;
+ 
+@@ -1236,7 +1265,10 @@ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
+ 		// Signal that the menu surface has been drawn on by another process;
+ 		// update the screen without redrawing the menu content.
+ 		_overlayDirty = false;
++		releaseHDMenu();
+ 	} else {
++		if (hdWanted)
++			_hdMenu->begin(_composeSurface->w, _composeSurface->h);
+ 		_composeSurface->clear(_wm->_colorGreen);
+ 
+ 		const bool retro = jotoRetroMenu();
+@@ -1310,6 +1342,9 @@ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
+ 				int accOff = _align == kTextAlignRight ? it->bbox.width() - _font->getStringWidth(it->unicodeText) : 0;
+ 				Common::UnicodeBiDiText utxt(it->unicodeText);
+ 
++				if (_hdMenu && _hdMenu->painting() && s == _composeSurface)
++					_hdMenu->label(*s, _font, utxt.visual, utxt.visual, tx, ty,
++							it->bbox.width(), it->bbox, color, _wm->_colorGreen);
+ 				_font->drawString(s, utxt.visual, tx, ty, it->bbox.width(), color, _align, 0, true);
+ 				if (!_jotoMenuStyleConfigured)
+ 					underlineAccelerator(s, _font, utxt, tx + accOff, ty, it->shortcutPos, color);
+@@ -1327,6 +1362,9 @@ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
+ 					font = getMenuFont(it->style);
+ 				}
+ 
++				if (_hdMenu && _hdMenu->painting() && s == _composeSurface)
++					_hdMenu->label(*s, font, text, text.decode(getMenuEncoding()), tx, ty,
++							it->bbox.width(), it->bbox, color, _wm->_colorGreen);
+ 				font->drawString(s, text, tx, ty, it->bbox.width(), color, Graphics::kTextAlignLeft, 0, true);
+ 			}
+ 
+@@ -1360,6 +1398,9 @@ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
+ 	if (!(_wm->_mode & kWMModeNoSystemRedraw) && !(_wm->_mode & kWMModalMenuMode) && g)
+ 		g_system->copyRectToScreen(g->getPixels(), g->pitch, 0, 0, g->w, g->h);
+ 
++	if (_hdMenu)
++		_hdMenu->present();
++
+ 	return true;
+ }
+ 
+@@ -1369,6 +1410,13 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
+ 	if (r->width() == 0 || r->height() == 0)
+ 		return;
+ 
++	if (_hdMenu) {
++		if (_hdMenu->painting())
++			_hdMenu->occlude(*r);
++		else if (_hdMenu->ownsOverlay())
++			_contentIsDirty = true; // scroll timer: regenerate in the menu's main loop
++	}
++
+ 	bool topMenuEnabled = _activeItem == -1 || _items[_activeItem]->isEnabled();
+ 
+ 	const bool retro = jotoRetroMenu();
+@@ -1488,6 +1536,11 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
+ 
+ 			if (menu->items[i]->unicode) {
+ 				Common::UnicodeBiDiText utxt(unicodeText);
++				if (_hdMenu && _hdMenu->painting() && s == _composeSurface &&
++						(!showShortcut || shortcutPos == -1))
++					_hdMenu->label(*s, _font, utxt.visual, utxt.visual, tx, ty,
++							r->width(), *r, color, _wm->_colorGreen, embossed,
++							jotoMenuColor(palette.light));
+ 				if (embossed)
+ 					_font->drawString(s, utxt.visual, tx + 1, ty + 1, r->width(), jotoMenuColor(palette.light), _align, 0, true);
+ 				_font->drawString(s, utxt.visual, tx, ty, r->width(), color, _align, 0, true);
+@@ -1495,6 +1548,10 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
+ 					underlineAccelerator(s, _font, utxt, tx + accOff, ty, shortcutPos, color);
+ 			} else {
+ 				const Font *font = getMenuFont(menu->items[i]->style);
++				if (_hdMenu && _hdMenu->painting() && s == _composeSurface)
++					_hdMenu->label(*s, font, text, text.decode(getMenuEncoding()), tx, ty,
++							r->width(), *r, color, _wm->_colorGreen, embossed,
++							jotoMenuColor(palette.light));
+ 
+ 				if (embossed)
+ 					font->drawString(s, text, tx + 1, ty + 1, r->width(), jotoMenuColor(palette.light), Graphics::kTextAlignLeft, 0, true);
+@@ -1526,6 +1583,11 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
+ 			}
+ 
+ 			if (!acceleratorText.empty() && shortcutPos == -1) {
++				if (_hdMenu && _hdMenu->painting() && s == _composeSurface)
++					_hdMenu->label(*s, _font, acceleratorText,
++							acceleratorText.decode(getMenuEncoding()), accelX, ty,
++							r->width(), *r, color, _wm->_colorGreen, embossed,
++							jotoMenuColor(palette.light));
+ 				if (embossed)
+ 					_font->drawString(s, acceleratorText, accelX + 1, ty + 1, r->width(), jotoMenuColor(palette.light));
+ 				_font->drawString(s, acceleratorText, accelX, ty, r->width(), color);
+@@ -1908,6 +1970,7 @@ bool MacMenu::mouseMove(int x, int y) {
+ 		if (mouseClick(x, y))
+ 			return true;
+ 	} else if ((_wm->_mode & kWMModeAutohideMenu) && !_bbox.contains(x, y)) {
++		releaseHDMenu();
+ 		_isVisible = false;
+ 		if (_wm->_mode & kWMModalMenuMode) {
+ 			_wm->disableScreenCopy();
+@@ -1934,6 +1997,7 @@ bool MacMenu::checkCallback(bool unicode) {
+ }
+ 
+ void MacMenu::closeMenu() {
++	releaseHDMenu();
+ 	restoreMenuCursor();
+ 	setActive(false);
+ 
+@@ -1973,6 +2037,7 @@ bool MacMenu::mouseRelease(int x, int y) {
+ 		}
+ 		if (_menustack.back()->items[_activeSubItem]->unicode) {
+ 			if (checkCallback(true)) {
++				releaseHDMenu();
+ 				restoreMenuCursor();
+ 				(*_unicodeccallback)(_menustack.back()->items[_activeSubItem]->action,
+ 									 _menustack.back()->items[_activeSubItem]->unicodeText, _cdata);
+@@ -1980,6 +2045,7 @@ bool MacMenu::mouseRelease(int x, int y) {
+ 			}
+ 		} else {
+ 			if (checkCallback()) {
++				releaseHDMenu();
+ 				restoreMenuCursor();
+ 				(*_ccallback)(_menustack.back()->items[_activeSubItem]->action,
+ 							  _menustack.back()->items[_activeSubItem]->text, _cdata);
+@@ -2023,6 +2089,7 @@ bool MacMenu::processMenuShortCut(uint16 ascii) {
+ 	getMenuShortCut(ascii, menuItem, submenuItem);
+ 
+ 	if ((menuItem >= 0) && (submenuItem >= 0)) {
++		releaseHDMenu();
+ 		restoreMenuCursor();
+ 		if (_items[menuItem]->submenu->items[submenuItem]->unicode) {
+ 			if (checkCallback(true))
+@@ -2133,6 +2200,8 @@ void MacMenu::eventLoop(Common::Event *exitEvent) {
+ 		}
+ 
+ 		if (_active) {
++			if (_hdMenu && _contentIsDirty)
++				draw(_wm->_screen);
+ 			g_system->updateScreen();
+ 			g_system->delayMillis(10);
+ 		}
+diff --git a/graphics/macgui/macmenu.h b/graphics/macgui/macmenu.h
+index 7cc016f..e7f5c8f 100644
+--- a/graphics/macgui/macmenu.h
++++ b/graphics/macgui/macmenu.h
+@@ -35,6 +35,8 @@ class MacResManager;
+ class PEResources;
+ }
+ 
++namespace Joto { class MenuHDOverlay; }
++
+ namespace Graphics {
+ 
+ struct MacMenuItem;
+@@ -258,6 +260,8 @@ private:
+ 	bool _utf8Text = false;
+ 	Joto::MenuStyle _jotoMenuStyle = Joto::Macintosh;
+ 	bool _jotoMenuStyleConfigured = false;
++	Joto::MenuHDOverlay *_hdMenu = nullptr;
++	void releaseHDMenu();
+ 	MenuCursorStyle _menuCursorStyle = MenuCursorStyle::Disabled;
+ 	bool _menuCursorPointerFocused = true;
+ 	bool _menuCursorPushed = false;
