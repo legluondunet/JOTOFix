@@ -1035,7 +1035,7 @@ for patch_name in \
     0101-director-respect-failed-state-thaw.patch \
     0102-director-invalidate-cast-name-cache.patch \
     0103-director-route-key-events-to-focus.patch \
-    0105-backends-restore-preferred-sdl3-controller.patch; do
+    0106-backends-select-last-used-sdl3-controller.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply
@@ -1049,7 +1049,7 @@ python3 "$root/tools/test-cast-script-metadata.py" "$source_dir"
 python3 "$root/tools/test-lingo-thaw.py" "$source_dir"
 python3 "$root/tools/test-cast-name-cache.py" "$source_dir"
 python3 "$root/tools/test-key-event-focus.py" "$source_dir"
-python3 "$root/tools/test-sdl3-controller-hotplug.py" "$source_dir"
+python3 "$root/tools/test-sdl3-last-used-controller.py" "$source_dir"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-3}"
