@@ -42,6 +42,18 @@ int main() {
                 unsigned expected = (unsigned)((fg * (a / 255.0) + bg * (1.0 - a / 255.0)) + .5);
                 assert(menuHDBlend(fg,bg,a) == expected);
             }
+    // Compact layout keeps the original fallback glyphs inside each row.
+    assert(menuHDCompactExtent(20) == 15 && menuHDCompactExtent(16) == 12);
+    assert(menuHDCompactExtent(12) == 9 && menuHDCompactExtent(17) == 13);
+    const auto compact = menuHDCompactGeometry(20,16,17,11,11);
+    assert(compact.compact && compact.bar == 15 && compact.row == 12);
+    assert(compact.left == 13 && compact.right == 8);
+    const auto taller = menuHDCompactGeometry(20,16,17,11,13);
+    assert(taller.compact && taller.bar == 17 && taller.row == 14);
+    const auto unscaled = menuHDCompactGeometry(20,16,17,11,16);
+    assert(!unscaled.compact && unscaled.bar == 20 && unscaled.row == 16 && unscaled.left == 17);
+    assert(!menuHDCompactGeometry(20,16,17,11,0).compact);
+    assert(menuHDEdge(compact.bar,1080,480) == 34 && menuHDEdge(compact.row,1080,480) == 27);
     // Real bearings and a separate, right-aligned accelerator column.
     const MenuHDTextMetrics label{120,-2,3,121,26};
     const MenuHDTextMetrics shortcut{42,0,5,43,23};
@@ -60,7 +72,7 @@ int main() {
     const unsigned edge = menuHDStrokeCoverage(15,9,10,10.5f,20,10.5f,1);
     assert(edge > 0 && edge < 255);
     assert(menuHDStrokeCoverage(15,9,20,10.5f,10,10.5f,1) == edge);
-    std::puts("HD menu coordinate fit, 16,777,216 coverage blends, text fitting and stroke tests passed");
+    std::puts("HD menu coordinate fit, 16,777,216 coverage blends, text fitting, compact layout and stroke tests passed");
 }
 '''
 with tempfile.TemporaryDirectory() as temp:
