@@ -1033,7 +1033,8 @@ for patch_name in \
     0098-director-restore-native-missing-handler-dispatch.patch \
     0100-director-create-missing-script-metadata.patch \
     0101-director-respect-failed-state-thaw.patch \
-    0102-director-invalidate-cast-name-cache.patch; do
+    0102-director-invalidate-cast-name-cache.patch \
+    0103-director-route-key-events-to-focus.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply
@@ -1046,6 +1047,7 @@ done
 python3 "$root/tools/test-cast-script-metadata.py" "$source_dir"
 python3 "$root/tools/test-lingo-thaw.py" "$source_dir"
 python3 "$root/tools/test-cast-name-cache.py" "$source_dir"
+python3 "$root/tools/test-key-event-focus.py" "$source_dir"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-3}"
