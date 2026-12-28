@@ -1,0 +1,91 @@
+diff --git a/engines/director/lingo/lingo-events.cpp b/engines/director/lingo/lingo-events.cpp
+index 325bd3b..31a6473 100644
+--- a/engines/director/lingo/lingo-events.cpp
++++ b/engines/director/lingo/lingo-events.cpp
+@@ -19,6 +19,9 @@
+  *
+  */
+ 
++#include "common/events.h"
++#include "common/system.h"
++
+ #include "director/director.h"
+ #include "director/debugger.h"
+ #include "director/lingo/lingo.h"
+@@ -847,6 +850,15 @@ bool Movie::processInputEvent(LEvent event, int targetId, Common::Point pos, boo
+ 				_macName.c_str(), _lingo->_eventHandlerTypes[event], _vm->getMacTicks(),
+ 				before, (unsigned)_inputEventQueue.size());
+ 	}
++	if (_vm->getVersion() >= 400 && _vm->getVersion() < 500 &&
++			(event == kEventMouseDown || event == kEventMouseUp)) {
++		debug("Director D4 input audit: phase=queue ms=%u movie=%s event=%s buttons=%u pos=%d,%d queue=%u->%u frozen=%u depth=%u active=%u blocked=%d paired=%d",
++				g_system->getMillis(true), _macName.c_str(), _lingo->_eventHandlerTypes[event],
++				(unsigned)g_system->getEventManager()->getButtonState(), pos.x, pos.y,
++				before, (unsigned)_inputEventQueue.size(), (unsigned)getWindow()->frozenLingoStateCount(),
++				(unsigned)_lingo->_executionDepth, (unsigned)_lingo->_state->callstack.size(),
++				(int)(_lingo->_currentInputEvent.type != VOIDSYM), (int)!unpairedD4Release);
++	}
+ 	if (_lingo->_executionDepth != 0 || !_lingo->_state->callstack.empty() || _lingo->_currentInputEvent.type != VOIDSYM) {
+ 		// We're in the middle of executing something else, queue input event for later
+ 		return true;
+@@ -942,6 +954,14 @@ void Lingo::processEvents(Common::Queue<LingoEvent> &queue, bool isInputEvent) {
+ 		// fetch the sprite ID, script ID to call, etc if not present.
+ 		movie->resolveScriptEvent(el);
+ 
++		const bool tracePointer = isInputEvent && _vm->getVersion() >= 400 && _vm->getVersion() < 500 &&
++				(el.event == kEventMouseDown || el.event == kEventMouseUp);
++		if (tracePointer && el.eventHandlerSourceType == kPrimaryHandler)
++			debug("Director D4 input audit: phase=resolve ms=%u movie=%s id=%d event=%s channel=%d buttons=%u pending=%u paired=%d",
++					g_system->getMillis(true), movie->getMacName().c_str(), el.eventId, _eventHandlerTypes[el.event],
++					el.channelId, (unsigned)g_system->getEventManager()->getButtonState(),
++					(unsigned)queue.size(), (int)!el.unpairedD4Release);
++
+ 		// if this is the first event in the handler chain,
+ 		// ignore _passEvent for the first time
+ 		if (el.eventHandlerSourceType == kPrimaryHandler) {
+@@ -968,8 +988,18 @@ void Lingo::processEvents(Common::Queue<LingoEvent> &queue, bool isInputEvent) {
+ 		debugC(5, kDebugEvents, "Lingo::processEvents: starting event script (%s, %s, %s, %d)",
+ 			_eventHandlerTypes[el.event], scriptType2str(el.scriptType), el.scriptId.asString().c_str(), el.channelId
+ 		);
++		if (tracePointer)
++			debug("Director D4 input audit: phase=call ms=%u movie=%s id=%d event=%s channel=%d source=%d script=%s buttons=%u pending=%u",
++					g_system->getMillis(true), movie->getMacName().c_str(), el.eventId, _eventHandlerTypes[el.event],
++					el.channelId, (int)el.eventHandlerSourceType, el.scriptId.asString().c_str(),
++					(unsigned)g_system->getEventManager()->getButtonState(), (unsigned)queue.size());
+ 		bool completed = processEvent(el.event, el.scriptType, el.scriptId, el.channelId, el.scriptInstance);
+ 		movie->_lastEventId[el.event] = el.eventId;
++		if (tracePointer)
++			debug("Director D4 input audit: phase=result ms=%u movie=%s id=%d event=%s channel=%d completed=%d buttons=%u frozen=%u pending=%u",
++					g_system->getMillis(true), movie->getMacName().c_str(), el.eventId, _eventHandlerTypes[el.event],
++					el.channelId, (int)completed, (unsigned)g_system->getEventManager()->getButtonState(),
++					(unsigned)movie->getWindow()->frozenLingoStateCount(), (unsigned)queue.size());
+ 
+ 		if (_vm->getVersion() >= 600) {
+ 			// Reset it for further event processing
+diff --git a/engines/director/score.cpp b/engines/director/score.cpp
+index 2b09298..9e2445e 100644
+--- a/engines/director/score.cpp
++++ b/engines/director/score.cpp
+@@ -332,6 +332,22 @@ void Score::step() {
+ 		return;
+ 	bool hasJump = (_nextFrame != 0) || !_window->_nextMovie.movie.empty();
+ 
++	// Diagnostic only. Observe an undrained input queue without changing
++	// admission, score advancement, polling or thaw behaviour.
++	if (_vm->getVersion() >= 400 && _vm->getVersion() < 500 && !_movie->_inputEventQueue.empty()) {
++		static uint32 lastAudit = 0;
++		const uint32 now = g_system->getMillis(true);
++		if (now - lastAudit >= 500) {
++			lastAudit = now;
++			debug("Director D4 input audit: phase=pending ms=%u movie=%s queue=%u frozen=%u recursion=%u active=%u blocked=%d jump=%d interactive=%d buttons=%u",
++					now, _movie->getMacName().c_str(), (unsigned)_movie->_inputEventQueue.size(),
++					(unsigned)_window->frozenLingoStateCount(), (unsigned)_window->frozenLingoRecursionCount(),
++					(unsigned)_window->getLingoState()->callstack.size(),
++					(int)(_lingo->_currentInputEvent.type != VOIDSYM), (int)hasJump, (int)_haveInteractivity,
++					(unsigned)g_system->getEventManager()->getButtonState());
++		}
++	}
++
+ 	if (_haveInteractivity && !hasJump) {
+ 		if (!_movie->_inputEventQueue.empty() && !_window->frozenLingoStateCount()) {
+ 			_lingo->processEvents(_movie->_inputEventQueue, true);
