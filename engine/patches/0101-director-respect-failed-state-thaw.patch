@@ -1,0 +1,89 @@
+diff --git a/engines/director/lingo/lingo-code.cpp b/engines/director/lingo/lingo-code.cpp
+index 812b2e9..279ffd9 100644
+--- a/engines/director/lingo/lingo-code.cpp
++++ b/engines/director/lingo/lingo-code.cpp
+@@ -409,7 +409,16 @@ void Lingo::freezePlayState() {
+ void Lingo::requeuePlayState() {
+ 	Window *window = _vm->getCurrentWindow();
+ 	if (window->requeueLingoPlayState()) {
+-		window->thawLingoState();
++		if (!window->thawLingoState()) {
++			// Diagnostic only: play-done has separate continuation semantics.
++			static uint32 traceCount = 0;
++			if (traceCount < 16) {
++				++traceCount;
++				debug("Director Lingo thaw trial: caller=playDone active=%u frozen=%u",
++						(unsigned)window->getLingoState()->callstack.size(),
++						(unsigned)window->frozenLingoStateCount());
++			}
++		}
+ 		switchStateFromWindow();
+ 	}
+ }
+diff --git a/engines/director/score.cpp b/engines/director/score.cpp
+index d6e94be..5cc05a4 100644
+--- a/engines/director/score.cpp
++++ b/engines/director/score.cpp
+@@ -150,7 +150,18 @@ bool Score::processFrozenScripts(bool recursion, int count) {
+ 	bool limit = count != 0;
+ 	uint32 remainCount = recursion ? _window->frozenLingoRecursionCount() : _window->frozenLingoStateCount();
+ 	while (remainCount && (limit ? count > 0 : true)) {
+-		_window->thawLingoState();
++		// If thaw was refused, the current state still belongs to another
++		// in-progress handler. Do not execute it as if it were the frozen one.
++		if (!_window->thawLingoState()) {
++			static uint32 traceCount = 0;
++			if (traceCount < 16) {
++				++traceCount;
++				debug("Director Lingo thaw trial: caller=score active=%u frozen=%u",
++						(unsigned)_window->getLingoState()->callstack.size(),
++						(unsigned)_window->frozenLingoStateCount());
++			}
++			return false;
++		}
+ 		LingoState *state = _window->getLingoState();
+ 		Symbol currentScript;
+ 		if (state && !state->callstack.empty())
+diff --git a/engines/director/window.cpp b/engines/director/window.cpp
+index 4b3ac67..0b0e3cd 100644
+--- a/engines/director/window.cpp
++++ b/engines/director/window.cpp
+@@ -841,14 +841,14 @@ void Window::freezeLingoState() {
+ 	debugC(3, kDebugLingoExec, "Freezing Lingo state, depth %d", _frozenLingoStates.size());
+ }
+ 
+-void Window::thawLingoState() {
++bool Window::thawLingoState() {
+ 	if (_frozenLingoStates.empty()) {
+ 		warning("Tried to thaw when there's no frozen state, ignoring");
+-		return;
++		return false;
+ 	}
+ 	if (!_lingoState->callstack.empty()) {
+ 		warning("Can't thaw a Lingo state in mid-execution, ignoring");
+-		return;
++		return false;
+ 	}
+ 	if (g_director->_lingoProfiler)
+ 		g_director->_lingoProfiler->onThaw();
+@@ -856,6 +856,7 @@ void Window::thawLingoState() {
+ 	debugC(3, kDebugLingoExec, "Thawing Lingo state, depth %d", _frozenLingoStates.size());
+ 	_lingoState = _frozenLingoStates.back();
+ 	_frozenLingoStates.pop_back();
++	return true;
+ }
+ 
+ // When "play frame x" or "play frame movie" is called, something special happens.
+diff --git a/engines/director/window.h b/engines/director/window.h
+index d53c081..d52c59d 100644
+--- a/engines/director/window.h
++++ b/engines/director/window.h
+@@ -186,7 +186,7 @@ public:
+ 	uint32 frozenLingoStateCount() { return _frozenLingoStates.size(); };
+ 	uint32 frozenLingoRecursionCount();
+ 	void freezeLingoState();
+-	void thawLingoState();
++	bool thawLingoState(); // true only if a suspended state was restored
+ 	void freezeLingoPlayState();
+ 	bool requeueLingoPlayState();
+ 	LingoState *getLastFrozenLingoState() { return _frozenLingoStates.empty() ? nullptr : _frozenLingoStates[_frozenLingoStates.size() - 1]; }
