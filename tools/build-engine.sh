@@ -1041,7 +1041,8 @@ for patch_name in \
     0110-backends-opengl-allow-cursor-above-non-gui-overlay.patch \
     0111-graphics-rasterize-antialiased-ttf-outlines-without-bitmap-strikes.patch \
     0112-jotofix-trial-hd-menu-retro-fonts-and-cursor-layer.patch \
-    0113-jotofix-trial-complete-native-pixel-menu-rendering.patch; do
+    0113-jotofix-trial-complete-native-pixel-menu-rendering.patch \
+    0114-jotofix-trial-compact-hd-menu-layout.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply
