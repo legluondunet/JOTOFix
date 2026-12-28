@@ -1030,7 +1030,8 @@ for patch_name in \
     0093-director-generic-menu-cursor-ownership.patch \
     0095-jotofix-defer-save-availability-to-lingo.patch \
     0097-director-isolate-installed-menu-command-ids.patch \
-    0098-director-restore-native-missing-handler-dispatch.patch; do
+    0098-director-restore-native-missing-handler-dispatch.patch \
+    0100-director-create-missing-script-metadata.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply
@@ -1040,6 +1041,7 @@ for patch_name in \
     fi
     echo "Applied $patch_name"
 done
+python3 "$root/tools/test-cast-script-metadata.py" "$source_dir"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-3}"
