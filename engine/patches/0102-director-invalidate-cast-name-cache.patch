@@ -1,24 +1,18 @@
 diff --git a/engines/director/cast.cpp b/engines/director/cast.cpp
-index ea1fb09..468b98a 100644
+index ea1fb09..78db534 100644
 --- a/engines/director/cast.cpp
 +++ b/engines/director/cast.cpp
-@@ -172,6 +172,15 @@ void Cast::releaseCastMemberWidget() {
+@@ -172,6 +172,9 @@ void Cast::releaseCastMemberWidget() {
  }
  
  CastMember *Cast::getCastMemberByNameAndType(const Common::String &name, CastType type) {
-+	if (_castNamesDirty) {
-+		static unsigned traceCount = 0;
-+		if (traceCount < 16) {
-+			++traceCount;
-+			warning("Director cast name cache: rebuilding after named member erasure");
-+		}
++	if (_castNamesDirty)
 +		rebuildCastNameCache();
-+	}
 +
  	if (type == kCastTypeAny) {
  		if (_castsNames.contains(name)) {
  			return getCastMember(_castsNames[name]);
-@@ -333,6 +342,10 @@ bool Cast::eraseCastMember(int castId) {
+@@ -333,6 +336,10 @@ bool Cast::eraseCastMember(int castId) {
  
  		if (_castsInfo.contains(castId)) {
  			CastMemberInfo *info = _castsInfo.getVal(castId);
@@ -29,7 +23,7 @@ index ea1fb09..468b98a 100644
  			delete info;
  			_castsInfo.erase(castId);
  		}
-@@ -2468,6 +2481,7 @@ Common::String Cast::formatCastSummary(int castId = -1) {
+@@ -2468,6 +2475,7 @@ Common::String Cast::formatCastSummary(int castId = -1) {
  
  void Cast::rebuildCastNameCache() {
  	_castsNames.clear();
