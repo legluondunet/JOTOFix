@@ -1,4 +1,5 @@
 name: Build JOTOFix
+# Retry the isolated full-HD menu trial after the 0113 integer-type fix.
 
 on:
   push:
