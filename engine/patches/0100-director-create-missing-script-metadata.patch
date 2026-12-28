@@ -1,8 +1,8 @@
 diff --git a/engines/director/cast.cpp b/engines/director/cast.cpp
-index 9b72fcd..5eca6ef 100644
+index 9b72fcd..ea1fb09 100644
 --- a/engines/director/cast.cpp
 +++ b/engines/director/cast.cpp
-@@ -207,6 +207,28 @@ CastMemberInfo *Cast::getCastMemberInfo(int castId) {
+@@ -207,6 +207,27 @@ CastMemberInfo *Cast::getCastMemberInfo(int castId) {
  	return result;
  }
  
@@ -23,7 +23,6 @@ index 9b72fcd..5eca6ef 100644
 +		info->unk1 = info->unk2 = info->flags = 0;
 +		info->count = 1;
 +		_castsInfo[castId] = info;
-+		warning("JOTOFix cast script metadata trial: created for cast member %u", (uint)castId);
 +	}
 +	return info;
 +}
