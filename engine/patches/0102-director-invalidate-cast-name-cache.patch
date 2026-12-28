@@ -1,0 +1,45 @@
+diff --git a/engines/director/cast.cpp b/engines/director/cast.cpp
+index ea1fb09..78db534 100644
+--- a/engines/director/cast.cpp
++++ b/engines/director/cast.cpp
+@@ -172,6 +172,9 @@ void Cast::releaseCastMemberWidget() {
+ }
+ 
+ CastMember *Cast::getCastMemberByNameAndType(const Common::String &name, CastType type) {
++	if (_castNamesDirty)
++		rebuildCastNameCache();
++
+ 	if (type == kCastTypeAny) {
+ 		if (_castsNames.contains(name)) {
+ 			return getCastMember(_castsNames[name]);
+@@ -333,6 +336,10 @@ bool Cast::eraseCastMember(int castId) {
+ 
+ 		if (_castsInfo.contains(castId)) {
+ 			CastMemberInfo *info = _castsInfo.getVal(castId);
++			// A removed name may still point at this slot, or hide a later
++			// member with the same name. Rebuild before the next name lookup.
++			if (!info->name.empty())
++				_castNamesDirty = true;
+ 			delete info;
+ 			_castsInfo.erase(castId);
+ 		}
+@@ -2468,6 +2475,7 @@ Common::String Cast::formatCastSummary(int castId = -1) {
+ 
+ void Cast::rebuildCastNameCache() {
+ 	_castsNames.clear();
++	_castNamesDirty = false;
+ 	for (auto &it : _castsInfo) {
+ 		if (!it._value->name.empty()) {
+ 			// Multiple casts can have the same name. In director only the earliest one is used for lookups.
+diff --git a/engines/director/cast.h b/engines/director/cast.h
+index ebee365..6a4c6c1 100644
+--- a/engines/director/cast.h
++++ b/engines/director/cast.h
+@@ -275,6 +275,7 @@ private:
+ 
+ 	Common::HashMap<uint16, CastMemberInfo *> _castsInfo;
+ 	Common::HashMap<Common::String, int, Common::IgnoreCase_Hash, Common::IgnoreCase_EqualTo> _castsNames;
++	bool _castNamesDirty = false;
+ 	Common::HashMap<uint16, int> _castsScriptIds;
+ 
+ 	Common::HashMap<ScriptContext *, bool> _liveScriptContexts;
