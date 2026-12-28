@@ -1,0 +1,254 @@
+diff --git a/graphics/joto-menu-hd-math.h b/graphics/joto-menu-hd-math.h
+index ba3f09c..c20dc28 100644
+--- a/graphics/joto-menu-hd-math.h
++++ b/graphics/joto-menu-hd-math.h
+@@ -25,6 +25,23 @@ inline MenuHDSize menuHDFit(int safeW, int safeH, int logicalW, int logicalH) {
+ 	}
+ 	return {w, h};
+ }
++// Compact menu dimensions are calculated in the original game coordinate
++// space, so the very same rectangles are used by drawing and hit testing.
++inline int menuHDCompactExtent(int n) { return (3 * n + 2) / 4; }
++struct MenuHDCompactGeometry { int bar, row, left, right; bool compact; };
++inline MenuHDCompactGeometry menuHDCompactGeometry(int bar, int row, int left, int right, int fontHeight) {
++	const int targetBar = menuHDCompactExtent(bar);
++	const int targetRow = menuHDCompactExtent(row);
++	// Keep all bitmap fallback glyphs inside their original logical row,
++	// including the disabled-text relief. Don't force a compact layout if
++	// the font manager had to fall back to an unscaled font.
++	const int b = targetBar > fontHeight + 4 ? targetBar : fontHeight + 4;
++	const int r = targetRow > fontHeight + 1 ? targetRow : fontHeight + 1;
++	if (fontHeight <= 0 || b >= bar || r >= row)
++		return {bar, row, left, right, false};
++	return {b, r, menuHDCompactExtent(left), menuHDCompactExtent(right), true};
++}
++
+ // A display-pixel text layout independent of the legacy bitmap font's ink box.
+ // Bearings can be negative, and the actual ink may exceed the advance width.
+ struct MenuHDTextMetrics { int advance, left, top, right, bottom; };
+diff --git a/graphics/joto-menu-hd-overlay.h b/graphics/joto-menu-hd-overlay.h
+index 51b684d..d40bc70 100644
+--- a/graphics/joto-menu-hd-overlay.h
++++ b/graphics/joto-menu-hd-overlay.h
+@@ -32,6 +32,7 @@ class MenuHDOverlay {
+ 	MenuStyle _style = Macintosh;
+ 	bool _hostFont = false;
+ 	bool _full = false;
++	bool _compact = false;
+ 	bool _fullFailed = false;
+ 	int _labels = 0, _fallbacks = 0;
+ 	int _reportedLabels = -1, _reportedFallbacks = -1;
+@@ -196,7 +197,9 @@ class MenuHDOverlay {
+ 	}
+ 
+ 	int hairline() const { return MAX(1, _area.height() / 1080); }
+-	int scaledX(int n) const { return MAX(1, menuHDEdge(n, _area.width(), _logicalW)); }
++	int scaledX(int n) const {
++		return MAX(1, menuHDEdge(_compact ? menuHDCompactExtent(n) : n, _area.width(), _logicalW));
++	}
+ 
+ 	Common::Rect pixels(Common::Rect logical) const {
+ 		logical.clip(Common::Rect(_logicalW, _logicalH));
+@@ -344,13 +347,14 @@ public:
+ 			(_refresh && (!g_system->isOverlayVisible() || ownsOverlay()));
+ 	}
+ 
+-	bool begin(int logicalW, int logicalH, MenuStyle style, bool hostFont, bool full = false) {
+-		if (_style != style || _hostFont != hostFont || _full != full) {
++	bool begin(int logicalW, int logicalH, MenuStyle style, bool hostFont, bool full = false, bool compact = false) {
++		if (_style != style || _hostFont != hostFont || _full != full || _compact != compact) {
+ 			release();
+ 			clearFonts();
+ 			_style = style;
+ 			_hostFont = hostFont;
+ 			_full = full;
++			_compact = compact;
+ 			_reportedLabels = _reportedFallbacks = -1;
+ 		}
+ 		_painting = false;
+@@ -627,7 +631,7 @@ public:
+ 		g_system->copyRectToOverlay(_frame.getPixels(), _frame.pitch, 0, 0, _frame.w, _frame.h);
+ 		if (_reportedLabels != _labels || _reportedFallbacks != _fallbacks) {
+ 			debug("JOTOFix HD menu: overlay=%dx%d game-area=%dx%d labels=%d fallback=%d mode=%s",
+-					_frame.w, _frame.h, _area.width(), _area.height(), _labels, _fallbacks, _full ? "full" : "labels");
++					_frame.w, _frame.h, _area.width(), _area.height(), _labels, _fallbacks, _full ? (_compact ? "compact" : "full") : "labels");
+ 			_reportedLabels = _labels;
+ 			_reportedFallbacks = _fallbacks;
+ 		}
+diff --git a/graphics/macgui/macmenu.cpp b/graphics/macgui/macmenu.cpp
+index f976601..4bbc501 100644
+--- a/graphics/macgui/macmenu.cpp
++++ b/graphics/macgui/macmenu.cpp
+@@ -57,6 +57,17 @@ enum {
+ 	kMenuWin95DropdownItemHeight = 20
+ };
+ 
++// Keep the full-HD reference and compact layout separately selectable.
++static int jotoHDMenuTrial() {
++	static const int mode = []() {
++		const char *flag = std::getenv("JOTOFIX_HD_MENU");
++		if (flag && flag[0] >= '1' && flag[0] <= '3' && flag[1] == 0)
++			return flag[0] - '0';
++		return 0;
++	}();
++	return mode;
++}
++
+ enum {
+ 	kMenuHighLevel = -1
+ };
+@@ -294,9 +305,36 @@ void MacMenu::setJotoMenuStyle(Joto::MenuStyle style) {
+ 	// Appearance selects the arrow; ownership is a separate MacGUI policy.
+ 	setMenuCursorStyle(style == Joto::Macintosh ? MenuCursorStyle::Macintosh : MenuCursorStyle::DefaultArrow);
+ 	if (changed) {
+-		// All JOTOFix styles now use the original integrated Mac font.
++		if (jotoHDMenuTrial() == 3) {
++			// Resize the shared logical geometry, not only the overlay. The
++			// classic fallback is also laid out with a corresponding smaller font.
++			const bool nativeWin95 = (_wm->_mode & kWMModeWin95) && !(_wm->_mode & kWMModeForceMacFontsInWin95);
++			const int baseRow = nativeWin95 ? kMenuWin95DropdownItemHeight : kMenuDropdownItemHeight;
++			const int baseLeft = nativeWin95 ? kMenuWin95LeftDropdownPadding : kMenuLeftDropdownPadding;
++			const int baseRight = nativeWin95 ? kMenuWin95RightDropdownPadding : kMenuRightDropdownPadding;
++			const bool compactRequested = _align == kTextAlignLeft &&
++					!_wm->_pixelformat.isCLUT8() && g_system->hasFeature(OSystem::kFeatureOverlaySupportsAlpha) &&
++					g_system->hasFeature(OSystem::kFeatureOverlayCursorAbove);
++			_jotoCompactMenu = compactRequested;
++			_font = getMenuFont();
++			Joto::MenuHDCompactGeometry geometry{kMenuHeight, baseRow, baseLeft, baseRight, false};
++			if (_jotoCompactMenu) {
++				geometry = Joto::menuHDCompactGeometry(kMenuHeight, baseRow, baseLeft, baseRight, _font->getFontHeight());
++				if (!geometry.compact) {
++					_jotoCompactMenu = false;
++					_font = getMenuFont();
++				}
++			}
++			_bbox.bottom = geometry.bar;
++			_menuDropdownItemHeight = geometry.row;
++			_menuLeftDropdownPadding = geometry.left;
++			_menuRightDropdownPadding = geometry.right;
++			debug("JOTOFix HD menu layout: compact=%d bar=%d row=%d font-height=%d padding=%d/%d",
++					_jotoCompactMenu, geometry.bar, geometry.row, _font->getFontHeight(), geometry.left, geometry.right);
++		} else {
++			_font = getMenuFont();
++		}
+ 		// Reset cached dimensions when the menu style changes.
+-		_font = getMenuFont();
+ 		for (MacMenuItem *item : _items)
+ 			item->bbox = Common::Rect();
+ 		_tempSurface.create(_composeSurface->w, _font->getFontHeight(), _wm->_pixelformat);
+@@ -598,15 +636,17 @@ void MacMenu::removeMenuItem(MacMenuSubMenu *submenu, uint pos) {
+ void MacMenu::calcDimensions() {
+ 	// Calculate menu dimensions
+ 	int y = 1;
+-	int x = 18;
++	int x = _jotoCompactMenu ? Joto::menuHDCompactExtent(18) : 18;
++	const int margin = _jotoCompactMenu ? Joto::menuHDCompactExtent(kMenuLeftMargin) : kMenuLeftMargin;
++	const int spacing = _jotoCompactMenu ? Joto::menuHDCompactExtent(kMenuSpacing) : kMenuSpacing;
+ 
+ 	for (uint i = 0; i < _items.size(); i++) {
+ 		int w = _items[i]->unicode ? _font->getStringWidth(_items[i]->unicodeText) : _font->getStringWidth(getDisplayText(_items[i]->text));
+ 
+ 		if (_items[i]->bbox.bottom == 0) {
+-			_items[i]->bbox.left = x - kMenuLeftMargin;
++			_items[i]->bbox.left = x - margin;
+ 			_items[i]->bbox.top = y;
+-			_items[i]->bbox.right = x + w + kMenuSpacing - kMenuLeftMargin;
++			_items[i]->bbox.right = x + w + spacing - margin;
+ 			_items[i]->bbox.bottom = y + _font->getFontHeight() + (_wm->_fontMan->hasBuiltInFonts() ? 3 : 2);
+ 		}
+ 
+@@ -621,7 +661,7 @@ void MacMenu::calcDimensions() {
+ 			_items[i]->bbox.right = _items[i]->bbox.left + width;
+ 		}
+ 
+-		x += w + kMenuSpacing;
++		x += w + spacing;
+ 	}
+ 
+ 	_dimensionsDirty = false;
+@@ -843,8 +883,15 @@ void MacMenu::appendMenu(MacMenuSubMenu *submenu, const Common::String &string,
+ }
+ 
+ const Font *MacMenu::getMenuFont(int slant) {
+-	if (_jotoMenuStyleConfigured)
++	if (_jotoMenuStyleConfigured) {
++		if (_jotoCompactMenu) {
++			// Use one compact legacy metrics font for fallback rows, avoiding
++			// inconsistent heights from unavailable smaller styled variants.
++			const uint16 size = MAX(8, Joto::menuHDCompactExtent(_fontSize));
++			return _wm->_fontMan->getFont(Graphics::MacFont(_fontID, size, kMacFontRegular));
++		}
+ 		return _wm->_fontMan->getFont(Graphics::MacFont(_fontID, _fontSize, slant));
++	}
+ #ifdef USE_FREETYPE2
+ 	if (_wm->_mode & kWMModeWin95 && !(_wm->_mode & kWMModeForceMacFontsInWin95)) {
+ 		if (!_loadedFont) {
+@@ -1242,12 +1289,7 @@ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
+ 	if (_menuCursorStyle != MenuCursorStyle::Disabled)
+ 		updateMenuCursor(g_system->getEventManager()->getMousePos());
+ 
+-	static const int hdTrial = []() {
+-		const char *flag = std::getenv("JOTOFIX_HD_MENU");
+-		if (flag && (flag[0] == '1' || flag[0] == '2') && flag[1] == 0)
+-			return flag[0] - '0';
+-		return 0;
+-	}();
++	const int hdTrial = jotoHDMenuTrial();
+ 	static const bool hdHostFont = []() {
+ 		const char *flag = std::getenv("JOTOFIX_HD_MENU_FONTS");
+ 		return flag && Common::String(flag) == "host";
+@@ -1274,7 +1316,7 @@ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
+ 		releaseHDMenu();
+ 	} else {
+ 		if (hdWanted)
+-			_hdMenu->begin(_composeSurface->w, _composeSurface->h, _jotoMenuStyle, hdHostFont, hdTrial == 2);
++			_hdMenu->begin(_composeSurface->w, _composeSurface->h, _jotoMenuStyle, hdHostFont, hdTrial >= 2, _jotoCompactMenu);
+ 		_composeSurface->clear(_wm->_colorGreen);
+ 
+ 		const bool retro = jotoRetroMenu();
+@@ -1297,7 +1339,7 @@ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
+ 
+ 			r.top = 7;
+ 			_composeSurface->fillRect(r, _wm->_colorWhite);
+-			r.top = kMenuHeight - 1;
++			r.top = _jotoCompactMenu ? _bbox.bottom - 1 : kMenuHeight - 1;
+ 			r.bottom++;
+ 			_composeSurface->fillRect(r, _wm->_colorGreen);
+ 			r.bottom--;
+@@ -1350,7 +1392,8 @@ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
+ 			if (retro && !it->isEnabled()) color = jotoMenuColor(palette.disabled);
+ 
+ 			int y = it->bbox.top + (_wm->_fontMan->hasBuiltInFonts() ? 2 : 1);
+-			int x = _align == kTextAlignRight ? -kMenuLeftMargin : kMenuLeftMargin;
++			const int margin = _jotoCompactMenu ? Joto::menuHDCompactExtent(kMenuLeftMargin) : kMenuLeftMargin;
++			int x = _align == kTextAlignRight ? -margin : margin;
+ 			x += it->bbox.left;
+ 
+ 			ManagedSurface *s = _composeSurface;
+@@ -1521,10 +1564,11 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
+ 		}
+ 
+ 		const bool flat = retro && _jotoMenuStyle == Joto::Windows31;
+-		if (retro && !acceleratorText.empty() && shortcutPos == -1) {
+-			// Align the complete Ctrl+key string, not a fixed-width glyph.
++		if ((retro || _jotoCompactMenu) && !acceleratorText.empty() && shortcutPos == -1) {
++			// Align the complete shortcut string, not a fixed-width glyph.
+ 			const int width = _font->getStringWidth(acceleratorText);
+-			accelX = _align == kTextAlignRight ? r->left + 7 : r->right - 7 - width;
++			const int margin = _jotoCompactMenu ? Joto::menuHDCompactExtent(7) : 7;
++			accelX = _align == kTextAlignRight ? r->left + margin : r->right - margin - width;
+ 		}
+ 
+ 		uint32 color = retro ? jotoMenuColor(palette.text) : _wm->_colorBlack;
+diff --git a/graphics/macgui/macmenu.h b/graphics/macgui/macmenu.h
+index e7f5c8f..90fb9b9 100644
+--- a/graphics/macgui/macmenu.h
++++ b/graphics/macgui/macmenu.h
+@@ -260,6 +260,7 @@ private:
+ 	bool _utf8Text = false;
+ 	Joto::MenuStyle _jotoMenuStyle = Joto::Macintosh;
+ 	bool _jotoMenuStyleConfigured = false;
++	bool _jotoCompactMenu = false;
+ 	Joto::MenuHDOverlay *_hdMenu = nullptr;
+ 	void releaseHDMenu();
+ 	MenuCursorStyle _menuCursorStyle = MenuCursorStyle::Disabled;
