@@ -1,0 +1,85 @@
+diff --git a/engines/director/events.cpp b/engines/director/events.cpp
+index 3b510a9..6c8a83b 100644
+--- a/engines/director/events.cpp
++++ b/engines/director/events.cpp
+@@ -270,6 +270,27 @@ bool Window::processSysEvent(Common::Event &event) {
+ 	return flag;
+ }
+ 
++// Modifier-only transitions update Lingo's Shift/Ctrl/Option/Command state,
++// but do not represent a keyDown or keyUp script event.
++static bool isLingoModifierKey(Common::KeyCode key) {
++	switch (key) {
++	case Common::KEYCODE_LSHIFT:
++	case Common::KEYCODE_RSHIFT:
++	case Common::KEYCODE_LCTRL:
++	case Common::KEYCODE_RCTRL:
++	case Common::KEYCODE_LALT:
++	case Common::KEYCODE_RALT:
++	case Common::KEYCODE_LMETA:
++	case Common::KEYCODE_RMETA:
++	case Common::KEYCODE_LSUPER:
++	case Common::KEYCODE_RSUPER:
++	case Common::KEYCODE_MODE:
++		return true;
++	default:
++		return false;
++	}
++}
++
+ bool Movie::processSysEvent(Common::Event &event) {
+ 	if (event.type == Common::EVENT_LBUTTONDOWN || event.type == Common::EVENT_LBUTTONUP ||
+ 			event.type == Common::EVENT_RBUTTONDOWN || event.type == Common::EVENT_RBUTTONUP)
+@@ -493,6 +514,23 @@ bool Movie::processSysEvent(Common::Event &event) {
+ 		return result;
+ 
+ 	case Common::EVENT_KEYDOWN:
++	case Common::EVENT_KEYUP:
++		_vm->_keyFlags = event.kbd.flags;
++		if (isLingoModifierKey(event.kbd.keycode)) {
++			static unsigned modifierTraceCount = 0;
++			if (modifierTraceCount < 24) {
++				++modifierTraceCount;
++				warning("Director modifier edge: event=%s modifier=%d flags=%u retained_key=%d retained_code=%d",
++						event.type == Common::EVENT_KEYDOWN ? "down" : "up",
++						(int)event.kbd.keycode, (unsigned)_vm->_keyFlags, (int)_vm->_key, (int)_vm->_keyCode);
++			}
++			return true;
++		}
++
++		// key/keyCode retain the last non-modifier press, including on keyUp.
++		if (event.type == Common::EVENT_KEYUP)
++			return processInputEvent(kEventKeyUp, sc->getSpriteIDOfActiveWidget());
++
+ 		if (Common::String(_vm->getGameId()) == "jewels1" &&
+ 				event.kbd.keycode == Common::KEYCODE_SPACE && !event.kbdRepeat)
+ 			debug("JOTOFix native menu trial: space sent to movie=%s ascii=%d", _macName.c_str(), (int)event.kbd.ascii);
+@@ -516,16 +554,6 @@ bool Movie::processSysEvent(Common::Event &event) {
+ 		default:
+ 			break;
+ 		}
+-		_vm->_keyFlags = event.kbd.flags;
+-
+-		if (event.kbd.keycode == Common::KEYCODE_LSHIFT || event.kbd.keycode == Common::KEYCODE_RSHIFT ||
+-			event.kbd.keycode == Common::KEYCODE_LCTRL || event.kbd.keycode == Common::KEYCODE_RCTRL ||
+-			event.kbd.keycode == Common::KEYCODE_LALT || event.kbd.keycode == Common::KEYCODE_RALT ||
+-			event.kbd.keycode == Common::KEYCODE_LSUPER || event.kbd.keycode == Common::KEYCODE_RSUPER) {
+-			// modifier keys don't trigger a KEYDOWN event
+-			return true;
+-		}
+-
+ 		debugC(1, kDebugEvents, "Movie::processEvent(): movie '%s', keycode: %d", _macName.c_str(), _vm->_keyCode);
+ 
+ 		_lastEventTime = g_director->getMacTicks();
+@@ -537,11 +565,6 @@ bool Movie::processSysEvent(Common::Event &event) {
+ 		g_director->loadSlowdownCooloff();
+ 		return result;
+ 
+-	case Common::EVENT_KEYUP:
+-		result = processInputEvent(kEventKeyUp, sc->getSpriteIDOfActiveWidget());
+-		_vm->_keyFlags = event.kbd.flags;
+-		return result;
+-
+ 	default:
+ 		break;
+ 	}
