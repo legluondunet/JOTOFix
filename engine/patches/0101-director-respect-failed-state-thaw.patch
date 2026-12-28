@@ -1,46 +1,16 @@
-diff --git a/engines/director/lingo/lingo-code.cpp b/engines/director/lingo/lingo-code.cpp
-index 812b2e9..279ffd9 100644
---- a/engines/director/lingo/lingo-code.cpp
-+++ b/engines/director/lingo/lingo-code.cpp
-@@ -409,7 +409,16 @@ void Lingo::freezePlayState() {
- void Lingo::requeuePlayState() {
- 	Window *window = _vm->getCurrentWindow();
- 	if (window->requeueLingoPlayState()) {
--		window->thawLingoState();
-+		if (!window->thawLingoState()) {
-+			// Diagnostic only: play-done has separate continuation semantics.
-+			static uint32 traceCount = 0;
-+			if (traceCount < 16) {
-+				++traceCount;
-+				debug("Director Lingo thaw trial: caller=playDone active=%u frozen=%u",
-+						(unsigned)window->getLingoState()->callstack.size(),
-+						(unsigned)window->frozenLingoStateCount());
-+			}
-+		}
- 		switchStateFromWindow();
- 	}
- }
 diff --git a/engines/director/score.cpp b/engines/director/score.cpp
-index d6e94be..5cc05a4 100644
+index d6e94be..2b09298 100644
 --- a/engines/director/score.cpp
 +++ b/engines/director/score.cpp
-@@ -150,7 +150,18 @@ bool Score::processFrozenScripts(bool recursion, int count) {
+@@ -150,7 +150,10 @@ bool Score::processFrozenScripts(bool recursion, int count) {
  	bool limit = count != 0;
  	uint32 remainCount = recursion ? _window->frozenLingoRecursionCount() : _window->frozenLingoStateCount();
  	while (remainCount && (limit ? count > 0 : true)) {
 -		_window->thawLingoState();
 +		// If thaw was refused, the current state still belongs to another
 +		// in-progress handler. Do not execute it as if it were the frozen one.
-+		if (!_window->thawLingoState()) {
-+			static uint32 traceCount = 0;
-+			if (traceCount < 16) {
-+				++traceCount;
-+				debug("Director Lingo thaw trial: caller=score active=%u frozen=%u",
-+						(unsigned)_window->getLingoState()->callstack.size(),
-+						(unsigned)_window->frozenLingoStateCount());
-+			}
++		if (!_window->thawLingoState())
 +			return false;
-+		}
  		LingoState *state = _window->getLingoState();
  		Symbol currentScript;
  		if (state && !state->callstack.empty())
