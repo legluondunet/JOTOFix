@@ -1,10 +1,10 @@
 name: Build JOTOFix
-# Retry the isolated full-HD menu trial after the 0113 integer-type fix.
+# Build one Linux artifact for the compact HD menu trial.
 
 on:
   push:
     branches:
-      - integration/jotofix-full-hd-menus
+      - integration/jotofix-compact-hd-menus
     paths:
       - .github/workflows/build.yml
   workflow_dispatch:
