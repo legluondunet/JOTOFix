@@ -48,7 +48,7 @@ fn fullscreen_setting(input: &str) -> io::Result<bool> {
     Ok(fullscreen)
 }
 
-fn engine_arguments(game: &Path, config: &Path, saves: &Path, resources: Option<&Path>, fullscreen: bool) -> Vec<OsString> {
+fn engine_arguments(game: &Path, config: &Path, saves: &Path, resources: Option<&Path>, fullscreen: bool, hd_overlay: bool) -> Vec<OsString> {
     let mut args = vec![
         option("--path=", game),
         option("--config=", config),
@@ -56,6 +56,12 @@ fn engine_arguments(game: &Path, config: &Path, saves: &Path, resources: Option<
         OsString::from(if fullscreen { "--fullscreen" } else { "--no-fullscreen" }),
         OsString::from("--stretch-mode=fit"),
     ];
+    // Opt-in trial only: OpenGL keeps the overlay at the output resolution.
+    // Session-only arguments leave the previous renderer/settings untouched.
+    if hd_overlay {
+        args.push(OsString::from("--gfx-mode=opengl"));
+        args.push(OsString::from("--no-filtering"));
+    }
     if let Some(path) = resources {
         args.push(option("--extrapath=", path));
         args.push(option("--themepath=", path));
@@ -163,17 +169,19 @@ pub fn launch() -> io::Result<u8> {
         None
     };
     let fullscreen = fullscreen_setting(&fs::read_to_string(root.join("JOTOFix.ini"))?)?;
+    let hd_overlay = matches!(env::var("JOTOFIX_HD_OVERLAY").as_deref(), Ok("1"));
     let mut command = Command::new(&engine);
     command.current_dir(&root);
     // Re-enter the very same executable in runtime mode. The game retains
     // main-thread SDL ownership, process isolation and existing log capture.
     #[cfg(all(feature = "integrated", any(target_os = "linux", target_os = "windows")))]
     command.arg("--internal-engine");
-    command.args(engine_arguments(&game, &config, &saves, resources, fullscreen));
+    command.args(engine_arguments(&game, &config, &saves, resources, fullscreen, hd_overlay));
     println!("runtime_layout={}", if cfg!(all(feature = "integrated", any(target_os = "linux", target_os = "windows"))) {
         "single_executable"
     } else { "external_engine" });
     println!("display_mode={} stretch=fit", if fullscreen { "desktop_fullscreen" } else { "windowed" });
+    println!("hd_overlay_trial={}", if hd_overlay { "opengl (unfiltered)" } else { "off (existing renderer)" });
     println!("Starting native Director runtime");
     let status = crate::logging::run_engine(&mut command)?;
     println!("engine_exit={status}");
@@ -213,7 +221,7 @@ mod tests {
     fn target_always_follows_all_options() {
         for resources in [None, Some(Path::new("runtime data"))] {
             let args = engine_arguments(Path::new("game"), Path::new("state/director.ini"),
-                Path::new("saves"), resources, true);
+                Path::new("saves"), resources, true, false);
             assert_eq!(args.last().unwrap(), &OsString::from("director:jewels1"));
             assert!(args[..args.len()-1].iter().all(|arg| arg.to_string_lossy().starts_with("--")));
             if resources.is_some() {
@@ -232,10 +240,27 @@ mod tests {
         assert!(fullscreen_setting("[JOTOFix]\nFullscreen=bad\n").is_err());
         for fullscreen in [false, true] {
             let args = engine_arguments(Path::new("game"), Path::new("state/director.ini"),
-                Path::new("saves"), None, fullscreen);
+                Path::new("saves"), None, fullscreen, false);
             assert!(args.contains(&OsString::from(if fullscreen { "--fullscreen" } else { "--no-fullscreen" })));
             assert!(args.contains(&OsString::from("--stretch-mode=fit")));
             assert_eq!(args.last().unwrap(), &OsString::from("director:jewels1"));
+        }
+    }
+
+    #[test]
+    fn hd_overlay_is_a_reversible_session_only_trial() {
+        for fullscreen in [false, true] {
+            let normal = engine_arguments(Path::new("game"), Path::new("state/director.ini"),
+                Path::new("saves"), None, fullscreen, false);
+            let trial = engine_arguments(Path::new("game"), Path::new("state/director.ini"),
+                Path::new("saves"), None, fullscreen, true);
+            assert!(!normal.iter().any(|arg| arg.to_string_lossy().starts_with("--gfx-mode=")));
+            assert!(!normal.contains(&OsString::from("--no-filtering")));
+            assert!(trial.contains(&OsString::from("--gfx-mode=opengl")));
+            assert!(trial.contains(&OsString::from("--no-filtering")));
+            assert_eq!(trial.last().unwrap(), &OsString::from("director:jewels1"));
+            let remaining: Vec<_> = trial.into_iter().filter(|arg| arg != &OsString::from("--gfx-mode=opengl") && arg != &OsString::from("--no-filtering")).collect();
+            assert_eq!(remaining, normal);
         }
     }
 
