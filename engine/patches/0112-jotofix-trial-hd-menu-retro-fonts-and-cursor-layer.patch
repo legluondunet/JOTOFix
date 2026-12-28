@@ -1,0 +1,368 @@
+diff --git a/graphics/joto-menu-hd-overlay.h b/graphics/joto-menu-hd-overlay.h
+index 5bc48d5..09f22f7 100644
+--- a/graphics/joto-menu-hd-overlay.h
++++ b/graphics/joto-menu-hd-overlay.h
+@@ -4,11 +4,16 @@
+ 
+ #include "common/algorithm.h"
+ #include "common/array.h"
++#include "common/archive.h"
++#include "common/compression/unzip.h"
++#include "common/macresman.h"
++#include "common/stream.h"
+ #include "common/debug.h"
+ #include "common/system.h"
+ #include "graphics/font.h"
+ #include "graphics/managed_surface.h"
+ #include "graphics/joto-ui-font.h"
++#include "graphics/joto-menu-style.h"
+ #include "graphics/joto-menu-hd-math.h"
+ 
+ namespace Joto {
+@@ -22,6 +27,9 @@ class MenuHDOverlay {
+ 	int _logicalW = 0, _logicalH = 0;
+ 	int _screenId = -1;
+ 	bool _painting = false, _refresh = true;
++	bool _cursorAboveBefore = false;
++	MenuStyle _style = Macintosh;
++	bool _hostFont = false;
+ 	int _labels = 0, _fallbacks = 0;
+ 	int _reportedLabels = -1, _reportedFallbacks = -1;
+ 	struct CachedFont { int size; Graphics::Font *font; };
+@@ -32,18 +40,104 @@ class MenuHDOverlay {
+ 		return owner;
+ 	}
+ 
++	void clearFonts() {
++		for (const CachedFont &entry : _fonts)
++			delete entry.font;
++		_fonts.clear();
++	}
++
++#ifdef USE_FREETYPE2
++	// ScummVM already ships a scalable Chicago face alongside its bitmap
++	// strike in classicmacfonts.dat. Read the sfnt resource directly rather
++	// than scaling the NFNT. FreeType synthesizes its Unicode character map.
++	static Graphics::Font *loadChicagoOutline(int size) {
++		Common::Archive *archive = Common::makeZipArchive("classicmacfonts.dat");
++		if (!archive)
++			return nullptr;
++		Common::SeekableReadStream *member = archive->createReadStreamForMember(
++				Common::Path("Chicago.bin", Common::Path::kNoSeparator));
++		Graphics::Font *font = nullptr;
++		if (member) {
++			Common::MacResManager resources;
++			if (resources.loadFromMacBinary(member)) {
++				const Common::MacResIDArray ids = resources.getResIDArray(MKTAG('s', 'f', 'n', 't'));
++				for (uint16 id : ids) {
++					Common::SeekableReadStream *sfnt = resources.getResource(MKTAG('s', 'f', 'n', 't'), id);
++					if (!sfnt)
++						continue;
++					font = Graphics::loadTTFFont(sfnt, DisposeAfterUse::YES, size,
++							Graphics::kTTFSizeModeCell, 0, 0, Graphics::kTTFRenderModeLightOutline);
++					if (font)
++						break;
++					delete sfnt; // loadTTFFont takes ownership only on success
++				}
++			} else {
++				delete member;
++			}
++		}
++		delete archive;
++		return font;
++	}
++
++	static bool hasFrenchGlyphs(const Graphics::Font *font) {
++		return font && !font->getBoundingBox('A').isEmpty() &&
++			!font->getBoundingBox(0x00e9).isEmpty() &&
++			!font->getBoundingBox(0x00e0).isEmpty() &&
++			!font->getBoundingBox(0x00e7).isEmpty();
++	}
++
++	static Graphics::Font *archiveOutline(const char *face, int size) {
++		return Graphics::loadTTFFontFromArchive(face, size, Graphics::kTTFSizeModeCell,
++				0, 0, Graphics::kTTFRenderModeLightOutline);
++	}
++#endif
++
+ 	const Graphics::Font *fontAt(int size) {
+ #ifdef USE_FREETYPE2
+ 		for (const CachedFont &entry : _fonts)
+ 			if (entry.size == size)
+ 				return entry.font;
+-		Graphics::Font *font = loadSystemFont(systemFontPath(), size);
+-#ifdef WIN32
+-		if (!font) {
+-			Common::String face;
+-			font = loadSystemFont(systemFontStream(face), size);
++
++		Graphics::Font *font = nullptr;
++		const char *face = "host";
++		bool fallback = false;
++		if (!_hostFont) {
++			if (_style == Macintosh) {
++				face = "Chicago (sfnt)";
++				font = loadChicagoOutline(size);
++			} else {
++				// Reuse the existing Windows-style faces from ScummVM.
++				face = _style == Windows31 ? "system.ttf" : "ms_sans_serif.ttf";
++				font = archiveOutline(face, size);
++			}
++			if (!hasFrenchGlyphs(font)) {
++				delete font;
++				// An authentic scalable face may not be available on every
++				// installation. Use an existing smooth archive substitute.
++				face = _style == Macintosh ? "LiberationSans-Bold.ttf" : "LiberationSans-Regular.ttf";
++				font = archiveOutline(face, size);
++				fallback = true;
++			}
+ 		}
++		if (!hasFrenchGlyphs(font)) {
++			delete font;
++			face = "host";
++			font = loadSystemFont(systemFontPath(), size);
++#ifdef WIN32
++			if (!font) {
++				Common::String hostFace;
++				font = loadSystemFont(systemFontStream(hostFace), size);
++			}
+ #endif
++			fallback = !_hostFont;
++		}
++		if (!hasFrenchGlyphs(font)) {
++			delete font;
++			font = nullptr;
++			face = "classic fallback";
++		}
++		debug("JOTOFix HD menu font: style=%s face=%s size=%d fallback=%d",
++				menuStyleKey(_style), face, size, fallback || !font);
+ 		_fonts.push_back(CachedFont{size, font});
+ 		return font;
+ #else
+@@ -86,8 +180,7 @@ class MenuHDOverlay {
+ public:
+ 	~MenuHDOverlay() {
+ 		release();
+-		for (const CachedFont &entry : _fonts)
+-			delete entry.font;
++		clearFonts();
+ 		_frame.free();
+ 	}
+ 
+@@ -103,9 +196,13 @@ public:
+ 		_refresh = true;
+ 		if (active() == this) {
+ 			active() = nullptr;
+-			if (g_system && g_system->isOverlayVisible()) {
+-				g_system->clearOverlay();
+-				g_system->hideOverlay();
++			if (g_system) {
++				if (g_system->hasFeature(OSystem::kFeatureOverlayCursorAbove))
++					g_system->setFeatureState(OSystem::kFeatureOverlayCursorAbove, _cursorAboveBefore);
++				if (g_system->isOverlayVisible()) {
++					g_system->clearOverlay();
++					g_system->hideOverlay();
++				}
+ 				debug("JOTOFix HD menu: layer released");
+ 			}
+ 		}
+@@ -118,7 +215,14 @@ public:
+ 			(_refresh && (!g_system->isOverlayVisible() || ownsOverlay()));
+ 	}
+ 
+-	bool begin(int logicalW, int logicalH) {
++	bool begin(int logicalW, int logicalH, MenuStyle style, bool hostFont) {
++		if (_style != style || _hostFont != hostFont) {
++			release();
++			clearFonts();
++			_style = style;
++			_hostFont = hostFont;
++			_reportedLabels = _reportedFallbacks = -1;
++		}
+ 		_painting = false;
+ 		_screenId = g_system->getScreenChangeID();
+ 		_refresh = false;
+@@ -127,6 +231,7 @@ public:
+ 			return false;
+ 		}
+ 		if (!g_system->hasFeature(OSystem::kFeatureOverlaySupportsAlpha) ||
++				!g_system->hasFeature(OSystem::kFeatureOverlayCursorAbove) ||
+ 				logicalW != g_system->getWidth() || logicalH != g_system->getHeight()) {
+ 			release();
+ 			_refresh = false;
+@@ -224,7 +329,13 @@ public:
+ 				const Graphics::Font *candidate = fontAt(size);
+ 				if (!candidate)
+ 					break;
+-				if (candidate->getStringWidth(visual) > available)
++				bool supported = true;
++				for (uint32 ch : visual)
++					if (ch != ' ' && candidate->getBoundingBox(ch).isEmpty()) {
++						supported = false;
++						break;
++					}
++				if (!supported || candidate->getStringWidth(visual) > available)
+ 					continue;
+ 				const Common::Rect bounds = candidate->getBoundingBox(visual, dx, dy, available);
+ 				if (bounds.left >= 0 && bounds.top >= 0 && bounds.right + sx <= dst.width() &&
+@@ -283,6 +394,8 @@ public:
+ 			return;
+ 		}
+ 		if (!ownsOverlay()) {
++			_cursorAboveBefore = g_system->getFeatureState(OSystem::kFeatureOverlayCursorAbove);
++			g_system->setFeatureState(OSystem::kFeatureOverlayCursorAbove, true);
+ 			g_system->showOverlay(false); // keep logical game mouse coordinates
+ 			active() = this;
+ 		}
+diff --git a/graphics/macgui/macmenu.cpp b/graphics/macgui/macmenu.cpp
+index 2d68fc5..bdf38ec 100644
+--- a/graphics/macgui/macmenu.cpp
++++ b/graphics/macgui/macmenu.cpp
+@@ -1246,8 +1246,12 @@ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
+ 		const char *flag = std::getenv("JOTOFIX_HD_MENU");
+ 		return flag && flag[0] == '1' && flag[1] == 0;
+ 	}();
+-	const bool hdWanted = hdTrial &&
+-			_jotoMenuStyleConfigured && jotoRetroMenu() && _align == kTextAlignLeft;
++	static const bool hdHostFont = []() {
++		const char *flag = std::getenv("JOTOFIX_HD_MENU_FONTS");
++		return flag && Common::String(flag) == "host";
++	}();
++	const bool hdWanted = hdTrial && _jotoMenuStyleConfigured &&
++			!_wm->_pixelformat.isCLUT8() && _align == kTextAlignLeft;
+ 	if (hdWanted) {
+ 		if (!_hdMenu)
+ 			_hdMenu = new Joto::MenuHDOverlay();
+@@ -1268,7 +1272,7 @@ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
+ 		releaseHDMenu();
+ 	} else {
+ 		if (hdWanted)
+-			_hdMenu->begin(_composeSurface->w, _composeSurface->h);
++			_hdMenu->begin(_composeSurface->w, _composeSurface->h, _jotoMenuStyle, hdHostFont);
+ 		_composeSurface->clear(_wm->_colorGreen);
+ 
+ 		const bool retro = jotoRetroMenu();
+@@ -1315,9 +1319,13 @@ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
+ 				if (retro) {
+ 					hbox.top = r.top;
+ 					hbox.bottom = r.bottom - 1;
++					if (_hdMenu && _hdMenu->painting())
++						_hdMenu->occlude(hbox);
+ 					_composeSurface->fillRect(hbox, jotoMenuColor(palette.active));
+ 					color = jotoMenuColor(palette.selectedText);
+ 				} else {
++					if (_hdMenu && _hdMenu->painting())
++						_hdMenu->occlude(hbox);
+ 					_composeSurface->fillRect(hbox, _wm->_colorBlack);
+ 					color = _wm->_colorWhite;
+ 				}
+@@ -1338,13 +1346,16 @@ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
+ 				_tempSurface.clear(_wm->_colorGreen);
+ 			}
+ 
++			Common::Rect hdClip(it->bbox);
++			hdClip.clip(_bbox);
++			const uint32 hdColor = (s == _composeSurface || !_hdMenu || !_hdMenu->painting()) ? color : jotoMenuColor(0x808080);
+ 			if (it->unicode) {
+ 				int accOff = _align == kTextAlignRight ? it->bbox.width() - _font->getStringWidth(it->unicodeText) : 0;
+ 				Common::UnicodeBiDiText utxt(it->unicodeText);
+ 
+-				if (_hdMenu && _hdMenu->painting() && s == _composeSurface)
+-					_hdMenu->label(*s, _font, utxt.visual, utxt.visual, tx, ty,
+-							it->bbox.width(), it->bbox, color, _wm->_colorGreen);
++				if (_hdMenu && _hdMenu->painting())
++					_hdMenu->label(*_composeSurface, _font, utxt.visual, utxt.visual, x, y,
++							it->bbox.width(), hdClip, hdColor, _wm->_colorGreen);
+ 				_font->drawString(s, utxt.visual, tx, ty, it->bbox.width(), color, _align, 0, true);
+ 				if (!_jotoMenuStyleConfigured)
+ 					underlineAccelerator(s, _font, utxt, tx + accOff, ty, it->shortcutPos, color);
+@@ -1362,9 +1373,9 @@ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
+ 					font = getMenuFont(it->style);
+ 				}
+ 
+-				if (_hdMenu && _hdMenu->painting() && s == _composeSurface)
+-					_hdMenu->label(*s, font, text, text.decode(getMenuEncoding()), tx, ty,
+-							it->bbox.width(), it->bbox, color, _wm->_colorGreen);
++				if (_hdMenu && _hdMenu->painting() && it->text != "\xf0")
++					_hdMenu->label(*_composeSurface, font, text, text.decode(getMenuEncoding()), x, y,
++							it->bbox.width(), hdClip, hdColor, _wm->_colorGreen);
+ 				font->drawString(s, text, tx, ty, it->bbox.width(), color, Graphics::kTextAlignLeft, 0, true);
+ 			}
+ 
+@@ -1411,9 +1422,14 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
+ 		return;
+ 
+ 	if (_hdMenu) {
+-		if (_hdMenu->painting())
+-			_hdMenu->occlude(*r);
+-		else if (_hdMenu->ownsOverlay())
++		if (_hdMenu->painting()) {
++			Common::Rect hdPopup(*r);
++			if (!jotoRetroMenu()) {
++				hdPopup.right += 2;
++				hdPopup.bottom += 2;
++			}
++			_hdMenu->occlude(hdPopup);
++		} else if (_hdMenu->ownsOverlay())
+ 			_contentIsDirty = true; // scroll timer: regenerate in the menu's main loop
+ 	}
+ 
+@@ -1505,6 +1521,8 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
+ 				trect.top = MAX<int>(y, r->top + 2);
+ 				trect.bottom = MIN<int>(y + _menuDropdownItemHeight, r->bottom - 2);
+ 			}
++			if (_hdMenu && _hdMenu->painting())
++				_hdMenu->occlude(trect);
+ 			_composeSurface->fillRect(trect, retro ? jotoMenuColor(palette.selected) : _wm->_colorBlack);
+ 
+ 			if (_selectedItem != i) {
+@@ -1534,12 +1552,15 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
+ 				_tempSurface.clear(_wm->_colorGreen);
+ 			}
+ 
++			Common::Rect hdClip(r->left, y, r->right, y + _menuDropdownItemHeight);
++			hdClip.clip(*r);
++			const uint32 hdColor = (s == _composeSurface || !_hdMenu || !_hdMenu->painting()) ? color : jotoMenuColor(0x808080);
+ 			if (menu->items[i]->unicode) {
+ 				Common::UnicodeBiDiText utxt(unicodeText);
+-				if (_hdMenu && _hdMenu->painting() && s == _composeSurface &&
++				if (_hdMenu && _hdMenu->painting() &&
+ 						(!showShortcut || shortcutPos == -1))
+-					_hdMenu->label(*s, _font, utxt.visual, utxt.visual, tx, ty,
+-							r->width(), *r, color, _wm->_colorGreen, embossed,
++					_hdMenu->label(*_composeSurface, _font, utxt.visual, utxt.visual, x, y,
++							r->width(), hdClip, hdColor, _wm->_colorGreen, embossed,
+ 							jotoMenuColor(palette.light));
+ 				if (embossed)
+ 					_font->drawString(s, utxt.visual, tx + 1, ty + 1, r->width(), jotoMenuColor(palette.light), _align, 0, true);
+@@ -1548,9 +1569,9 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
+ 					underlineAccelerator(s, _font, utxt, tx + accOff, ty, shortcutPos, color);
+ 			} else {
+ 				const Font *font = getMenuFont(menu->items[i]->style);
+-				if (_hdMenu && _hdMenu->painting() && s == _composeSurface)
+-					_hdMenu->label(*s, font, text, text.decode(getMenuEncoding()), tx, ty,
+-							r->width(), *r, color, _wm->_colorGreen, embossed,
++				if (_hdMenu && _hdMenu->painting())
++					_hdMenu->label(*_composeSurface, font, text, text.decode(getMenuEncoding()), x, y,
++							r->width(), hdClip, hdColor, _wm->_colorGreen, embossed,
+ 							jotoMenuColor(palette.light));
+ 
+ 				if (embossed)
+@@ -1583,11 +1604,13 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
+ 			}
+ 
+ 			if (!acceleratorText.empty() && shortcutPos == -1) {
+-				if (_hdMenu && _hdMenu->painting() && s == _composeSurface)
+-					_hdMenu->label(*s, _font, acceleratorText,
+-							acceleratorText.decode(getMenuEncoding()), accelX, ty,
+-							r->width(), *r, color, _wm->_colorGreen, embossed,
++				if (_hdMenu && _hdMenu->painting()) {
++					const int hdAccelX = s == _composeSurface ? accelX : accelX + x;
++					_hdMenu->label(*_composeSurface, _font, acceleratorText,
++							acceleratorText.decode(getMenuEncoding()), hdAccelX, y,
++							r->width(), hdClip, hdColor, _wm->_colorGreen, embossed,
+ 							jotoMenuColor(palette.light));
++				}
+ 				if (embossed)
+ 					_font->drawString(s, acceleratorText, accelX + 1, ty + 1, r->width(), jotoMenuColor(palette.light));
+ 				_font->drawString(s, acceleratorText, accelX, ty, r->width(), color);
