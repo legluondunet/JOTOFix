@@ -1,0 +1,222 @@
+diff --git a/engines/director/channel.cpp b/engines/director/channel.cpp
+index acf04ba..600425a 100644
+--- a/engines/director/channel.cpp
++++ b/engines/director/channel.cpp
+@@ -19,6 +19,7 @@
+  *
+  */
+ 
++#include "director/cursor-cadence-probe.h"
+ #include "director/director.h"
+ #include "director/movie.h"
+ #include "director/score.h"
+@@ -694,6 +695,9 @@ void Channel::setPosition(int x, int y, bool force) {
+ 		newPos.x = MIN(constraintBbox.right, MAX(constraintBbox.left, newPos.x));
+ 		newPos.y = MIN(constraintBbox.bottom, MAX(constraintBbox.top, newPos.y));
+ 	}
++	static CursorCadenceStats positionStats;
++	CursorCadenceScope positionProbe(positionStats, "sprite.position.changed",
++		cursorCadenceProbeEnabled() && _sprite->getPosition() != newPos);
+ 	_sprite->setPosition(newPos.x, newPos.y);
+ 	// Update the dimensons on the widget
+ 	if (_widget) {
+diff --git a/engines/director/cursor-cadence-probe.h b/engines/director/cursor-cadence-probe.h
+new file mode 100644
+index 0000000..b38760d
+--- /dev/null
++++ b/engines/director/cursor-cadence-probe.h
+@@ -0,0 +1,84 @@
++/* ScummVM - Graphic Adventure Engine
++ *
++ * ScummVM is the legal property of its developers, whose names
++ * are too numerous to list here. Please refer to the COPYRIGHT
++ * file distributed with this source distribution.
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation, either version 3 of the License, or
++ * (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
++ *
++ */
++
++// Temporary JOTOFix diagnostic; no scheduling or rendering policy changes.
++#ifndef DIRECTOR_CURSOR_CADENCE_PROBE_H
++#define DIRECTOR_CURSOR_CADENCE_PROBE_H
++
++#ifndef FORBIDDEN_SYMBOL_EXCEPTION_getenv
++#define FORBIDDEN_SYMBOL_EXCEPTION_getenv
++#endif
++#include <cstdlib>
++#include "common/system.h"
++#include "common/textconsole.h"
++
++namespace Director {
++
++inline bool cursorCadenceProbeEnabled() {
++	static const bool enabled = []() {
++		const char *v = std::getenv("JOTOFIX_CURSOR_PROBE");
++		return v && v[0] == '1' && v[1] == '\0';
++	}();
++	return enabled;
++}
++
++struct CursorCadenceStats {
++	uint32 first = 0, calls = 0, total = 0, peak = 0, reports = 0;
++};
++
++// Inclusive wall-clock times; nested sites must not be added together.
++// Each site emits at most one sample per two seconds, with a bounded lifetime.
++class CursorCadenceScope {
++public:
++	CursorCadenceScope(CursorCadenceStats &stats, const char *site, bool eligible = true)
++		: _stats(stats), _site(site), _active(eligible && cursorCadenceProbeEnabled() && stats.reports < 90),
++		  _start(_active ? g_system->getMillis() : 0) {}
++
++	~CursorCadenceScope() {
++		if (!_active)
++			return;
++		const uint32 end = g_system->getMillis();
++		const uint32 duration = end - _start;
++		if (!_stats.calls)
++			_stats.first = _start;
++		++_stats.calls;
++		_stats.total += duration;
++		if (_stats.peak < duration)
++			_stats.peak = duration;
++		const uint32 span = end - _stats.first;
++		if (span < 2000 || _stats.reports >= 90)
++			return;
++		warning("Director cursor timing: site=%s end_ms=%u span_ms=%u calls=%u total_ms=%u peak_ms=%u",
++			_site, (unsigned)end, (unsigned)span, (unsigned)_stats.calls,
++			(unsigned)_stats.total, (unsigned)_stats.peak);
++		++_stats.reports;
++		_stats.calls = _stats.total = _stats.peak = 0;
++	}
++
++private:
++	CursorCadenceStats &_stats;
++	const char *_site;
++	bool _active;
++	uint32 _start;
++};
++
++} // namespace Director
++#endif
+diff --git a/engines/director/cursor.cpp b/engines/director/cursor.cpp
+index 5d58ebb..b1542ac 100644
+--- a/engines/director/cursor.cpp
++++ b/engines/director/cursor.cpp
+@@ -18,6 +18,7 @@
+  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+  */
+ 
++#include "director/cursor-cadence-probe.h"
+ #include "graphics/macgui/macwindowmanager.h"
+ #include "image/image_decoder.h"
+ 
+@@ -73,6 +74,8 @@ void Cursor::readFromExternal(const Common::SharedPtr<Graphics::Cursor> &cursor)
+ }
+ 
+ void Cursor::readFromCast(Datum cursorCasts) {
++	static CursorCadenceStats castStats;
++	CursorCadenceScope castProbe(castStats, "cursor.cast");
+ 	if (cursorCasts.type != ARRAY || cursorCasts.u.farr->arr.size() < 1) {
+ 		// D6+: a bare cast member reference is accepted when it names a
+ 		// Cursor Asset Xtra member, e.g. `sprite.cursor = member "myCursor"`.
+@@ -115,6 +118,8 @@ void Cursor::readFromCast(Datum cursorCasts) {
+ 		}
+ 	}
+ 
++	static CursorCadenceStats buildStats;
++	CursorCadenceScope buildProbe(buildStats, "cursor.bitmap.build");
+ 	debugC(2, kDebugImages, "Cursor::readFromCast: setting cursor: %s, mask: %s", cursorId.asString().c_str(), maskId.asString().c_str());
+ 
+ 	_usePalette = false;
+diff --git a/engines/director/lingo/lingo-builtins.cpp b/engines/director/lingo/lingo-builtins.cpp
+index 0ff0fcf..dfb3df5 100644
+--- a/engines/director/lingo/lingo-builtins.cpp
++++ b/engines/director/lingo/lingo-builtins.cpp
+@@ -19,6 +19,7 @@
+  *
+  */
+ 
++#include "director/cursor-cadence-probe.h"
+ #include "common/system.h"
+ #include "common/config-manager.h"
+ #include "common/translation.h"
+@@ -3923,12 +3924,19 @@ void LB::b_updateStage(int nargs) {
+ 		return;
+ 	}
+ 
+-	score->updateWidgets(movie->_videoPlayback);
++	static CursorCadenceStats stageStats[2], widgetStats, renderStats, presentStats;
++	const bool isStage = window == g_director->getStage();
++	CursorCadenceScope stageProbe(stageStats[isStage ? 0 : 1], isStage ? "updateStage.stage" : "updateStage.window");
++	{
++		CursorCadenceScope widgetProbe(widgetStats, "updateStage.widgets");
++		score->updateWidgets(movie->_videoPlayback);
++	}
+ 	if (window->_puppetTransition) {
+ 		window->playTransition(score->getCurrentFrameNum(), kRenderModeNormal, window->_puppetTransition->duration, window->_puppetTransition->area, window->_puppetTransition->chunkSize, window->_puppetTransition->type, score->_currentFrame->_mainChannels.scoreCachedPaletteId);
+ 		delete window->_puppetTransition;
+ 		window->_puppetTransition = nullptr;
+ 	} else {
++		CursorCadenceScope renderProbe(renderStats, "updateStage.render");
+ 		movie->getWindow()->render();
+ 	}
+ 
+@@ -3940,7 +3948,10 @@ void LB::b_updateStage(int nargs) {
+ 		score->_cursorDirty = false;
+ 	}
+ 
+-	g_director->draw();
++	{
++		CursorCadenceScope presentProbe(presentStats, "updateStage.draw");
++		g_director->draw();
++	}
+ 
+ 	if (debugChannelSet(-1, kDebugFewFramesOnly)) {
+ 		g_director->_framesRan++;
+diff --git a/engines/director/score.cpp b/engines/director/score.cpp
+index 2b5642a..fde5b16 100644
+--- a/engines/director/score.cpp
++++ b/engines/director/score.cpp
+@@ -21,6 +21,7 @@
+ 
+ #define FORBIDDEN_SYMBOL_EXCEPTION_getenv
+ 
++#include "director/cursor-cadence-probe.h"
+ #include "common/config-manager.h"
+ #include "common/file.h"
+ #include "common/rational.h"
+@@ -357,6 +358,9 @@ void Score::step() {
+ 
+ 	if (_playState == kPlayStopped)
+ 		return;
++	static CursorCadenceStats stepStats[2];
++	const bool isStage = _window == g_director->getStage();
++	CursorCadenceScope stepProbe(stepStats[isStage ? 0 : 1], isStage ? "step.stage" : "step.window");
+ 	bool hasJump = (_nextFrame != 0) || !_window->_nextMovie.movie.empty();
+ 
+ 	if (_haveInteractivity && !hasJump) {
+@@ -367,8 +371,11 @@ void Score::step() {
+ 			// Like input events, idle is only sent when no Lingo is mid-execution.
+ 			// Otherwise a handler frozen by "go" (e.g. one called from idle itself)
+ 			// can be overtaken by a re-entrant idle before it resumes.
+-			if (!_skipIdle && !_window->frozenLingoStateCount())
++			if (!_skipIdle && !_window->frozenLingoStateCount()) {
++				static CursorCadenceStats idleStats[2];
++				CursorCadenceScope idleProbe(idleStats[isStage ? 0 : 1], isStage ? "idle.stage" : "idle.window");
+ 				_movie->processEvent(kEventIdle);
++			}
+ 
+ 			if (_version >= kFileVer600) {
+ 				if (_movie->_currentHoveredSpriteId) {
