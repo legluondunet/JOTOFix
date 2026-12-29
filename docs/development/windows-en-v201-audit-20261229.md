@@ -18,3 +18,9 @@ No original game files are distributed or executed by the installer.
 ## Validation
 
 The FR inventory is unchanged, and the native Message/detection patch replay was checked against the pinned source and the active MessagePanel patch. Rust regression tests cover unique complete inventory selection, incomplete/ambiguous records, installed-file verification, edition-specific save/config paths and detailed bounds diagnostics. Compile and runtime validation pending: Linux first, French regression plus English fresh installation; inspect both before any launch. No upstream Director submission or stable merge.
+
+## Third CD follow-up: physical versus declared extent bounds
+
+The tester reported a primary ISO9660 volume (Apple Computer, Inc. Type:0001, no Joliet or Rock Ridge), block size 2048, 301527 declared sectors (617527296 bytes) in a 649132032-byte image (316959 sectors). Build 160 pinpointed VIDEO/ORACLE/ORACLE.MOV at LBA 316798, length 286, exclusive end 648802590. This is outside the declared volume but fully within the actual image. The report does not by itself establish the validity of the file contents or exact hybrid format.
+
+Generic reader trial: accept ordinary file records whose complete byte range is present in the image; emit a path-specific warning for records extending beyond the declared volume. Keep directory records and volume descriptors subject to the existing declared-volume checks, physical bounds mandatory for every extent, all record/path/cycle/alias checks unchanged, and require a complete supported retail inventory for installation. No game-specific path, language or ISO filename exception. New synthetic tests verify reading a trailing extent at its original offset, crossing the declared boundary, exact physical EOF versus truncation, and rejection of an out-of-volume directory. Neither the third CD's retail edition nor actual game behavior is validated yet.

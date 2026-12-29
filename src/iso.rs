@@ -100,11 +100,22 @@ struct Scanner<'a, R> {
 impl<R: Read + Seek> Scanner<'_, R> {
     fn check_extent(&self, rec: Record, path: &str) -> io::Result<u64> {
         let start = u64::from(rec.extent) * BLOCK;
-        if start > self.volume_size || u64::from(rec.size) > self.volume_size - start {
+        let end = start + u64::from(rec.size);
+        // Hybrid / legacy discs can have regular file data beyond the
+        // declared ISO volume, but no read may exceed the physical image.
+        // Keep directory metadata within its declared volume.
+        let error = if end > self.image_size {
+            Some("ISO9660 extent outside image")
+        } else if rec.directory && end > self.volume_size {
+            Some("ISO9660 directory extent outside volume")
+        } else {
+            None
+        };
+        if let Some(message) = error {
             return Err(invalid(&format!(
-                "ISO9660 extent outside volume: path={:?}, tree={:?}, LBA={}, size={} bytes, end={} bytes, declared volume={} bytes, image={} bytes",
+                "{message}: path={:?}, tree={:?}, LBA={}, size={} bytes, end={} bytes, declared volume={} bytes, image={} bytes",
                 if path.is_empty() { "/" } else { path }, self.encoding, rec.extent,
-                rec.size, start + u64::from(rec.size), self.volume_size, self.image_size)));
+                rec.size, end, self.volume_size, self.image_size)));
         }
         Ok(start)
     }
@@ -158,6 +169,11 @@ impl<R: Read + Seek> Scanner<'_, R> {
             if child.directory {
                 self.walk(child, &path, depth + 1)?;
             } else {
+                let end = offset + u64::from(child.size);
+                if end > self.volume_size {
+                    eprintln!("JOTOFix: ISO9660 warning: file outside declared volume but inside image: path={path:?}, tree={:?}, LBA={}, size={} bytes, end={end} bytes, declared volume={} bytes, image={} bytes",
+                        self.encoding, child.extent, child.size, self.volume_size, self.image_size);
+                }
                 self.files.push(Entry { path, size: child.size, offset });
             }
         }
@@ -320,20 +336,65 @@ mod tests {
     }
 
     #[test]
-    fn out_of_volume_extent_reports_path_and_both_limits() {
+    fn file_extent_beyond_declared_volume_is_readable_within_image() {
         let mut iso = image();
         let rec = make_record(b"MOVIE1.CMV;1", 25, 100, false);
         iso[22*2048..22*2048+rec.len()].copy_from_slice(&rec);
-        // Even physical trailing bytes must not silently expand the declared volume.
         iso.resize(28*2048, 0);
+        // Synthetic payload verifies that the inventory retains its real offset,
+        // rather than clipping or relocating the extent to the declared volume.
+        iso[25*2048..25*2048+100].fill(42);
+        let mut reader = Cursor::new(iso);
+        let files = inspect(&mut reader).unwrap();
+        let entry = files.iter().find(|f| f.path == "VIDEO/MOVIE1.CMV").unwrap();
+        assert_eq!(entry.offset, 25*2048);
+        assert_eq!(entry.size, 100);
+        reader.seek(SeekFrom::Start(entry.offset)).unwrap();
+        let mut payload = [0; 100];
+        reader.read_exact(&mut payload).unwrap();
+        assert_eq!(payload, [42; 100]);
+    }
+
+    #[test]
+    fn physically_truncated_extent_is_rejected_with_both_limits() {
+        let mut iso = image();
+        let rec = make_record(b"MOVIE1.CMV;1", 25, 100, false);
+        iso[22*2048..22*2048+rec.len()].copy_from_slice(&rec);
+        // The entire declared volume is present, but part of the referenced file is missing.
+        iso.resize(25*2048+99, 0);
         let msg = inspect(&mut Cursor::new(&iso)).unwrap_err().to_string();
+        assert!(msg.contains("extent outside image"));
         assert!(msg.contains("VIDEO/MOVIE1.CMV"));
         assert!(msg.contains("LBA=25"));
         assert!(msg.contains("declared volume=49152 bytes"));
-        assert!(msg.contains("image=57344 bytes"));
-        iso.truncate(24*2048);
+        assert!(msg.contains("image=51299 bytes"));
+        iso.resize(25*2048+100, 0);
+        assert!(inspect(&mut Cursor::new(iso)).is_ok());
+    }
+
+    #[test]
+    fn out_of_volume_directory_is_still_rejected() {
+        let mut iso = image();
+        let rec = make_record(b"EXTRA", 25, 2048, true);
+        let old_len = usize::from(iso[22*2048]);
+        iso[22*2048..22*2048+old_len].fill(0);
+        iso[22*2048..22*2048+rec.len()].copy_from_slice(&rec);
+        iso.resize(28*2048, 0);
         let msg = inspect(&mut Cursor::new(iso)).unwrap_err().to_string();
-        assert!(msg.contains("image=49152 bytes"));
+        assert!(msg.contains("directory extent outside volume"));
+        assert!(msg.contains("VIDEO/EXTRA"));
+    }
+
+    #[test]
+    fn file_crossing_declared_boundary_is_retained() {
+        let mut iso = image();
+        let rec = make_record(b"MOVIE1.CMV;1", 23, 2049, false);
+        iso[22*2048..22*2048+rec.len()].copy_from_slice(&rec);
+        iso.resize(25*2048, 0);
+        let files = inspect(&mut Cursor::new(iso)).unwrap();
+        let entry = files.iter().find(|f| f.path == "VIDEO/MOVIE1.CMV").unwrap();
+        assert_eq!(entry.offset, 23*2048);
+        assert_eq!(entry.size, 2049);
     }
 
     #[test]
