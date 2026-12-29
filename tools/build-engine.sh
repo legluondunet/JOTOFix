@@ -1038,7 +1038,8 @@ for patch_name in \
     0106-backends-select-last-used-sdl3-controller.patch \
     0108-jotofix-rasterize-overlay-text-at-output-resolution.patch \
     0115-director-backport-narrow-matte-scan.patch \
-    0116-director-backport-builtin-script-errors.patch; do
+    0116-director-backport-builtin-script-errors.patch \
+    0117-director-backport-preloadcast.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply
@@ -1056,6 +1057,7 @@ python3 "$root/tools/test-sdl3-last-used-controller.py" "$source_dir"
 python3 "$root/tools/test-overlay-text.py" "$source_dir"
 python3 "$root/tools/test-narrow-matte-scan.py" "$source_dir"
 python3 "$root/tools/test-builtin-script-errors.py" "$source_dir"
+python3 "$root/tools/test-preloadcast.py" "$source_dir"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-3}"
