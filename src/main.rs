@@ -57,7 +57,11 @@ fn inspect_iso(path: &Path) -> io::Result<u8> {
     println!("JEWELS.EXE: {}\nNAVLOAD.DXR: {}\nMOVIEIDX.DLL: {}\nCATPLAYR.DLL: {}",
         found(jewels), found(navload), found(movieidx), found(catplayr));
     let candidate = jewels && navload && movieidx && catplayr && cmv > 0;
-    println!("Jewels Windows CD candidate: {}\nEdition: unverified", if candidate { "yes" } else { "no" });
+    println!("Jewels Windows CD candidate: {}", if candidate { "yes" } else { "no" });
+    match install::identify(&files) {
+        Ok(edition) => println!("Edition: {} (path and size inventory only)", edition.id()),
+        Err(_) => println!("Edition: unverified"),
+    }
     Ok(if candidate { 0 } else { 2 })
 }
 

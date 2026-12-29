@@ -109,6 +109,14 @@ fn direct_start_config(input: &str) -> String {
     output
 }
 
+fn edition_paths(root: &Path, edition: install::Edition) -> (PathBuf, PathBuf) {
+    match edition {
+        install::Edition::FrV200 => (root.join("saves"), root.join("state").join("director.ini")),
+        install::Edition::EnV201 => (root.join("saves-en-v201"),
+            root.join("state").join("en-v201").join("director.ini")),
+    }
+}
+
 pub fn launch() -> io::Result<u8> {
     let root = root()?;
     #[cfg(all(feature = "integrated", any(target_os = "linux", target_os = "windows")))]
@@ -120,15 +128,18 @@ pub fn launch() -> io::Result<u8> {
             "JOTOFixEngine missing. Extract the full Build JOTOFix development artifact beside JOTOFix."));
     }
     let game = root.join("game");
-    install::verify(&game)?;
-    let saves = root.join("saves");
+    let edition = install::verify(&game)?;
+    let (saves, config) = edition_paths(&root, edition);
     prepare_directory(&saves)?;
     prepare_directory(&root.join("state"))?;
+    if edition == install::Edition::EnV201 {
+        prepare_directory(&root.join("state").join("en-v201"))?;
+    }
+    println!("save_path={}", saves.display());
     if let Err(error) = crate::oracle_icon::prepare(&game, &root.join("state")) {
         eprintln!("JOTOFix: {error}; continuing without the Oracle icon");
     }
-    let config = root.join("state").join("director.ini");
-    if !config.exists() {
+    if edition == install::Edition::FrV200 && !config.exists() {
         // Migrate old engine settings, without changing the existing JOTOFix.ini.
         let old = fs::read_to_string(root.join("JOTOFix.ini"))?;
         let mut engine_ini = String::new();
@@ -267,5 +278,20 @@ mod tests {
     #[test]
     fn path_option_is_single_argument() {
         assert_eq!(option("--path=", Path::new("a b/game")), OsString::from("--path=a b/game"));
+    }
+}
+
+#[cfg(test)]
+mod edition_tests {
+    use super::*;
+    #[test]
+    fn edition_save_and_config_paths_are_isolated() {
+        let root = Path::new("root");
+        let fr = edition_paths(root, install::Edition::FrV200);
+        let en = edition_paths(root, install::Edition::EnV201);
+        assert_eq!(fr.0, root.join("saves"));
+        assert_eq!(fr.1, root.join("state").join("director.ini"));
+        assert!(!en.0.starts_with(&fr.0));
+        assert_ne!(en.1, fr.1);
     }
 }

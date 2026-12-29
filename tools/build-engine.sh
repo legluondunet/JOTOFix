@@ -1039,7 +1039,8 @@ for patch_name in \
     0108-jotofix-rasterize-overlay-text-at-output-resolution.patch \
     0115-director-backport-narrow-matte-scan.patch \
     0116-director-backport-builtin-script-errors.patch \
-    0117-director-backport-preloadcast.patch; do
+    0117-director-backport-preloadcast.patch \
+    0118-jotofix-support-english-v201.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply

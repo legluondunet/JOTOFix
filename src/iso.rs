@@ -89,6 +89,7 @@ fn file_name(raw: &[u8], encoding: Encoding) -> io::Result<String> {
 struct Scanner<'a, R> {
     reader: &'a mut R,
     volume_size: u64,
+    image_size: u64,
     directories: HashSet<(u32, u32)>,
     encoding: Encoding,
     paths: HashMap<String, Vec<Record>>,
@@ -97,10 +98,13 @@ struct Scanner<'a, R> {
 }
 
 impl<R: Read + Seek> Scanner<'_, R> {
-    fn check_extent(&self, rec: Record) -> io::Result<u64> {
+    fn check_extent(&self, rec: Record, path: &str) -> io::Result<u64> {
         let start = u64::from(rec.extent) * BLOCK;
         if start > self.volume_size || u64::from(rec.size) > self.volume_size - start {
-            return Err(invalid("ISO9660 extent outside volume"));
+            return Err(invalid(&format!(
+                "ISO9660 extent outside volume: path={:?}, tree={:?}, LBA={}, size={} bytes, end={} bytes, declared volume={} bytes, image={} bytes",
+                if path.is_empty() { "/" } else { path }, self.encoding, rec.extent,
+                rec.size, start + u64::from(rec.size), self.volume_size, self.image_size)));
         }
         Ok(start)
     }
@@ -112,7 +116,7 @@ impl<R: Read + Seek> Scanner<'_, R> {
         if !self.directories.insert((rec.extent, rec.size)) {
             return Err(invalid("Repeated or cyclic ISO9660 directory"));
         }
-        let start = self.check_extent(rec)?;
+        let start = self.check_extent(rec, parent)?;
         self.reader.seek(SeekFrom::Start(start))?;
         let mut bytes = vec![0; rec.size as usize];
         self.reader.read_exact(&mut bytes)?;
@@ -134,7 +138,7 @@ impl<R: Read + Seek> Scanner<'_, R> {
             let name = file_name(raw, self.encoding)?;
             let path = if parent.is_empty() { name } else { format!("{parent}/{name}") };
             let key = path.to_ascii_lowercase();
-            let offset = self.check_extent(child)?;
+            let offset = self.check_extent(child, &path)?;
             self.entry_count += 1;
             if self.entry_count > MAX_ENTRIES {
                 return Err(invalid("ISO directory entry limit exceeded"));
@@ -186,7 +190,7 @@ pub fn inspect<R: Read + Seek>(reader: &mut R) -> io::Result<Vec<Entry>> {
             }
             let volume_size = u64::from(both_u32(&sector[80..88])?) * BLOCK;
             if volume_size > image_size || volume_size < 17 * BLOCK {
-                return Err(invalid("ISO9660 declared volume exceeds image or is too small"));
+                return Err(invalid(&format!("ISO9660 invalid declared volume: descriptor LBA={index}, declared volume={volume_size} bytes, image={image_size} bytes")));
             }
             let len = sector[156] as usize;
             let (root, _) = record(&sector[156..156 + len])?;
@@ -206,7 +210,7 @@ pub fn inspect<R: Read + Seek>(reader: &mut R) -> io::Result<Vec<Entry>> {
         None => (primary_size, primary_root, Encoding::Primary),
     };
     let mut scanner = Scanner {
-        reader, volume_size, encoding, directories: HashSet::new(),
+        reader, volume_size, image_size, encoding, directories: HashSet::new(),
         paths: HashMap::new(), entry_count: 0, files: Vec::new(),
     };
     scanner.walk(root, "", 0)?;
@@ -313,6 +317,23 @@ mod tests {
         let mut iso = image();
         iso.truncate(23*2048);
         assert!(inspect(&mut Cursor::new(iso)).is_err());
+    }
+
+    #[test]
+    fn out_of_volume_extent_reports_path_and_both_limits() {
+        let mut iso = image();
+        let rec = make_record(b"MOVIE1.CMV;1", 25, 100, false);
+        iso[22*2048..22*2048+rec.len()].copy_from_slice(&rec);
+        // Even physical trailing bytes must not silently expand the declared volume.
+        iso.resize(28*2048, 0);
+        let msg = inspect(&mut Cursor::new(&iso)).unwrap_err().to_string();
+        assert!(msg.contains("VIDEO/MOVIE1.CMV"));
+        assert!(msg.contains("LBA=25"));
+        assert!(msg.contains("declared volume=49152 bytes"));
+        assert!(msg.contains("image=57344 bytes"));
+        iso.truncate(24*2048);
+        let msg = inspect(&mut Cursor::new(iso)).unwrap_err().to_string();
+        assert!(msg.contains("image=49152 bytes"));
     }
 
     #[test]
