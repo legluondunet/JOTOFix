@@ -1,0 +1,324 @@
+diff --git a/engines/director/cursor.cpp b/engines/director/cursor.cpp
+index c5db2e7..5d58ebb 100644
+--- a/engines/director/cursor.cpp
++++ b/engines/director/cursor.cpp
+@@ -47,19 +47,31 @@ CursorRef Cursor::getRef() {
+ 	CursorRef res;
+ 	res._cursorType = _cursorType;
+ 	res._cursorResId = _cursorResId;
++	res._externalCursor = _externalCursor;
+ 	return res;
+ }
+ 
+ bool Cursor::operator==(const Cursor &c) {
++	if (_externalCursor || c._externalCursor)
++		return _externalCursor == c._externalCursor;
+ 	return _cursorType == c._cursorType &&
+ 		(LC::eqData(c._cursorResId, _cursorResId).asInt());
+ }
+ 
+ bool Cursor::operator==(const CursorRef &c) {
++	if (_externalCursor || c._externalCursor)
++		return _externalCursor == c._externalCursor;
+ 	return _cursorType == c._cursorType &&
+ 			(LC::eqData(c._cursorResId, _cursorResId).asInt());
+ }
+ 
++void Cursor::readFromExternal(const Common::SharedPtr<Graphics::Cursor> &cursor) {
++	if (!cursor || _externalCursor == cursor)
++		return;
++	resetCursor(Graphics::kMacCursorCustom, true);
++	_externalCursor = cursor;
++}
++
+ void Cursor::readFromCast(Datum cursorCasts) {
+ 	if (cursorCasts.type != ARRAY || cursorCasts.u.farr->arr.size() < 1) {
+ 		// D6+: a bare cast member reference is accepted when it names a
+@@ -176,7 +188,7 @@ void Cursor::readFromCast(Datum cursorCasts) {
+ }
+ 
+ void Cursor::readBuiltinType(Datum resourceId) {
+-	if (resourceId.type == _cursorResId.type && resourceId.equalTo(_cursorResId))
++	if (!_externalCursor && resourceId.type == _cursorResId.type && resourceId.equalTo(_cursorResId))
+ 		return;
+ 
+ 	if (resourceId.type != INT) {
+@@ -211,7 +223,7 @@ void Cursor::readBuiltinType(Datum resourceId) {
+ }
+ 
+ void Cursor::readFromResource(Datum resourceId) {
+-	if (resourceId.type == _cursorResId.type && resourceId.equalTo(_cursorResId))
++	if (!_externalCursor && resourceId.type == _cursorResId.type && resourceId.equalTo(_cursorResId))
+ 		return;
+ 
+ 	if (resourceId.type != INT) {
+@@ -287,6 +299,7 @@ bool Cursor::readFromArchive(Archive *archive, uint16 resourceId) {
+ 		cursorStream = archive->getResource(MKTAG('C', 'R', 'S', 'R'), resourceId);
+ 
+ 	if (cursorStream && readFromStream(*((Common::SeekableReadStream *)cursorStream), false, 0)) {
++		_externalCursor.reset();
+ 		_usePalette = true;
+ 		_keyColor = 0xff;
+ 		_cursorType = Graphics::kMacCursorCustom;
+@@ -298,6 +311,7 @@ bool Cursor::readFromArchive(Archive *archive, uint16 resourceId) {
+ }
+ 
+ void Cursor::resetCursor(Graphics::MacCursorType type, bool shouldClear, Datum resId) {
++	_externalCursor.reset();
+ 	if (shouldClear)
+ 		clear();
+ 
+@@ -317,11 +331,15 @@ CursorRef::CursorRef() {
+ }
+ 
+ bool CursorRef::operator==(const Cursor &c) {
++	if (_externalCursor || c._externalCursor)
++		return _externalCursor == c._externalCursor;
+ 	return _cursorType == c._cursorType &&
+ 		(LC::eqData(c._cursorResId, _cursorResId).asInt());
+ }
+ 
+ bool CursorRef::operator==(const CursorRef &c) {
++	if (_externalCursor || c._externalCursor)
++		return _externalCursor == c._externalCursor;
+ 	return _cursorType == c._cursorType &&
+ 		(LC::eqData(c._cursorResId, _cursorResId).asInt());
+ }
+diff --git a/engines/director/cursor.h b/engines/director/cursor.h
+index e8b4b1f..1d05c4e 100644
+--- a/engines/director/cursor.h
++++ b/engines/director/cursor.h
+@@ -21,6 +21,7 @@
+ #ifndef DIRECTOR_CURSOR_H
+ #define DIRECTOR_CURSOR_H
+ 
++#include "common/ptr.h"
+ #include "graphics/maccursor.h"
+ 
+ #include "graphics/macgui/macwindowmanager.h"
+@@ -47,14 +48,25 @@ class Cursor : public Graphics::MacCursor {
+ 	void readFromCast(Datum casts);
+ 	void readFromResource(Datum resourceId);
+ 	void readBuiltinType(Datum resourceId);
++	void readFromExternal(const Common::SharedPtr<Graphics::Cursor> &cursor);
+ 	bool readFromArchive(Archive *archive, uint16 resourceId);
+ 
+-	bool isEmpty() {return _cursorResId.type != ARRAY && Datum(0).equalTo(_cursorResId);}
++	bool isEmpty() {return !_externalCursor && _cursorResId.type != ARRAY && Datum(0).equalTo(_cursorResId);}
+ 	bool operator==(const Cursor &c);
+ 	bool operator==(const CursorRef &c);
+ 
+-	byte getKeyColor() const override { return _keyColor; }
+-	const byte *getPalette() const override { return _usePalette ? _palette : nullptr; }
++	// Keep the complete native cursor (dimensions, hotspot, palette and mask),
++	// rather than converting it to the 16x16 Mac cursor storage.
++	uint16 getWidth() const override { return _externalCursor ? _externalCursor->getWidth() : Graphics::MacCursor::getWidth(); }
++	uint16 getHeight() const override { return _externalCursor ? _externalCursor->getHeight() : Graphics::MacCursor::getHeight(); }
++	uint16 getHotspotX() const override { return _externalCursor ? _externalCursor->getHotspotX() : Graphics::MacCursor::getHotspotX(); }
++	uint16 getHotspotY() const override { return _externalCursor ? _externalCursor->getHotspotY() : Graphics::MacCursor::getHotspotY(); }
++	byte getKeyColor() const override { return _externalCursor ? _externalCursor->getKeyColor() : _keyColor; }
++	const byte *getSurface() const override { return _externalCursor ? _externalCursor->getSurface() : Graphics::MacCursor::getSurface(); }
++	const byte *getMask() const override { return _externalCursor ? _externalCursor->getMask() : nullptr; }
++	const byte *getPalette() const override { return _externalCursor ? _externalCursor->getPalette() : (_usePalette ? _palette : nullptr); }
++	byte getPaletteStartIndex() const override { return _externalCursor ? _externalCursor->getPaletteStartIndex() : Graphics::MacCursor::getPaletteStartIndex(); }
++	uint16 getPaletteCount() const override { return _externalCursor ? _externalCursor->getPaletteCount() : Graphics::MacCursor::getPaletteCount(); }
+ 
+  public:
+ 	Graphics::MacCursorType _cursorType;
+@@ -64,12 +76,14 @@ private:
+ 	void resetCursor(Graphics::MacCursorType type, bool shouldClear = false, Datum resId = Datum(0));
+ 
+ private:
++	friend struct CursorRef;
++	Common::SharedPtr<Graphics::Cursor> _externalCursor;
+ 	bool _usePalette;
+ 	byte _keyColor;
+ };
+ 
+ // CursorRef acts as a reference to a cursor.
+-// Doesn't contain a surface, palette, etc. like the cursor itself.
++// Does not copy the cursor pixels; external cursors retain their shared owner.
+ struct CursorRef {
+ 	CursorRef();
+ 	bool operator==(const Cursor &c);
+@@ -77,6 +91,7 @@ struct CursorRef {
+ 
+ 	Graphics::MacCursorType _cursorType;
+ 	Datum _cursorResId;
++	Common::SharedPtr<Graphics::Cursor> _externalCursor;
+ };
+ 
+ } // End of namespace Director
+diff --git a/engines/director/lingo/xlibs/c/cursorxobj.cpp b/engines/director/lingo/xlibs/c/cursorxobj.cpp
+index 6d39cbf..337db9b 100644
+--- a/engines/director/lingo/xlibs/c/cursorxobj.cpp
++++ b/engines/director/lingo/xlibs/c/cursorxobj.cpp
+@@ -20,8 +20,17 @@
+  */
+ 
+ #include "common/system.h"
++#include "common/debug.h"
++#include "common/hashmap.h"
++#include "common/ptr.h"
++#include "common/textconsole.h"
++#include "graphics/wincursor.h"
+ 
+ #include "director/director.h"
++#include "director/movie.h"
++#include "director/score.h"
++#include "director/util.h"
++#include "director/window.h"
+ #include "director/lingo/lingo.h"
+ #include "director/lingo/lingo-object.h"
+ #include "director/lingo/lingo-utils.h"
+@@ -44,6 +53,80 @@ XSS mSetCursor, cursorName, windowName --Sets the window cursor
+ 
+ namespace Director {
+ 
++// The Win16 XObject takes symbolic cursor names and applies them to a named
++// window. Read the original resources through the existing NE/PE loader;
++// never execute the DLL or embed edition-specific cursor images or IDs.
++static Common::Path cursorPath;
++static Common::ScopedPtr<Common::WinResources> cursorResources;
++static Common::HashMap<Common::String, Common::SharedPtr<Graphics::Cursor> > cursorCache;
++
++static const char *cursorResourceName(const Common::String &name) {
++	if (name.equalsIgnoreCase("NORMAL"))
++		return "UPCURSOR";
++	if (name.equalsIgnoreCase("HOTSPOT"))
++		return "HOTCURSOR";
++	if (name.equalsIgnoreCase("LEFT"))
++		return "LEFTCURSOR";
++	if (name.equalsIgnoreCase("RIGHT"))
++		return "RIGHTCURSOR";
++	return nullptr;
++}
++
++static Common::SharedPtr<Graphics::Cursor> getNamedCursor(const Common::String &name) {
++	const char *resource = cursorResourceName(name);
++	Common::String key;
++	if (resource)
++		key = resource;
++	else if (name.equalsIgnoreCase("SYSTEMARROW"))
++		key = "SYSTEMARROW";
++	else if (name.equalsIgnoreCase("SYSTEMWAIT"))
++		key = "SYSTEMWAIT";
++	else
++		return Common::SharedPtr<Graphics::Cursor>();
++
++	if (cursorCache.contains(key))
++		return cursorCache[key];
++
++	Graphics::Cursor *cursor = nullptr;
++	if (key == "SYSTEMARROW")
++		cursor = Graphics::makeDefaultWinCursor();
++	else if (key == "SYSTEMWAIT")
++		cursor = Graphics::makeBusyWinCursor();
++	else {
++		if (!cursorResources) {
++			// openXlib supplies the resolved DLL path. An empty path may
++			// occur for an automatically opened XObject.
++			if (cursorPath.empty())
++				cursorPath = findXLibPath("CURSOR.DLL", true, true);
++			if (!cursorPath.empty())
++				cursorResources.reset(Common::WinResources::createFromEXE(cursorPath));
++		}
++		if (!cursorResources) {
++			warning("Cursor: could not read the original DLL resources");
++			return Common::SharedPtr<Graphics::Cursor>();
++		}
++		Common::ScopedPtr<Graphics::WinCursorGroup> group(
++				Graphics::WinCursorGroup::createCursorGroup(cursorResources.get(), Common::WinResourceID(key)));
++		if (group && !group->cursors.empty()) {
++			cursor = group->cursors[0].cursor;
++			group->cursors[0].cursor = nullptr; // Ownership moves to the shared pointer.
++		}
++		if (!cursor) {
++			warning("Cursor: missing or invalid cursor resource '%s'", key.c_str());
++			return Common::SharedPtr<Graphics::Cursor>();
++		}
++	}
++
++	if (!cursor)
++		return Common::SharedPtr<Graphics::Cursor>();
++	Common::SharedPtr<Graphics::Cursor> result(cursor);
++	cursorCache[key] = result;
++	debug("Cursor: loaded %s (%ux%u, hotspot %u,%u)", key.c_str(),
++			(unsigned)cursor->getWidth(), (unsigned)cursor->getHeight(),
++			(unsigned)cursor->getHotspotX(), (unsigned)cursor->getHotspotY());
++	return result;
++}
++
+ const char *const CursorXObj::xlibName = "Cursor";
+ const XlibFileDesc CursorXObj::fileNames[] = {
+ 	{ "CURSOR",	nullptr },
+@@ -63,6 +146,9 @@ CursorXObject::CursorXObject(ObjectType ObjectType) :Object<CursorXObject>("Curs
+ 
+ void CursorXObj::open(ObjectType type, const Common::Path &path) {
+ 	if (type == kXObj) {
++		cursorPath = path;
++		cursorResources.reset();
++		cursorCache.clear();
+ 		CursorXObject::initMethods(xlibMethods);
+ 		CursorXObject *xobj = new CursorXObject(kXObj);
+ 		g_lingo->exposeXObject(xlibName, xobj);
+@@ -71,18 +157,56 @@ void CursorXObj::open(ObjectType type, const Common::Path &path) {
+ 
+ void CursorXObj::close(ObjectType type) {
+ 	if (type == kXObj) {
++		cursorResources.reset();
++		cursorCache.clear();
++		cursorPath = Common::Path();
+ 		CursorXObject::cleanupMethods();
+ 		g_lingo->_globalvars[xlibName] = Datum();
+ 	}
+ }
+ 
+ void CursorXObj::m_new(int nargs) {
+-	g_lingo->printSTUBWithArglist("CursorXObj::m_new", nargs);
+ 	g_lingo->dropStack(nargs);
+ 	g_lingo->push(g_lingo->_state->me);
+ }
+ 
+-XOBJSTUBNR(CursorXObj::m_dispose)
+-XOBJSTUBNR(CursorXObj::m_setCursor)
++void CursorXObj::m_dispose(int nargs) {
++	g_lingo->dropStack(nargs);
++}
++
++void CursorXObj::m_setCursor(int nargs) {
++	const Common::String windowName = g_lingo->pop().asString();
++	const Common::String name = g_lingo->pop().asString();
++	Window *window = nullptr;
++	if (windowName.equalsIgnoreCase("Stage")) {
++		window = g_director->getStage();
++	} else {
++		// Do not create a movie-in-a-window merely because a script
++		// attempts to set its cursor before opening it.
++		for (Window *candidate : *g_director->getWindowList()) {
++			if (candidate->getName().equalsIgnoreCase(windowName)) {
++				window = candidate;
++				break;
++			}
++		}
++	}
++
++	if (!window || !window->getCurrentMovie())
++		return;
++	Score *score = window->getCurrentMovie()->getScore();
++	if (!score)
++		return;
++	if (name.equalsIgnoreCase("HIDDEN")) {
++		score->_defaultCursor.readBuiltinType(Datum(200));
++	} else {
++		Common::SharedPtr<Graphics::Cursor> cursor = getNamedCursor(name);
++		if (!cursor)
++			return;
++		score->_defaultCursor.readFromExternal(cursor);
++	}
++	// Render through Director's normal per-window cursor path: sprite
++	// cursors, menu cursor ownership and focus rules remain authoritative.
++	score->_cursorDirty = true;
++}
+ 
+ }
