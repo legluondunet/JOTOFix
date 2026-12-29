@@ -1,0 +1,325 @@
+diff --git a/backends/graphics/opengl/opengl-graphics.cpp b/backends/graphics/opengl/opengl-graphics.cpp
+index 889664e..5d53cf2 100644
+--- a/backends/graphics/opengl/opengl-graphics.cpp
++++ b/backends/graphics/opengl/opengl-graphics.cpp
+@@ -20,6 +20,7 @@
+  */
+ 
+ 
++#include "common/jotofix-cursor-cadence-probe.h"
+ #include "backends/graphics/opengl/opengl-graphics.h"
+ #include "backends/graphics/opengl/texture.h"
+ #include "backends/graphics/opengl/pipelines/pipeline.h"
+@@ -726,6 +727,8 @@ void OpenGLGraphicsManager::renderCursor() {
+ }
+ 
+ void OpenGLGraphicsManager::updateScreen() {
++	static JotoTiming::CursorCadenceStats updateStats, redrawStats, gameDirtyStats, gameCleanStats, uploadStats, presentStats;
++	JotoTiming::CursorCadenceScope updateProbe(updateStats, "gl.update");
+ 	if ((!_gameScreen
+ #if defined(USE_OPENGL_GAME) || defined(USE_OPENGL_SHADERS)
+ 		&& !_renderer3d
+@@ -774,18 +777,26 @@ void OpenGLGraphicsManager::updateScreen() {
+ 	}
+ #endif
+ 
++	JotoTiming::CursorCadenceScope redrawProbe(redrawStats, "gl.redraw");
++	const bool gameDirty = _gameScreen && _gameScreen->isDirty();
++	JotoTiming::CursorCadenceScope gameDirtyProbe(gameDirtyStats, "gl.gameDirty", gameDirty);
++	JotoTiming::CursorCadenceScope gameCleanProbe(gameCleanStats, "gl.gameClean", !gameDirty);
++
+ 	// Update changes to textures.
+-	if (_gameScreen) {
+-		_gameScreen->updateGLTexture();
+-	}
++	{
++		JotoTiming::CursorCadenceScope uploadProbe(uploadStats, "gl.upload");
++		if (_gameScreen) {
++			_gameScreen->updateGLTexture();
++		}
+ 
+-	if (_cursorVisible && _cursor) {
+-		_cursor->updateGLTexture();
+-	}
+-	if (_cursorVisible && _cursorMask) {
+-		_cursorMask->updateGLTexture();
++		if (_cursorVisible && _cursor) {
++			_cursor->updateGLTexture();
++		}
++		if (_cursorVisible && _cursorMask) {
++			_cursorMask->updateGLTexture();
++		}
++		_overlay->updateGLTexture();
+ 	}
+-	_overlay->updateGLTexture();
+ 
+ #if !USE_FORCED_GLES
+ 	if (_libretroPipeline) {
+@@ -943,7 +954,10 @@ void OpenGLGraphicsManager::updateScreen() {
+ 
+ 	_cursorNeedsRedraw = false;
+ 	_forceRedraw = false;
+-	refreshScreen();
++	{
++		JotoTiming::CursorCadenceScope presentProbe(presentStats, "gl.present");
++		refreshScreen();
++	}
+ 
+ #if defined(USE_OPENGL_GAME) || defined(USE_OPENGL_SHADERS)
+ 	if (_renderer3d) {
+diff --git a/backends/graphics/surfacesdl/surfacesdl-graphics.cpp b/backends/graphics/surfacesdl/surfacesdl-graphics.cpp
+index f113191..8c18bbb 100644
+--- a/backends/graphics/surfacesdl/surfacesdl-graphics.cpp
++++ b/backends/graphics/surfacesdl/surfacesdl-graphics.cpp
+@@ -19,6 +19,7 @@
+  *
+  */
+ 
++#include "common/jotofix-cursor-cadence-probe.h"
+ #include "common/scummsys.h"
+ 
+ #if defined(SDL_BACKEND)
+@@ -1203,6 +1204,8 @@ void SurfaceSdlGraphicsManager::updateScreen(SDL_Rect *dirtyRectList, int actual
+ }
+ 
+ void SurfaceSdlGraphicsManager::internUpdateScreen() {
++	static JotoTiming::CursorCadenceStats updateStats, sceneStats, cursorStats, workStats, uploadStats, presentStats;
++	JotoTiming::CursorCadenceScope updateProbe(updateStats, "sdl.surface.update");
+ 	SDL_Surface *srcSurf, *origSurf;
+ 	int height, width;
+ 	int scale1;
+@@ -1324,6 +1327,8 @@ void SurfaceSdlGraphicsManager::internUpdateScreen() {
+ 	// we have to redraw the mouse, or if the cursor is alpha-blended since
+ 	// alpha-blended cursors will happily blend into themselves if the surface
+ 	// under the cursor is not reset first
++	// Classify the dirty state before the mouse can add dirty rectangles.
++	const bool sceneDirtyBeforeMouse = _numDirtyRects != 0 || _forceRedraw;
+ 	if (_cursorNeedsRedraw || _cursorFormat.aBits() > 1)
+ 		undrawMouse();
+ 
+@@ -1376,6 +1381,9 @@ void SurfaceSdlGraphicsManager::internUpdateScreen() {
+ 	bool doPresent = false;
+ #endif
+ 	if (actualDirtyRects > 0 || _cursorNeedsRedraw) {
++		JotoTiming::CursorCadenceScope workProbe(workStats, "sdl.surface.redraw");
++		JotoTiming::CursorCadenceScope sceneProbe(sceneStats, "sdl.surface.sceneDirtyBeforeMouse", sceneDirtyBeforeMouse);
++		JotoTiming::CursorCadenceScope cursorProbe(cursorStats, "sdl.surface.noSceneDirtyBeforeMouse", !sceneDirtyBeforeMouse);
+ 		SDL_Rect *r;
+ 		SDL_Rect dst;
+ 		uint32 bpp, srcPitch, dstPitch;
+@@ -1571,6 +1579,7 @@ void SurfaceSdlGraphicsManager::internUpdateScreen() {
+ 
+ 		// Finally, blit all our changes to the screen
+ 		if (!_displayDisabled) {
++			JotoTiming::CursorCadenceScope uploadProbe(uploadStats, "sdl.surface.upload");
+ 			updateScreen(_dirtyRectList, actualDirtyRects);
+ #if SDL_VERSION_ATLEAST(2, 0, 0)
+ 			doPresent = true;
+@@ -1593,6 +1602,7 @@ void SurfaceSdlGraphicsManager::internUpdateScreen() {
+ #endif
+ 
+ 	if (doPresent) {
++		JotoTiming::CursorCadenceScope presentProbe(presentStats, "sdl.surface.present");
+ 		SDL_RenderPresent(_renderer);
+ 	}
+ #else
+diff --git a/common/jotofix-cursor-cadence-probe.h b/common/jotofix-cursor-cadence-probe.h
+new file mode 100644
+index 0000000..d8ce0a9
+--- /dev/null
++++ b/common/jotofix-cursor-cadence-probe.h
+@@ -0,0 +1,84 @@
++/* ScummVM - Graphic Adventure Engine
++ *
++ * ScummVM is the legal property of its developers, whose names
++ * are too numerous to list here. Please refer to the COPYRIGHT
++ * file distributed with this source distribution.
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation, either version 3 of the License, or
++ * (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
++ *
++ */
++
++// Temporary JOTOFix diagnostic; no scheduling or rendering policy changes.
++#ifndef COMMON_JOTOFIX_CURSOR_CADENCE_PROBE_H
++#define COMMON_JOTOFIX_CURSOR_CADENCE_PROBE_H
++
++#ifndef FORBIDDEN_SYMBOL_EXCEPTION_getenv
++#define FORBIDDEN_SYMBOL_EXCEPTION_getenv
++#endif
++#include <cstdlib>
++#include "common/system.h"
++#include "common/textconsole.h"
++
++namespace JotoTiming {
++
++inline bool cursorCadenceProbeEnabled() {
++	static const bool enabled = []() {
++		const char *v = std::getenv("JOTOFIX_CURSOR_PROBE");
++		return v && v[0] == '1' && v[1] == '\0';
++	}();
++	return enabled;
++}
++
++struct CursorCadenceStats {
++	uint32 first = 0, calls = 0, total = 0, peak = 0, reports = 0;
++};
++
++// Inclusive wall-clock times; nested sites must not be added together.
++// Each site emits at most one sample per two seconds, with a bounded lifetime.
++class CursorCadenceScope {
++public:
++	CursorCadenceScope(CursorCadenceStats &stats, const char *site, bool eligible = true)
++		: _stats(stats), _site(site), _active(eligible && g_system && cursorCadenceProbeEnabled() && stats.reports < 90),
++		  _start(_active ? g_system->getMillis() : 0) {}
++
++	~CursorCadenceScope() {
++		if (!_active)
++			return;
++		const uint32 end = g_system->getMillis();
++		const uint32 duration = end - _start;
++		if (!_stats.calls)
++			_stats.first = _start;
++		++_stats.calls;
++		_stats.total += duration;
++		if (_stats.peak < duration)
++			_stats.peak = duration;
++		const uint32 span = end - _stats.first;
++		if (span < 2000 || _stats.reports >= 90)
++			return;
++		warning("Director cursor timing: site=%s end_ms=%u span_ms=%u calls=%u total_ms=%u peak_ms=%u",
++			_site, (unsigned)end, (unsigned)span, (unsigned)_stats.calls,
++			(unsigned)_stats.total, (unsigned)_stats.peak);
++		++_stats.reports;
++		_stats.calls = _stats.total = _stats.peak = 0;
++	}
++
++private:
++	CursorCadenceStats &_stats;
++	const char *_site;
++	bool _active;
++	uint32 _start;
++};
++
++} // namespace JotoTiming
++#endif
+diff --git a/engines/director/cursor-cadence-probe.h b/engines/director/cursor-cadence-probe.h
+index b38760d..069652e 100644
+--- a/engines/director/cursor-cadence-probe.h
++++ b/engines/director/cursor-cadence-probe.h
+@@ -19,66 +19,15 @@
+  *
+  */
+ 
+-// Temporary JOTOFix diagnostic; no scheduling or rendering policy changes.
+ #ifndef DIRECTOR_CURSOR_CADENCE_PROBE_H
+ #define DIRECTOR_CURSOR_CADENCE_PROBE_H
+ 
+-#ifndef FORBIDDEN_SYMBOL_EXCEPTION_getenv
+-#define FORBIDDEN_SYMBOL_EXCEPTION_getenv
+-#endif
+-#include <cstdlib>
+-#include "common/system.h"
+-#include "common/textconsole.h"
++#include "common/jotofix-cursor-cadence-probe.h"
+ 
+ namespace Director {
+-
+-inline bool cursorCadenceProbeEnabled() {
+-	static const bool enabled = []() {
+-		const char *v = std::getenv("JOTOFIX_CURSOR_PROBE");
+-		return v && v[0] == '1' && v[1] == '\0';
+-	}();
+-	return enabled;
++using JotoTiming::CursorCadenceStats;
++using JotoTiming::CursorCadenceScope;
++using JotoTiming::cursorCadenceProbeEnabled;
+ }
+ 
+-struct CursorCadenceStats {
+-	uint32 first = 0, calls = 0, total = 0, peak = 0, reports = 0;
+-};
+-
+-// Inclusive wall-clock times; nested sites must not be added together.
+-// Each site emits at most one sample per two seconds, with a bounded lifetime.
+-class CursorCadenceScope {
+-public:
+-	CursorCadenceScope(CursorCadenceStats &stats, const char *site, bool eligible = true)
+-		: _stats(stats), _site(site), _active(eligible && cursorCadenceProbeEnabled() && stats.reports < 90),
+-		  _start(_active ? g_system->getMillis() : 0) {}
+-
+-	~CursorCadenceScope() {
+-		if (!_active)
+-			return;
+-		const uint32 end = g_system->getMillis();
+-		const uint32 duration = end - _start;
+-		if (!_stats.calls)
+-			_stats.first = _start;
+-		++_stats.calls;
+-		_stats.total += duration;
+-		if (_stats.peak < duration)
+-			_stats.peak = duration;
+-		const uint32 span = end - _stats.first;
+-		if (span < 2000 || _stats.reports >= 90)
+-			return;
+-		warning("Director cursor timing: site=%s end_ms=%u span_ms=%u calls=%u total_ms=%u peak_ms=%u",
+-			_site, (unsigned)end, (unsigned)span, (unsigned)_stats.calls,
+-			(unsigned)_stats.total, (unsigned)_stats.peak);
+-		++_stats.reports;
+-		_stats.calls = _stats.total = _stats.peak = 0;
+-	}
+-
+-private:
+-	CursorCadenceStats &_stats;
+-	const char *_site;
+-	bool _active;
+-	uint32 _start;
+-};
+-
+-} // namespace Director
+ #endif
+diff --git a/engines/director/graphics.cpp b/engines/director/graphics.cpp
+index b649a6a..24e8dee 100644
+--- a/engines/director/graphics.cpp
++++ b/engines/director/graphics.cpp
+@@ -19,6 +19,7 @@
+  *
+  */
+ 
++#include "director/cursor-cadence-probe.h"
+ #include "common/system.h"
+ #include "common/memstream.h"
+ #include "graphics/macgamma.h"
+@@ -285,9 +286,19 @@ void DirectorEngine::setCursor(DirectorCursor type) {
+ }
+ 
+ void DirectorEngine::draw() {
+-	_wm->renderZoomBox(true);
+-	_wm->draw();
+-	g_system->updateScreen();
++	static CursorCadenceStats zoomStats, wmStats, outputStats;
++	{
++		CursorCadenceScope probe(zoomStats, "draw.zoom");
++		_wm->renderZoomBox(true);
++	}
++	{
++		CursorCadenceScope probe(wmStats, "draw.windows");
++		_wm->draw();
++	}
++	{
++		CursorCadenceScope probe(outputStats, "draw.output");
++		g_system->updateScreen();
++	}
+ }
+ 
+ template <typename T>

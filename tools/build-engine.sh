@@ -1043,7 +1043,8 @@ for patch_name in \
     0118-jotofix-support-english-v201.patch \
     0119-director-parse-movieidx-ne-relocations.patch \
     0120-director-implement-windows-cursor-xobject.patch \
-    0121-director-trace-cursor-cadence.patch; do
+    0121-director-trace-cursor-cadence.patch \
+    0122-trace-director-render-output-phases.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply
