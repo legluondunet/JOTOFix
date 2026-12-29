@@ -1,0 +1,219 @@
+diff --git a/engines/director/lingo/xlibs/m/movieidxxobj.cpp b/engines/director/lingo/xlibs/m/movieidxxobj.cpp
+index 8bf36cb..90d8ee4 100644
+--- a/engines/director/lingo/xlibs/m/movieidxxobj.cpp
++++ b/engines/director/lingo/xlibs/m/movieidxxobj.cpp
+@@ -55,7 +55,7 @@ SS mMovieInfo -- return info given name
+ 
+ namespace Director {
+ 
+-// Experimental reader for the Windows French 2.00 MovieIdx data table.
++// Reader for the Windows NE MovieIdx data table.
+ // This reads data only; the original Windows DLL is never executed.
+ struct MovieIndexEntry {
+ 	Common::String name;
+@@ -68,74 +68,145 @@ struct MovieIndexEntry {
+ 
+ static Common::Array<MovieIndexEntry> movieIndex;
+ 
++// MovieIdx stores 18-byte records with a relocated far pointer to a
++// p-prefixed name. Recover the table from the NE automatic data segment,
++// rather than hard-coding the offsets, counts or container IDs of one CD.
++static bool readMovieIndexName(const byte *segment, uint32 segmentSize, uint32 target,
++		Common::String &key, uint32 &next) {
++	if (target >= segmentSize || segment[target++] != 'p')
++		return false;
++	key.clear();
++	while (target < segmentSize && segment[target]) {
++		const byte c = segment[target++];
++		if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_') || key.size() >= 32)
++			return false;
++		key += (char)c;
++	}
++	if (target == segmentSize || key.empty())
++		return false;
++	next = target + 1;
++	return true;
++}
++
+ static bool parseMovieIndex(const byte *data, uint32 size, Common::Array<MovieIndexEntry> &entries) {
+-	// Only the tested layout is supported by this preliminary patch.
+-	const uint32 base = 0x2000, segmentSize = 0x50e0;
+-	const uint32 table = 0x70, nameStart = 0x344a, nameEnd = 0x4b38;
+-	const uint32 reloc = base + segmentSize;
+-	if (size != 37376 || READ_LE_UINT16(data) != 0x5a4d ||
+-			READ_LE_UINT32(data + 0x3c) != 0x250 ||
+-			READ_LE_UINT16(data + 0x250) != 0x454e ||
+-			memcmp(data + base + nameEnd, "%d,%ld,%ld,%d,%d", 16) != 0)
++	if (size < 64 || READ_LE_UINT16(data) != 0x5a4d)
++		return false;
++	const uint32 ne = READ_LE_UINT32(data + 0x3c);
++	if (ne < 64 || ne > size - 64 || READ_LE_UINT16(data + ne) != 0x454e)
++		return false;
++	const uint16 autoData = READ_LE_UINT16(data + ne + 0x0e);
++	const uint16 segmentCount = READ_LE_UINT16(data + ne + 0x1c);
++	const uint32 segmentTable = READ_LE_UINT16(data + ne + 0x22);
++	uint16 shift = READ_LE_UINT16(data + ne + 0x32);
++	if (!shift)
++		shift = 9; // Default NE sector alignment.
++	if (!autoData || autoData > segmentCount || shift > 16 ||
++			segmentTable < 64 || segmentTable > size - ne ||
++			segmentCount > (size - ne - segmentTable) / 8)
+ 		return false;
+ 
++	const byte *descriptor = data + ne + segmentTable + (autoData - 1) * 8;
++	const uint32 base = (uint32)READ_LE_UINT16(descriptor) << shift;
++	uint32 segmentSize = READ_LE_UINT16(descriptor + 2);
++	const uint16 flags = READ_LE_UINT16(descriptor + 4);
++	if (!segmentSize)
++		segmentSize = 65536; // NE encodes a full 64 KiB segment as zero.
++	if (!base || (flags & 0x101) != 0x101 || base > size ||
++			segmentSize > size - base || size - base - segmentSize < 2)
++		return false;
++	const byte *segment = data + base;
++	const uint32 reloc = base + segmentSize;
+ 	const uint16 count = READ_LE_UINT16(data + reloc);
+-	if (count != 788 || reloc + 2 + count * 8 > size)
++	if (count > (size - reloc - 2) / 8)
+ 		return false;
+ 
+-	Common::Array<MovieIndexEntry> result;
+-	bool seen[737] = {};
+-	bool endSeen = false;
++	// Non-additive internal far-pointer fixups into this same data segment.
++	// Use a source-offset map so their on-disk order is irrelevant.
++	Common::Array<uint32> targetBySource;
++	targetBySource.resize(segmentSize);
++	for (uint32 i = 0; i < segmentSize; ++i)
++		targetBySource[i] = 0;
++	uint32 first = segmentSize, last = 0, found = 0;
+ 	for (uint i = 0; i < count; ++i) {
+ 		const byte *r = data + reloc + 2 + i * 8;
+-		const uint16 src = READ_LE_UINT16(r + 2);
+-		if (r[0] != 3 || r[1] != 0 || READ_LE_UINT16(r + 4) != 2 ||
+-				src < table + 2 || src > 0x3432 || (src - table - 2) % 18 != 0)
++		if (r[0] != 3 || r[1] != 0 || READ_LE_UINT16(r + 4) != autoData)
+ 			continue;
+-
+-		const uint slot = (src - table - 2) / 18;
+-		const uint16 target = READ_LE_UINT16(r + 6);
+-		if (slot >= 737 || seen[slot] || target < nameStart || target >= nameEnd)
+-			return false;
+-		seen[slot] = true;
+-		const byte *entry = data + base + src - 2;
+-		const byte *name = data + base + target;
+-		const byte *limit = data + base + nameEnd;
+-		if (*name++ != 'p')
+-			return false;
++		const uint32 src = READ_LE_UINT16(r + 2);
++		const uint32 target = READ_LE_UINT16(r + 6);
+ 		Common::String key;
+-		while (name < limit && *name) {
+-			const byte c = *name++;
+-			if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_') || key.size() >= 32)
+-				return false;
+-			key += (char)c;
+-		}
+-		if (name == limit || key.empty())
++		uint32 next;
++		if (!readMovieIndexName(segment, segmentSize, target, key, next))
++			continue;
++		// In this table each relocation chain contains exactly one pointer.
++		if (src < 2 || src > segmentSize || segmentSize - src < 16 ||
++				READ_LE_UINT16(segment + src) != 0xffff || targetBySource[src])
+ 			return false;
++		targetBySource[src] = target + 1;
++		if (src < first)
++			first = src;
++		if (src > last)
++			last = src;
++		++found;
++	}
+ 
++	// All name pointers must belong to one contiguous record table ending
++	// at END. The eight-byte trailer precedes the packed string pool.
++	if (found < 2 || (last - first) % 18 || (last - first) / 18 + 1 != found ||
++			segmentSize - last < 24)
++		return false;
++	const uint32 nameStart = last + 24;
++	Common::Array<byte> nameStarts;
++	nameStarts.resize(segmentSize);
++	for (uint32 i = 0; i < segmentSize; ++i)
++		nameStarts[i] = 0;
++
++	Common::Array<MovieIndexEntry> result;
++	for (uint32 src = first; src <= last; src += 18) {
++		if (!targetBySource[src])
++			return false;
++		const uint32 target = targetBySource[src] - 1;
++		if (target < nameStart || nameStarts[target])
++			return false;
++		nameStarts[target] = 1;
++		const byte *entry = segment + src - 2;
+ 		MovieIndexEntry e;
+-		e.name = key;
++		uint32 next;
++		if (!readMovieIndexName(segment, segmentSize, target, e.name, next))
++			return false;
+ 		e.container = READ_LE_UINT16(entry);
+ 		e.offset = READ_LE_UINT32(entry + 6);
+ 		e.size = READ_LE_UINT32(entry + 10);
+ 		e.flag1 = READ_LE_UINT16(entry + 14);
+ 		e.flag2 = READ_LE_UINT16(entry + 16);
+-		if (key == "END") {
+-			if (endSeen || slot != 736 || e.container || e.offset || e.size || e.flag1 || e.flag2)
++		if (src == last) {
++			if (e.name != "END" || e.container || e.offset || e.size || e.flag1 || e.flag2)
+ 				return false;
+-			endSeen = true;
+ 			continue;
+ 		}
+-		if (slot == 736 || e.container < 1 || e.container > 28 || !e.size ||
++		if (e.name == "END" || !e.container || !e.size ||
+ 				e.size > 0x7fffffffU || e.offset > 0x7fffffffU - e.size || e.flag1 > 1 || e.flag2 > 1)
+ 			return false;
+ 		for (uint j = 0; j < result.size(); ++j)
+-			if (result[j].name == key)
++			if (result[j].name == e.name)
+ 				return false;
+ 		result.push_back(e);
+ 	}
+-	if (!endSeen || result.size() != 736)
++
++	// Require every name in the packed pool to be referenced exactly once,
++	// and the original format signature immediately after the pool.
++	uint32 cursor = nameStart;
++	for (uint32 i = 0; i < found; ++i) {
++		Common::String key;
++		uint32 next;
++		if (cursor >= segmentSize || !nameStarts[cursor] ||
++				!readMovieIndexName(segment, segmentSize, cursor, key, next))
++			return false;
++		cursor = next;
++	}
++	const char format[] = "%d,%ld,%ld,%d,%d";
++	if (segmentSize - cursor < sizeof(format) || memcmp(segment + cursor, format, sizeof(format)) != 0)
+ 		return false;
++
+ 	entries = result;
+ 	return true;
+ }
+@@ -147,13 +218,15 @@ static bool loadMovieIndex() {
+ 		warning("MovieIdx: original movieidx.dll not found");
+ 		return false;
+ 	}
+-	if (file.size() != 37376) {
++	if (file.size() < 64 || file.size() > 1024 * 1024) {
+ 		warning("MovieIdx: unsupported DLL size");
+ 		return false;
+ 	}
+-	byte data[37376];
+-	if (file.read(data, sizeof(data)) != sizeof(data) ||
+-			!parseMovieIndex(data, sizeof(data), movieIndex)) {
++	const uint32 size = (uint32)file.size();
++	Common::Array<byte> data;
++	data.resize(size);
++	if (file.read(&data[0], size) != size ||
++			!parseMovieIndex(&data[0], size, movieIndex)) {
+ 		warning("MovieIdx: unsupported DLL table layout");
+ 		return false;
+ 	}
