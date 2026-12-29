@@ -60,10 +60,34 @@ fn record(bytes: &[u8]) -> io::Result<(Record, &[u8])> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Encoding { Primary, Joliet }
 
+// Primary identifiers are historically byte strings. Do not guess a legacy
+// encoding (e.g. MacRoman or a DOS code page), and do not use lossy UTF-8.
+// Preserve valid UTF-8, and encode each non-ASCII byte of invalid UTF-8 as
+// %HH. Reserve '%' in every primary name so literal percent sequences never
+// collide with the escaped byte values. These are inventory keys, not filenames
+// written to disk (installation writes only reference manifest paths).
+fn primary_name(raw: &[u8]) -> String {
+    if let Ok(name) = std::str::from_utf8(raw) {
+        return name.replace('%', "%25");
+    }
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut name = String::with_capacity(raw.len());
+    for &byte in raw {
+        if byte >= 128 || byte == b'%' {
+            name.push('%');
+            name.push(char::from(HEX[usize::from(byte >> 4)]));
+            name.push(char::from(HEX[usize::from(byte & 15)]));
+        } else {
+            // Leave ASCII separators/controls visible to the shared path check.
+            name.push(char::from(byte));
+        }
+    }
+    name
+}
+
 fn file_name(raw: &[u8], encoding: Encoding) -> io::Result<String> {
     let decoded = match encoding {
-        Encoding::Primary => std::str::from_utf8(raw)
-            .map_err(|_| invalid("Non-UTF8 primary ISO identifier"))?.to_owned(),
+        Encoding::Primary => primary_name(raw),
         Encoding::Joliet => {
             if raw.len() % 2 != 0 {
                 return Err(invalid("Odd-length Joliet identifier"));
@@ -150,6 +174,9 @@ impl<R: Read + Seek> Scanner<'_, R> {
             let path = if parent.is_empty() { name } else { format!("{parent}/{name}") };
             let key = path.to_ascii_lowercase();
             let offset = self.check_extent(child, &path)?;
+            if self.encoding == Encoding::Primary && std::str::from_utf8(raw).is_err() {
+                eprintln!("JOTOFix: ISO9660 warning: non-UTF8 primary identifier represented with %HH byte escapes: path={path:?}, LBA={}", child.extent);
+            }
             self.entry_count += 1;
             if self.entry_count > MAX_ENTRIES {
                 return Err(invalid("ISO directory entry limit exceeded"));
@@ -395,6 +422,59 @@ mod tests {
         let entry = files.iter().find(|f| f.path == "VIDEO/MOVIE1.CMV").unwrap();
         assert_eq!(entry.offset, 23*2048);
         assert_eq!(entry.size, 2049);
+    }
+
+    #[test]
+    fn primary_legacy_names_are_lossless_and_distinct() {
+        let cases: &[(&[u8], &str)] = &[
+            (b"CAF\xe9.TXT;1", "CAF%E9.TXT"),
+            (b"CAF\x8e.TXT;1", "CAF%8E.TXT"),
+            (b"CAF%E9.TXT;1", "CAF%25E9.TXT"),
+            ("CAFé.TXT;1".as_bytes(), "CAFé.TXT"),
+            (b"JEWELS.EXE;1", "JEWELS.EXE"),
+        ];
+        let mut keys = HashSet::new();
+        for &(raw, expected) in cases {
+            let name = file_name(raw, Encoding::Primary).unwrap();
+            assert_eq!(name, expected);
+            assert!(keys.insert(name.to_ascii_lowercase()));
+        }
+        // Every high byte has a distinct representation.
+        let mut keys = HashSet::new();
+        for byte in 128..=255u8 {
+            assert!(keys.insert(file_name(&[b'X', byte], Encoding::Primary).unwrap()));
+        }
+    }
+
+    #[test]
+    fn primary_legacy_name_does_not_bypass_path_validation() {
+        for raw in [b"../X\xff".as_slice(), b"X\xff\\Y", b"X\xff:Y", b"X\xff\x00Y", b"X\xff\x01Y"] {
+            assert!(file_name(raw, Encoding::Primary).is_err());
+        }
+    }
+
+    #[test]
+    fn legacy_directory_and_files_do_not_block_primary_inventory() {
+        let mut iso = image();
+        let directory = make_record(b"VID\x8eO", 22, 2048, true);
+        let root = [
+            make_record(&[0], 20, 2048, true),
+            make_record(b"JEWELS.EXE;1", 21, 100, false),
+            directory,
+        ].concat();
+        iso[20*2048..21*2048].fill(0);
+        iso[20*2048..20*2048+root.len()].copy_from_slice(&root);
+        let legacy = [
+            make_record(b"CAF\xe9.DLL;1", 23, 100, false),
+            make_record(b"CAF%E9.DLL;1", 23, 100, false),
+        ].concat();
+        iso[22*2048..23*2048].fill(0);
+        iso[22*2048..22*2048+legacy.len()].copy_from_slice(&legacy);
+        let files = inspect(&mut Cursor::new(iso)).unwrap();
+        assert_eq!(files.len(), 3);
+        assert!(files.iter().any(|f| f.path == "JEWELS.EXE"));
+        assert!(files.iter().any(|f| f.path == "VID%8EO/CAF%E9.DLL"));
+        assert!(files.iter().any(|f| f.path == "VID%8EO/CAF%25E9.DLL"));
     }
 
     #[test]
