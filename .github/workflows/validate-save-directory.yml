@@ -1,0 +1,21 @@
+name: Validate uniform save directory
+
+on:
+  push:
+    branches:
+      - validation/unified-save-directory-rust
+    paths:
+      - .github/workflows/validate-save-directory.yml
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: cargo test --locked
