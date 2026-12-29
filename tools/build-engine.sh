@@ -1044,7 +1044,8 @@ for patch_name in \
     0119-director-parse-movieidx-ne-relocations.patch \
     0120-director-implement-windows-cursor-xobject.patch \
     0121-director-trace-cursor-cadence.patch \
-    0122-trace-director-render-output-phases.patch; do
+    0122-trace-director-render-output-phases.patch \
+    0123-macgui-trial-fast-window-composition.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply

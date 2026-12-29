@@ -1,0 +1,169 @@
+diff --git a/graphics/macgui/macwindow-blit-fast.h b/graphics/macgui/macwindow-blit-fast.h
+new file mode 100644
+index 0000000..9703323
+--- /dev/null
++++ b/graphics/macgui/macwindow-blit-fast.h
+@@ -0,0 +1,86 @@
++/* ScummVM - Graphic Adventure Engine
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation, either version 3 of the License, or
++ * (at your option) any later version.
++ */
++#ifndef GRAPHICS_MACWINDOW_BLIT_FAST_H
++#define GRAPHICS_MACWINDOW_BLIT_FAST_H
++
++#include "graphics/managed_surface.h"
++
++namespace Graphics {
++
++// The window's content and border buffers are independently allocated from
++// the compositing destination. Only the exact unscaled RGB(A)8888 binary-alpha
++// case is accelerated; retain ManagedSurface's original path otherwise.
++// Do not modify the destination until all pixels have been checked.
++inline bool tryMacWindowBlit32(const ManagedSurface &src, ManagedSurface &dst,
++		const Common::Point &pos, bool zeroKey) {
++	const PixelFormat &fmt = src.format;
++	if (fmt != dst.format || fmt.bytesPerPixel != 4 ||
++		fmt.rBits() != 8 || fmt.gBits() != 8 || fmt.bBits() != 8 ||
++		(fmt.aBits() != 0 && fmt.aBits() != 8) ||
++		src.w <= 0 || src.h <= 0 || dst.w <= 0 || dst.h <= 0 ||
++		src.getPixels() == dst.getPixels())
++		return false;
++	if (zeroKey && ((src.hasTransparentColor() && src.getTransparentColor() != 0) ||
++			dst.hasTransparentColor()))
++		return false;
++
++	const uint32 rgbMask = fmt.ARGBToColor(0, 255, 255, 255);
++	const uint32 alphaMask = fmt.ARGBToColor(255, 0, 0, 0);
++	// Formats with padding other than an unused alpha byte are not supported.
++	if ((alphaMask && (rgbMask | alphaMask) != 0xffffffffu) ||
++		(alphaMask & rgbMask) || (fmt.aBits() == 0 && alphaMask))
++		return false;
++
++	Common::Rect target(pos.x, pos.y, pos.x + src.w, pos.y + src.h);
++	if (!target.isValidRect())
++		return false;
++	Common::Rect clipped = target;
++	clipped.clip(dst.getBounds());
++	if (clipped.isEmpty())
++		return true;
++
++	const int sx = clipped.left - target.left, sy = clipped.top - target.top;
++	const int width = clipped.width(), height = clipped.height();
++	bool allOpaque = true;
++	if (alphaMask) {
++		for (int y = 0; y < height; ++y) {
++			const uint32 *row = static_cast<const uint32 *>(src.getBasePtr(sx, sy + y));
++			for (int x = 0; x < width; ++x) {
++				const uint32 a = row[x] & alphaMask;
++				if (a != alphaMask) {
++					if (a != 0)
++						return false; // original blending handles partial alpha
++					allOpaque = false;
++				}
++			}
++		}
++	}
++
++	for (int y = 0; y < height; ++y) {
++		const uint32 *in = static_cast<const uint32 *>(src.getBasePtr(sx, sy + y));
++		uint32 *out = static_cast<uint32 *>(dst.getBasePtr(clipped.left, clipped.top + y));
++		if (allOpaque && (!zeroKey || alphaMask)) {
++			// A full-alpha RGBA pixel cannot match the zero colour key.
++			memcpy(out, in, width * sizeof(uint32));
++		} else if (alphaMask) {
++			for (int x = 0; x < width; ++x)
++				if (in[x] & alphaMask)
++					out[x] = in[x];
++		} else {
++			// RGB without alpha: transBlitFrom re-encodes RGB and clears padding.
++			for (int x = 0; x < width; ++x)
++				if (in[x] != 0)
++					out[x] = in[x] & rgbMask;
++		}
++	}
++	dst.addDirtyRect(target);
++	return true;
++}
++
++} // namespace Graphics
++#endif
+diff --git a/graphics/macgui/macwindow.cpp b/graphics/macgui/macwindow.cpp
+index d941006..1c28f89 100644
+--- a/graphics/macgui/macwindow.cpp
++++ b/graphics/macgui/macwindow.cpp
+@@ -19,6 +19,8 @@
+  *
+  */
+ 
++#include "common/jotofix-cursor-cadence-probe.h"
++#include "graphics/macgui/macwindow-blit-fast.h"
+ #include "graphics/font.h"
+ #include "graphics/primitives.h"
+ #include "common/events.h"
+@@ -212,12 +214,25 @@ void MacWindow::setBackgroundPattern(int pattern) {
+ 	_contentIsDirty = true;
+ }
+ 
++// A/B trial; no new game-specific behavior or persistent configuration.
++static bool useFastMacWindowBlit() {
++	static const bool enabled = []() {
++		const char *v = std::getenv("JOTOFIX_WINDOW_BLIT_TRIAL");
++		return v && v[0] == '1' && v[1] == '\0';
++	}();
++	return enabled;
++}
++
+ bool MacWindow::draw(bool forceRedraw) {
+ 	if (!_borderIsDirty && !_contentIsDirty && !forceRedraw)
+ 		return false;
+ 
+-	if (_borderIsDirty || forceRedraw)
++	if (_borderIsDirty || forceRedraw) {
++		static JotoTiming::CursorCadenceStats borderStats, forcedStats;
++		JotoTiming::CursorCadenceScope probe(borderStats, "macwindow.border.prepare");
++		JotoTiming::CursorCadenceScope forcedProbe(forcedStats, "macwindow.border.forceOnly", forceRedraw && !_borderIsDirty);
+ 		drawBorder();
++	}
+ 
+ 	_contentIsDirty = false;
+ 
+@@ -225,15 +240,31 @@ bool MacWindow::draw(bool forceRedraw) {
+ }
+ 
+ bool MacWindow::draw(ManagedSurface *g, bool forceRedraw) {
++	static JotoTiming::CursorCadenceStats totalStats, contentStats, borderStats, fastContentStats, fastBorderStats;
++	JotoTiming::CursorCadenceScope totalProbe(totalStats, "macwindow.draw");
+ 	if (!draw(forceRedraw))
+ 		return false;
+ 
+-	g->blitFrom(*_composeSurface, Common::Rect(0, 0, _composeSurface->w, _composeSurface->h), Common::Point(_innerDims.left, _innerDims.top));
+-
+-	uint32 transcolor = _wm->_pixelformat.isCLUT8() ? _wm->_colorGreen : 0;
+-
+-	g->transBlitFrom(_borderSurface, Common::Rect(0, 0, _borderSurface.w, _borderSurface.h), Common::Point(_dims.left, _dims.top), transcolor);
++	{
++		JotoTiming::CursorCadenceScope probe(contentStats, "macwindow.compose.content");
++		const Common::Point pos(_innerDims.left, _innerDims.top);
++		if (useFastMacWindowBlit() && tryMacWindowBlit32(*_composeSurface, *g, pos, false)) {
++			JotoTiming::CursorCadenceScope hit(fastContentStats, "macwindow.fast.content.hit");
++		} else {
++			g->blitFrom(*_composeSurface, Common::Rect(0, 0, _composeSurface->w, _composeSurface->h), pos);
++		}
++	}
+ 
++	{
++		JotoTiming::CursorCadenceScope probe(borderStats, "macwindow.compose.border");
++		const uint32 transcolor = _wm->_pixelformat.isCLUT8() ? _wm->_colorGreen : 0;
++		const Common::Point pos(_dims.left, _dims.top);
++		if (useFastMacWindowBlit() && transcolor == 0 && tryMacWindowBlit32(_borderSurface, *g, pos, true)) {
++			JotoTiming::CursorCadenceScope hit(fastBorderStats, "macwindow.fast.border.hit");
++		} else {
++			g->transBlitFrom(_borderSurface, Common::Rect(0, 0, _borderSurface.w, _borderSurface.h), pos, transcolor);
++		}
++	}
+ 	return true;
+ }
+ 
