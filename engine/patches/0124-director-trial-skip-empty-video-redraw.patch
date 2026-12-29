@@ -1,0 +1,42 @@
+diff --git a/engines/director/window.cpp b/engines/director/window.cpp
+index 4b3ac67..fa0cf6d 100644
+--- a/engines/director/window.cpp
++++ b/engines/director/window.cpp
+@@ -19,6 +19,7 @@
+  *
+  */
+ 
++#include "director/cursor-cadence-probe.h"
+ #include "common/debug.h"
+ #include "common/file.h"
+ #include "common/system.h"
+@@ -293,6 +294,29 @@ bool Window::render(bool forceRedraw, Graphics::ManagedSurface *blitTo) {
+ 	if (forceRedraw) {
+ 		_window->markAllDirty();
+ 	} else {
++		// A video channel can remain present even while paused, invisible or
++		// between decoded frames. Its presence does not itself write pixels.
++		// Video updates are handled by Score::updateWidgets/updateSprites and
++		// renderChannel records the affected rectangles above.
++		if (dirtyRects.size() == 0 && _currentMovie->_videoPlayback) {
++			static CursorCadenceStats emptyVideoStats;
++			CursorCadenceScope emptyProbe(emptyVideoStats, "window.render.videoNoDamage");
++#ifndef USE_IMGUI
++			static CursorCadenceStats skippedVideoStats;
++			static const bool skipEmptyVideoRedraw = []() {
++				const char *v = std::getenv("JOTOFIX_EMPTY_VIDEO_REDRAW_TRIAL");
++				return v && v[0] == '1' && v[1] == '\0';
++			}();
++			// Keep debug rendering, explicit external render targets and all
++			// forced refreshes on their original path. Never clear a pending
++			// window dirty flag; only avoid creating a new one here.
++			if (skipEmptyVideoRedraw && !g_director->_debugDraw &&
++					blitTo == _window->getSurface()) {
++				CursorCadenceScope skippedProbe(skippedVideoStats, "window.render.skipVideoNoDamage");
++				return false;
++			}
++#endif
++		}
+ 		if (dirtyRects.size() == 0 && _currentMovie->_videoPlayback == false) {
+ 			if (g_director->_debugDraw & kDebugDrawFrame) {
+ 				drawFrameCounter(blitTo);
