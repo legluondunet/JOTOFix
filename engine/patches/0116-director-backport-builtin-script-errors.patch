@@ -1,0 +1,32 @@
+diff --git a/engines/director/lingo/lingo-builtins.cpp b/engines/director/lingo/lingo-builtins.cpp
+index f16c8ba..a7d21b6 100644
+--- a/engines/director/lingo/lingo-builtins.cpp
++++ b/engines/director/lingo/lingo-builtins.cpp
+@@ -1279,7 +1279,7 @@ void LB::b_getProp(int nargs) {
+ 		}
+ 		break;
+ 	default:
+-		TYPECHECK3(list, ARRAY, PARRAY, OBJECT);
++		g_lingo->lingoError("BUILDBOT: b_getProp: list arg should be of type ARRAY, PARRAY, or OBJECT, not %s", list.type2str());
+ 		break;
+ 	}
+ }
+diff --git a/engines/director/lingo/lingo-code.cpp b/engines/director/lingo/lingo-code.cpp
+index 41d19a3..9b37950 100644
+--- a/engines/director/lingo/lingo-code.cpp
++++ b/engines/director/lingo/lingo-code.cpp
+@@ -1915,8 +1915,12 @@ void LC::call(const Symbol &funcSym, int nargs, bool allowRetVal) {
+ 					warning("Builtin '%s' dropping return value: %s", funcSym.name->c_str(), extra.asString(true).c_str());
+ 				}
+ 			} else if (stackSize == stackSizeBefore) {
+-				if (allowRetVal)
+-					error("Builtin '%s' did not return value", funcSym.name->c_str());
++				if (allowRetVal) {
++					// After a script error there is none
++					if (!g_lingo->_abort && !(g_lingo->_expectError && g_lingo->_caughtError))
++						g_lingo->lingoError("Builtin '%s' did not return value", funcSym.name->c_str());
++					g_lingo->pushVoid();
++				}
+ 			} else if (stackSize > stackSizeBefore) {
+ 				error("Builtin '%s' returned extra %d values", funcSym.name->c_str(), stackSize - stackSizeBefore);
+ 			} else {
