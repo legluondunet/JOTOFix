@@ -1,6 +1,12 @@
 name: Build JOTOFix
+# One Linux regression build for Director backports 0115–0117.
 
 on:
+  push:
+    branches:
+      - validation/director-upstream-backports-linux
+    paths:
+      - .github/workflows/build.yml
   workflow_dispatch:
     inputs:
       platform:
@@ -48,7 +54,7 @@ jobs:
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
   linux:
-    if: inputs.platform == 'linux' || inputs.platform == 'both'
+    if: github.event_name == 'push' || inputs.platform == 'linux' || inputs.platform == 'both'
     name: Linux x86_64 (SDL3)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
