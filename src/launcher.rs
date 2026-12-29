@@ -109,12 +109,40 @@ fn direct_start_config(input: &str) -> String {
     output
 }
 
-fn edition_paths(root: &Path, edition: install::Edition) -> (PathBuf, PathBuf) {
+fn edition_config_path(root: &Path, edition: install::Edition) -> PathBuf {
     match edition {
-        install::Edition::FrV200 => (root.join("saves"), root.join("state").join("director.ini")),
-        install::Edition::EnV201 => (root.join("saves-en-v201"),
-            root.join("state").join("en-v201").join("director.ini")),
+        install::Edition::FrV200 => root.join("state").join("director.ini"),
+        install::Edition::EnV201 => root.join("state").join("en-v201").join("director.ini"),
     }
+}
+
+// Each portable installation has the same save directory, regardless of edition.
+// Only migrate the old English-specific directory when the destination does not
+// exist. Never merge or overwrite saves if both directories are present.
+fn prepare_save_directory(root: &Path, edition: install::Edition) -> io::Result<PathBuf> {
+    let saves = root.join("saves");
+    if edition == install::Edition::EnV201 {
+        let legacy = root.join("saves-en-v201");
+        match fs::symlink_metadata(&legacy) {
+            Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => {
+                match fs::symlink_metadata(&saves) {
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                        fs::rename(&legacy, &saves)?;
+                        println!("Migrated save directory: {} -> {}", legacy.display(), saves.display());
+                    }
+                    Ok(_) => eprintln!(
+                        "JOTOFix: legacy English saves preserved at {}; using {}. No automatic merge.",
+                        legacy.display(), saves.display()),
+                    Err(e) => return Err(e),
+                }
+            }
+            Ok(_) => eprintln!("JOTOFix: legacy save path is not a regular directory; left unchanged: {}", legacy.display()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {},
+            Err(e) => return Err(e),
+        }
+    }
+    prepare_directory(&saves)?;
+    Ok(saves)
 }
 
 pub fn launch() -> io::Result<u8> {
@@ -129,8 +157,8 @@ pub fn launch() -> io::Result<u8> {
     }
     let game = root.join("game");
     let edition = install::verify(&game)?;
-    let (saves, config) = edition_paths(&root, edition);
-    prepare_directory(&saves)?;
+    let saves = prepare_save_directory(&root, edition)?;
+    let config = edition_config_path(&root, edition);
     prepare_directory(&root.join("state"))?;
     if edition == install::Edition::EnV201 {
         prepare_directory(&root.join("state").join("en-v201"))?;
@@ -284,14 +312,71 @@ mod tests {
 #[cfg(test)]
 mod edition_tests {
     use super::*;
+    struct TestRoot(PathBuf);
+    impl TestRoot {
+        fn new() -> Self {
+            use std::sync::atomic::{AtomicUsize, Ordering};
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+            let path = env::temp_dir().join(format!("jotofix-saves-{}-{}-{}", std::process::id(), now, NEXT.fetch_add(1, Ordering::Relaxed)));
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+    }
+    impl Drop for TestRoot {
+        fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+    }
+
     #[test]
-    fn edition_save_and_config_paths_are_isolated() {
+    fn save_directory_is_uniform_and_configs_remain_edition_specific() {
+        for edition in [install::Edition::FrV200, install::Edition::EnV201] {
+            let root = TestRoot::new();
+            let saves = prepare_save_directory(&root.0, edition).unwrap();
+            assert_eq!(saves, root.0.join("saves"));
+            assert!(saves.is_dir());
+            assert_eq!(prepare_save_directory(&root.0, edition).unwrap(), saves);
+        }
         let root = Path::new("root");
-        let fr = edition_paths(root, install::Edition::FrV200);
-        let en = edition_paths(root, install::Edition::EnV201);
-        assert_eq!(fr.0, root.join("saves"));
-        assert_eq!(fr.1, root.join("state").join("director.ini"));
-        assert!(!en.0.starts_with(&fr.0));
-        assert_ne!(en.1, fr.1);
+        assert_eq!(edition_config_path(root, install::Edition::FrV200), root.join("state").join("director.ini"));
+        assert_eq!(edition_config_path(root, install::Edition::EnV201), root.join("state").join("en-v201").join("director.ini"));
+    }
+
+    #[test]
+    fn legacy_english_save_directory_is_migrated_without_changing_files() {
+        let root = TestRoot::new();
+        let legacy = root.0.join("saves-en-v201");
+        fs::create_dir(&legacy).unwrap();
+        fs::write(legacy.join("example.txt"), b"old save").unwrap();
+        let saves = prepare_save_directory(&root.0, install::Edition::EnV201).unwrap();
+        assert_eq!(saves, root.0.join("saves"));
+        assert_eq!(fs::read(saves.join("example.txt")).unwrap(), b"old save");
+        assert!(!legacy.exists());
+        assert_eq!(prepare_save_directory(&root.0, install::Edition::EnV201).unwrap(), saves);
+    }
+
+    #[test]
+    fn existing_save_directories_are_never_merged_or_overwritten() {
+        let root = TestRoot::new();
+        let legacy = root.0.join("saves-en-v201");
+        let saves = root.0.join("saves");
+        fs::create_dir(&legacy).unwrap();
+        fs::create_dir(&saves).unwrap();
+        fs::write(legacy.join("example.txt"), b"old save").unwrap();
+        fs::write(saves.join("example.txt"), b"current save").unwrap();
+        assert_eq!(prepare_save_directory(&root.0, install::Edition::EnV201).unwrap(), saves);
+        assert_eq!(fs::read(legacy.join("example.txt")).unwrap(), b"old save");
+        assert_eq!(fs::read(saves.join("example.txt")).unwrap(), b"current save");
+    }
+
+    #[test]
+    fn french_installation_never_moves_legacy_english_saves() {
+        let root = TestRoot::new();
+        let legacy = root.0.join("saves-en-v201");
+        fs::create_dir(&legacy).unwrap();
+        fs::write(legacy.join("example.txt"), b"english save").unwrap();
+        let saves = prepare_save_directory(&root.0, install::Edition::FrV200).unwrap();
+        assert_eq!(saves, root.0.join("saves"));
+        assert!(!saves.join("example.txt").exists());
+        assert_eq!(fs::read(legacy.join("example.txt")).unwrap(), b"english save");
     }
 }
