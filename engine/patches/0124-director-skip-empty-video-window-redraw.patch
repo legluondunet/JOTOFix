@@ -1,0 +1,22 @@
+diff --git a/engines/director/window.cpp b/engines/director/window.cpp
+index 4b3ac67..ce84072 100644
+--- a/engines/director/window.cpp
++++ b/engines/director/window.cpp
+@@ -293,6 +293,17 @@ bool Window::render(bool forceRedraw, Graphics::ManagedSurface *blitTo) {
+ 	if (forceRedraw) {
+ 		_window->markAllDirty();
+ 	} else {
++#ifndef USE_IMGUI
++		// The presence of a digital video channel does not itself constitute
++		// damage: a paused or invisible video, or a video between decoded
++		// frames, may leave the surface unchanged. Score updates its widgets
++		// and renderChannel records actual drawing damage above.
++		// Do not invalidate the entire window without any drawing damage.
++		// Retain the original path for debug drawing and external targets.
++		if (dirtyRects.size() == 0 && _currentMovie->_videoPlayback &&
++				!g_director->_debugDraw && blitTo == _window->getSurface())
++			return false;
++#endif
+ 		if (dirtyRects.size() == 0 && _currentMovie->_videoPlayback == false) {
+ 			if (g_director->_debugDraw & kDebugDrawFrame) {
+ 				drawFrameCounter(blitTo);
