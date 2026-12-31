@@ -1,0 +1,196 @@
+diff --git a/engines/director/director.h b/engines/director/director.h
+--- a/engines/director/director.h
++++ b/engines/director/director.h
+@@ -223,9 +223,9 @@
+ 	Graphics::MacPatterns &getPatterns();
+ 	void setCursor(DirectorCursor type);
+ 	void draw();
+-	void beginVideoHandoff();
++	void beginVideoHandoff(Window *window, Channel *video);
+ 	void finishVideoHandoff(const char *reason);
+-	void drawStageUpdate();
++	void drawStageUpdate(Window *window);
+ 
+ 	Graphics::Primitives *getInkPrimitives();
+ 	uint32 getColorBlack();
+@@ -343,8 +343,13 @@
+ 
+ 	// A completed, visible digital video may be removed by a Lingo
+ 	// handler before its destination background is installed.
+-	bool _videoHandoffPending = false;
++	Window *_videoHandoffWindow = nullptr;
++	Movie *_videoHandoffMovie = nullptr;
++	Channel *_videoHandoffChannel = nullptr;
++	Common::Rect _videoHandoffRect;
++	Common::Array<CastMemberID> _videoHandoffCastIds;
+ 	uint _videoHandoffDeferredDraws = 0;
++	uint32 _videoHandoffFirstDeferredAt = 0;
+ 	Graphics::ManagedSurface *_surface;
+ 	Graphics::Primitives *_primitives;
+ 
+diff --git a/engines/director/graphics.cpp b/engines/director/graphics.cpp
+--- a/engines/director/graphics.cpp
++++ b/engines/director/graphics.cpp
+@@ -29,6 +29,8 @@
+ #include "director/director.h"
+ #include "director/cast.h"
+ #include "director/movie.h"
++#include "director/channel.h"
++#include "director/score.h"
+ #include "director/images.h"
+ #include "director/picture.h"
+ #include "director/window.h"
+@@ -285,27 +287,89 @@
+ 	}
+ }
+ 
+-void DirectorEngine::beginVideoHandoff() {
+-	if (!_videoHandoffPending) {
+-		_videoHandoffPending = true;
++void DirectorEngine::beginVideoHandoff(Window *window, Channel *video) {
++	if (_videoHandoffWindow || !window || !window->getCurrentMovie() || !window->getSurface() ||
++			!video || !video->_visible || video->_hideFromStage)
++		return;
++
++	Common::Rect region = video->getBbox();
++	if (!region.intersects(window->getSurface()->getBounds()))
++		return;
++	region.clip(window->getSurface()->getBounds());
++	if (region.isEmpty())
++		return;
++
++	Score *score = window->getCurrentMovie()->getScore();
++	bool ownsVideo = false;
++	for (Channel *channel : score->_channels) {
++		if (channel == video)
++			ownsVideo = true;
++	}
++	if (!ownsVideo)
++		return;
++
++	_videoHandoffWindow = window;
++	_videoHandoffMovie = window->getCurrentMovie();
++	_videoHandoffChannel = video;
++	_videoHandoffRect = region;
++	_videoHandoffCastIds.clear();
++	for (Channel *channel : score->_channels)
++		_videoHandoffCastIds.push_back(channel->_sprite ? channel->_sprite->_castId : CastMemberID());
++	_videoHandoffDeferredDraws = 0;
++}
++
++void DirectorEngine::finishVideoHandoff(const char *reason) {
++	if (_videoHandoffWindow) {
++		debug("Director video handoff: deferred=%u release=%s", _videoHandoffDeferredDraws, reason);
++		_videoHandoffWindow = nullptr;
++		_videoHandoffMovie = nullptr;
++		_videoHandoffChannel = nullptr;
++		_videoHandoffCastIds.clear();
+ 		_videoHandoffDeferredDraws = 0;
+ 	}
+ }
+ 
+-void DirectorEngine::finishVideoHandoff(const char *reason) {
+-	if (_videoHandoffPending) {
+-		debug("Director video handoff: deferred=%u release=%s", _videoHandoffDeferredDraws, reason);
+-		_videoHandoffPending = false;
+-		_videoHandoffDeferredDraws = 0;
+-	}
+-}
+-
+-void DirectorEngine::drawStageUpdate() {
+-	// Keep updating widgets and the logical stage, but do not expose an
+-	// intermediate pre-video background while the same handler completes.
+-	if (_videoHandoffPending) {
+-		++_videoHandoffDeferredDraws;
+-		return;
++void DirectorEngine::drawStageUpdate(Window *window) {
++	if (_videoHandoffWindow) {
++		if (window != _videoHandoffWindow || window->getCurrentMovie() != _videoHandoffMovie) {
++			// Another scene/window owns the current update; don't block it.
++			finishVideoHandoff("window-change");
++		} else {
++			Score *score = _videoHandoffMovie->getScore();
++			bool videoStillVisible = false;
++			bool backgroundReady = false;
++			for (uint i = 0; i < score->_channels.size(); ++i) {
++				Channel *channel = score->_channels[i];
++				if (!channel->_visible || channel->_hideFromStage || !channel->_sprite || !channel->_sprite->_cast ||
++						!channel->_widget || !channel->getBbox().contains(_videoHandoffRect))
++					continue;
++
++				if (channel == _videoHandoffChannel && channel->_sprite->_cast->_type == kCastDigitalVideo)
++					videoStillVisible = true;
++
++				// This is evaluated after render(), not when the cast is assigned.
++				// A changed bitmap covering the old video is the new scene.
++				if (channel->_sprite->_cast->_type == kCastBitmap &&
++						(i >= _videoHandoffCastIds.size() || channel->_sprite->_castId != _videoHandoffCastIds[i]))
++					backgroundReady = true;
++			}
++
++			if (backgroundReady) {
++				finishVideoHandoff("background");
++			} else if (!videoStillVisible) {
++				// Only suppress the gap after the old video has actually left.
++				// Never delay script execution; bound the suppression in case a
++				// script intentionally reveals the old background without replacing it.
++				const uint32 now = g_system->getMillis();
++				if (!_videoHandoffDeferredDraws)
++					_videoHandoffFirstDeferredAt = now;
++				if (now - _videoHandoffFirstDeferredAt < 100) {
++					++_videoHandoffDeferredDraws;
++					return;
++				}
++				finishVideoHandoff("deadline");
++			}
++		}
+ 	}
+ 	draw();
+ }
+diff --git a/engines/director/lingo/lingo-builtins.cpp b/engines/director/lingo/lingo-builtins.cpp
+--- a/engines/director/lingo/lingo-builtins.cpp
++++ b/engines/director/lingo/lingo-builtins.cpp
+@@ -3751,7 +3751,7 @@
+ 		score->_cursorDirty = false;
+ 	}
+ 
+-	g_director->drawStageUpdate();
++	g_director->drawStageUpdate(window);
+ 
+ 	if (debugChannelSet(-1, kDebugFewFramesOnly)) {
+ 		g_director->_framesRan++;
+diff --git a/engines/director/castmember/digitalvideo.cpp b/engines/director/castmember/digitalvideo.cpp
+--- a/engines/director/castmember/digitalvideo.cpp
++++ b/engines/director/castmember/digitalvideo.cpp
+@@ -439,14 +439,10 @@
+ 		} else {
+ 			// A natural end of a visible video can be followed by several
+ 			// updateStage calls before its background is replaced. Do not
+-			// present intermediate states; previews, explicit stops, hidden
+-			// videos and audio-only timing clips retain normal behavior.
+-			Window *window = g_director->getCurrentWindow();
+-			if (g_director->getVersion() >= 400 && _lastFrame &&
+-					_channel->_visible && !_channel->_hideFromStage &&
+-					window && window->getSurface() &&
+-					_channel->getBbox().intersects(window->getSurface()->getBounds()))
+-				g_director->beginVideoHandoff();
++			// present intermediate states only when the old video is removed.
++			// Hidden videos and audio-only timing clips retain normal behavior.
++			if (g_director->getVersion() >= 400 && _lastFrame && _enableVideo)
++				g_director->beginVideoHandoff(g_director->getCurrentWindow(), _channel);
+ 			stopVideo();
+ 		}
+ 	}
+@@ -740,6 +736,12 @@
+ 			return;
+ 		}
+ 	}
++
++	// A script can interrupt a running clip before its natural end. Arm
++	// the same handoff, but leave a paused, still-visible video unaffected.
++	if (rate == 0.0 && _video->isPlaying() && !_getFirstFrame && _lastFrame &&
++			_enableVideo && g_director->getVersion() >= 400)
++		g_director->beginVideoHandoff(g_director->getCurrentWindow(), _channel);
+ 
+ 	_channel->_movieRate = rate;
+ 

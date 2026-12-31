@@ -3,7 +3,7 @@ name: Build JOTOFix
 on:
   push:
     branches:
-      - validation/director-video-handoff-linux
+      - validation/director-video-handoff-refined-linux
     paths:
       - .github/workflows/build.yml
   workflow_dispatch:
