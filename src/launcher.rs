@@ -113,6 +113,7 @@ fn edition_config_path(root: &Path, edition: install::Edition) -> PathBuf {
     match edition {
         install::Edition::FrV200 => root.join("state").join("director.ini"),
         install::Edition::EnV201 => root.join("state").join("en-v201").join("director.ini"),
+        install::Edition::EnV200 => root.join("state").join("en-v200").join("director.ini"),
     }
 }
 
@@ -138,8 +139,8 @@ pub fn launch() -> io::Result<u8> {
     let saves = prepare_save_directory(&root)?;
     let config = edition_config_path(&root, edition);
     prepare_directory(&root.join("state"))?;
-    if edition == install::Edition::EnV201 {
-        prepare_directory(&root.join("state").join("en-v201"))?;
+    if let Some(parent) = config.parent() {
+        prepare_directory(parent)?;
     }
     println!("save_path={}", saves.display());
     if let Err(error) = crate::oracle_icon::prepare(&game, &root.join("state")) {
@@ -307,7 +308,7 @@ mod edition_tests {
 
     #[test]
     fn save_directory_is_uniform_and_configs_remain_edition_specific() {
-        for edition in [install::Edition::FrV200, install::Edition::EnV201] {
+        for edition in [install::Edition::FrV200, install::Edition::EnV201, install::Edition::EnV200] {
             let root = TestRoot::new();
             let saves = prepare_save_directory(&root.0).unwrap();
             assert_eq!(saves, root.0.join("saves"));
@@ -320,6 +321,7 @@ mod edition_tests {
         let root = Path::new("root");
         assert_eq!(edition_config_path(root, install::Edition::FrV200), root.join("state").join("director.ini"));
         assert_eq!(edition_config_path(root, install::Edition::EnV201), root.join("state").join("en-v201").join("director.ini"));
+        assert_eq!(edition_config_path(root, install::Edition::EnV200), root.join("state").join("en-v200").join("director.ini"));
     }
 
     #[test]

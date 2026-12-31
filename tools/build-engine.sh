@@ -1043,7 +1043,8 @@ for patch_name in \
     0118-jotofix-support-english-v201.patch \
     0119-director-parse-movieidx-ne-relocations.patch \
     0120-director-implement-windows-cursor-xobject.patch \
-    0124-director-skip-empty-video-window-redraw.patch; do
+    0124-director-skip-empty-video-window-redraw.patch \
+    0125-jotofix-support-english-v200-quicktime-cd.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply

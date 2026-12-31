@@ -8,26 +8,28 @@ use std::path::{Path, PathBuf};
 
 const FR_REFERENCE: &str = include_str!("../data/fr-v2-inventory.tsv");
 const EN_REFERENCE: &str = include_str!("../data/en-v201-inventory.tsv");
+const EN_V200_REFERENCE: &str = include_str!("../data/en-v200-inventory.tsv");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Edition { FrV200, EnV201 }
+pub enum Edition { FrV200, EnV201, EnV200 }
 
-const EDITIONS: [Edition; 2] = [Edition::FrV200, Edition::EnV201];
+const EDITIONS: [Edition; 3] = [Edition::FrV200, Edition::EnV201, Edition::EnV200];
 
 impl Edition {
     pub fn id(self) -> &'static str {
-        match self { Self::FrV200 => "fr-v200", Self::EnV201 => "en-v201" }
+        match self { Self::FrV200 => "fr-v200", Self::EnV201 => "en-v201", Self::EnV200 => "en-v200" }
     }
 
     fn reference(self) -> &'static str {
         match self {
             Self::FrV200 => "FR-Windows-2.00-size-inventory",
             Self::EnV201 => "EN-Windows-2.0.1-size-inventory",
+            Self::EnV200 => "EN-Windows-2.00-QuickTime-size-inventory",
         }
     }
 
     fn manifest(self) -> &'static str {
-        match self { Self::FrV200 => FR_REFERENCE, Self::EnV201 => EN_REFERENCE }
+        match self { Self::FrV200 => FR_REFERENCE, Self::EnV201 => EN_REFERENCE, Self::EnV200 => EN_V200_REFERENCE }
     }
 }
 
@@ -260,6 +262,29 @@ mod tests {
         let selected = plan(&entries, "cipher/jewels.map\t200\n").unwrap();
         assert_eq!(selected.len(), 1);
         assert_eq!(selected[0].0.size, 200);
+    }
+
+    #[test]
+    fn hybrid_windows_quicktime_data_forks_are_selected_not_mac_resources() {
+        let mut entries = profile_entries(Edition::EnV200);
+        // Original CD metadata: the data and resource forks share a path.
+        entries.extend([
+            iso::Entry { path: "CIPHER/DUMMY.MOV".into(), size: 3199, offset: 4096 },
+            iso::Entry { path: "MUSIC/CREDITS.AIF".into(), size: 286, offset: 8192 },
+            iso::Entry { path: "CIPHER/STAGE/CCURSOR.XOB".into(), size: 2654, offset: 12288 },
+        ]);
+        let (edition, selected) = select_plan(&entries).unwrap();
+        assert_eq!(edition, Edition::EnV200);
+        assert_eq!(selected.len(), 775);
+        assert_eq!(selected.iter().filter(|(_, path)| path.ends_with(".mov")).count(), 700);
+        assert_eq!(selected.iter().filter(|(_, path)| path.ends_with(".aif")).count(), 29);
+        assert!(selected.iter().any(|(entry, path)| path == "cipher/dummy.mov" && entry.size == 129506));
+        assert!(selected.iter().any(|(entry, path)| path == "music/credits.aif" && entry.size == 1396396));
+        assert!(selected.iter().any(|(entry, path)| path == "cipher/stage/ccursor.xob" && entry.size == 0));
+        assert!(!selected.iter().any(|(_, path)| path.starts_with("qtime/")));
+        // The small resource fork alone cannot match the retail profile.
+        entries.retain(|entry| !(entry.path.eq_ignore_ascii_case("cipher/dummy.mov") && entry.size == 129506));
+        assert!(identify(&entries).is_err());
     }
 
     #[test]
