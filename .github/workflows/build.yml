@@ -3,7 +3,7 @@ name: Build JOTOFix
 on:
   push:
     branches:
-      - validation/english-v200-quicktime-linux
+      - validation/director-foreign-score-loops-linux
     paths:
       - .github/workflows/build.yml
   workflow_dispatch:

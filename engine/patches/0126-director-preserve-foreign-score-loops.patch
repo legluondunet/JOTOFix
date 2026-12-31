@@ -1,0 +1,33 @@
+diff --git a/engines/director/sound.cpp b/engines/director/sound.cpp
+--- a/engines/director/sound.cpp
++++ b/engines/director/sound.cpp
+@@ -174,11 +174,29 @@
+ 	return candidate ? castType2str(candidate->_type) : "missing";
+ }
+ 
++// Stage and secondary windows share the mixer channels. An empty score
++// cell in another live window is not a request to end the owner's loop.
++static bool isForeignScoreLoop(const SoundChannel &channel, Window *sourceWindow, bool forPuppet) {
++	return !forPuppet && sourceWindow && channel.castWindow != sourceWindow &&
++			channel.loopPtr && !channel.stopOnZero &&
++			liveSoundMovie(channel.castWindow, channel.castMovie);
++}
++
+ void DirectorSound::playCastMember(CastMemberID memberID, int soundChannel, bool forPuppet, Window *sourceWindow) {
+ 	if (!assertChannel(soundChannel))
+ 		return;
+ 
+ 	if (memberID.member == 0) {
++		SoundChannel *channel = _channels[soundChannel];
++		// Only protect a still-playing Director 4+ score loop. The owning
++		// score, explicit puppet commands and nonzero members keep their
++		// existing end/replacement semantics.
++		if (g_director->getVersion() >= 400 &&
++				isForeignScoreLoop(*channel, sourceWindow, forPuppet) &&
++				_mixer->isSoundHandleActive(channel->handle)) {
++			debugC(5, kDebugSound, "DirectorSound::playCastMember(): preserving foreign score loop on channel %d", soundChannel);
++			return;
++		}
+ 		// Normally cast member 0 stops the sound.
+ 		// But there are some sounds where it doesn't. Those are:
+ 		//   1. playFile
