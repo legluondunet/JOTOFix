@@ -63,7 +63,11 @@ struct LingoEvent {
     LingoEvent(LEvent ev, int id, ScriptType st, bool p, CastMemberID script, Common::Point pos)
         : LingoEvent(ev,id,kPrimaryHandler,p,pos) { scriptType=st; scriptId=script; }
 };
-struct Sprite { bool _immediate = false; CastMemberID _castId, _scriptId; };
+struct Sprite {
+    bool _immediate = false;
+    CastMemberID _castId, _scriptId;
+    std::vector<int> _behaviors;
+};
 struct Channel { std::vector<int> _scriptInstanceList{1,2}; };
 struct Score {
     uint16 hit = 0;
@@ -138,7 +142,33 @@ int main(int argc, char **argv) {
                 }
             }
         }
-        // Physical mouse immediate behavior stays exactly as before.
+        // D7 behavior instances require indexed physical events even on an
+        // immediate sprite. A synthetic mouseUp would interrupt the drag.
+        vm.version=700; score.hit=1; score.sprites[1]._immediate=true;
+        for (unsigned count : {1u,2u}) {
+            score.sprites[1]._behaviors.resize(count);
+            score.channels[1]._scriptInstanceList.resize(count);
+            for (LEvent edge : {kEventMouseDown,kEventMouseUp}) {
+                Common::Queue<LingoEvent> q;
+                m.queueEvent(q,edge,0,{167,212});
+                assert(q.size()==count+4);
+                for (const auto &ev : q.data) {
+                    assert(ev.event==edge && ev.eventId==q.data.front().eventId);
+                }
+                for (unsigned i=0; i<count; ++i) {
+                    const auto &ev=q.data[i+1];
+                    assert(ev.eventHandlerSourceType==kSpriteHandler && ev.channelId==1);
+                    assert(ev.behaviorIndex==int(i) && ev.pass==(i+1<count));
+                }
+            }
+        }
+        // Unscripted immediate sprites still use the legacy pair.
+        score.sprites[1]._behaviors.clear();
+        score.channels[1]._scriptInstanceList.clear();
+        Common::Queue<LingoEvent> plain;
+        m.queueEvent(plain,kEventMouseDown,0,{1,1});
+        assert(plain.size()==5 && plain.data[3].event==kEventMouseUp);
+        // Keep D4 named and anonymous mouse handlers separate.
         vm.version=404; score.hit=1; score.sprites[1]._immediate=true;
         Common::Queue<LingoEvent> down, up, named;
         m.queueEvent(down,kEventMouseDown,0,{1,1});
@@ -176,7 +206,7 @@ int main(int argc, char **argv) {
         m.castHandler(mouseUp);
         assert(mouseUp.scriptType==kNoScript);
     } else if (mode == "fallback") {
-        for (int version : {400,500,600}) {
+        for (int version : {400,500,600,700}) {
             vm.version=version; score.hit=1;
             for (LEvent key : {kEventKeyDown,kEventKeyUp}) {
                 LingoEvent e(key,1,kCastHandler,false,{1,1},0);
@@ -204,4 +234,4 @@ with tempfile.TemporaryDirectory() as tmp:
             failed.append(mode)
     if failed:
         raise SystemExit("Failed Director keyboard focus tests: " + ", ".join(failed))
-print("Director keyboard focus: event queue, cast dispatch, pointer fallback and legacy mouse checks passed")
+print("Director keyboard focus: event queue, cast dispatch, pointer fallback, D7 indexed presses and legacy mouse checks passed")

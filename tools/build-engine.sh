@@ -1081,6 +1081,8 @@ done
 python3 "$root/tools/test-cast-script-metadata.py" "$source_dir"
 python3 "$root/tools/test-lingo-thaw.py" "$source_dir"
 python3 "$root/tools/test-cast-name-cache.py" "$source_dir"
+# Verify the score behavior handoff and dispatch of physical pointer events together.
+python3 "$root/tools/test-director7-behaviors.py" "$source_dir"
 python3 "$root/tools/test-key-event-focus.py" "$source_dir"
 python3 "$root/tools/test-sdl3-last-used-controller.py" "$source_dir"
 python3 "$root/tools/test-overlay-text.py" "$source_dir"
@@ -1091,7 +1093,6 @@ python3 "$root/tools/test-movieidx-ne.py" "$source_dir"
 python3 "$root/tools/test-win-cursor-xobject.py" "$source_dir"
 python3 "$root/tools/test-foreign-score-loop.py" "$source_dir"
 python3 "$root/tools/test-video-handoff.py" "$source_dir"
-python3 "$root/tools/test-director7-behaviors.py" "$source_dir"
 python3 "$root/tools/test-director7-video-assignment.py" "$source_dir"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
