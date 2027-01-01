@@ -1047,7 +1047,8 @@ for patch_name in \
     0125-jotofix-support-english-v200-quicktime-cd.patch \
     0126-director-preserve-foreign-score-loops.patch \
     0127-director-coalesce-video-end-presentation.patch \
-    0128-director-bound-video-handoff-to-scene.patch; do
+    0128-director-bound-video-handoff-to-scene.patch \
+    0129-director-preserve-video-handoff-across-window-updates.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply

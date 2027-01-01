@@ -6,6 +6,9 @@ on:
       - validation/director-video-handoff-refined-windows
     paths:
       - .github/workflows/build.yml
+      - 'engine/patches/**'
+      - tools/build-engine.sh
+      - tools/test-video-handoff.py
   workflow_dispatch:
     inputs:
       platform:

@@ -52,31 +52,34 @@ struct Sprite { Cast *_cast; CastMemberID _castId; };
 struct Channel {
     Sprite *_sprite;
     void *_widget = this;
-    bool _visible = true, _hideFromStage = false;
-    Common::Rect bounds;
-    Channel(Sprite *s, Common::Rect b):_sprite(s),bounds(b){}
+    bool _visible = true, _hideFromStage = false, _needsDraw = false;
+    Common::Rect bounds, _lastRenderedBbox;
+    Channel(Sprite *s, Common::Rect b):_sprite(s),bounds(b),_lastRenderedBbox(b){}
     Common::Rect getBbox() { return bounds; }
 };
 struct Score { Common::Array<Channel*> _channels; };
 struct Movie { Score *score; Score *getScore(){return score;} };
 struct Surface { Common::Rect getBounds(){return Common::Rect(0,0,640,480);} };
-struct Window { Movie *movie; Surface *surface; Movie *getCurrentMovie(){return movie;} Surface *getSurface(){return surface;} };
+struct Window { Movie *movie; Surface *surface; bool registered; Movie *getCurrentMovie(){return movie;} Surface *getSurface(){return surface;} };
 struct System { uint32 now=0; uint32 getMillis(){return now;} } sys;
 System *g_system=&sys;
-static unsigned lastDeferred=0;
+static unsigned lastDeferred=0, lastForeign=0;
 static const char *lastReason=nullptr;
-void debug(const char *, unsigned count, const char *reason) { lastDeferred=count; lastReason=reason; }
+void debug(const char *, unsigned count, const char *reason, unsigned foreign) {
+    lastDeferred=count; lastReason=reason; lastForeign=foreign;
+}
 struct DirectorEngine {
     Window *_videoHandoffWindow=nullptr;
     Movie *_videoHandoffMovie=nullptr;
     Channel *_videoHandoffChannel=nullptr;
     Common::Rect _videoHandoffRect;
     Common::Array<CastMemberID> _videoHandoffCastIds;
-    uint _videoHandoffDeferredDraws=0;
+    uint _videoHandoffDeferredDraws=0, _videoHandoffForeignUpdates=0;
     uint32 _videoHandoffFirstDeferredAt=0;
     int surface=0,displayed=-1;
     unsigned presentations=0;
     void draw(){displayed=surface; ++presentations;}
+    bool isWindowRegistered(Window *w) const {return w && w->registered;}
     void beginVideoHandoff(Window *, Channel *);
     void finishVideoHandoff(const char *);
     void drawStageUpdate(Window *);
@@ -89,7 +92,7 @@ int main(){
     Score score{{&background,&video,&small}};
     Movie movie{&score}, other{&score};
     Surface surface;
-    Window window{&movie,&surface}, foreign{&other,&surface};
+    Window window{&movie,&surface,true}, foreign{&other,&surface,true};
     DirectorEngine e;
     e.surface=10;
     e.drawStageUpdate(&window);
@@ -97,38 +100,58 @@ int main(){
 
     // Keep an explicitly paused or naturally stopped visible video presentable.
     e.beginVideoHandoff(&window,&video);
-    e.drawStageUpdate(&window);
+    e.drawStageUpdate(&foreign);
     assert(e.presentations==2 && e._videoHandoffWindow==&window);
 
     // Only the old background, small overlays or hidden bitmaps are insufficient.
     video._visible=false;
     e.surface=0;
-    e.drawStageUpdate(&window);
+    e.drawStageUpdate(&foreign);
     overlay._castId=4;
     e.drawStageUpdate(&window);
     assert(e.displayed==10 && e.presentations==2);
 
+    // A foreign redraw must not present the old scene after a destination
+    // bitmap has been assigned but before it is drawn by the video's owner.
+    bg._castId=5; background._needsDraw=true;
+    e.drawStageUpdate(&foreign);
+    assert(e.displayed==10 && e.presentations==2);
+    background._needsDraw=false;
+    background._lastRenderedBbox={0,0,20,20};
+    e.drawStageUpdate(&foreign);
+    assert(e.displayed==10 && e.presentations==2);
+
     // The full-size new background releases on this draw, without the next clip
     // or main-loop boundary, and subsequent draws remain immediate.
-    bg._castId=5; e.surface=20;
+    background._lastRenderedBbox=background.bounds;
+    e.surface=20;
     e.drawStageUpdate(&window);
     assert(e.displayed==20 && e.presentations==3 && !e._videoHandoffWindow);
-    assert(lastDeferred==2 && !strcmp(lastReason,"background"));
+    assert(lastDeferred==4 && lastForeign==4 && !strcmp(lastReason,"background"));
     e.surface=21; e.drawStageUpdate(&window); assert(e.displayed==21);
 
     // Bounded fallback if no replacement ever arrives, even inside a busy loop.
     video._visible=true; e.beginVideoHandoff(&window,&video);
     video._visible=false; e.surface=30; sys.now=1000;
-    e.drawStageUpdate(&window); sys.now=1099; e.drawStageUpdate(&window);
+    e.drawStageUpdate(&window); sys.now=1099; e.drawStageUpdate(&foreign);
     assert(e.displayed==21);
-    sys.now=1100; e.drawStageUpdate(&window);
+    sys.now=1100; e.drawStageUpdate(&foreign);
     assert(e.displayed==30 && !strcmp(lastReason,"deadline"));
 
-    // Foreign windows and explicit transitions must not inherit the hold.
+    // A foreign update does not cancel the protected presentation, but
+    // destroying/replacing the actual owner must release without a stale dereference.
     video._visible=true; e.beginVideoHandoff(&window,&video);
     video._visible=false; e.drawStageUpdate(&window);
     e.surface=40; e.drawStageUpdate(&foreign);
-    assert(e.displayed==40 && !strcmp(lastReason,"window-change"));
+    assert(e.displayed==30 && e._videoHandoffWindow==&window);
+    window.registered=false; e.drawStageUpdate(&foreign);
+    assert(e.displayed==40 && !strcmp(lastReason,"owner-closed"));
+    window.registered=true;
+
+    video._visible=true; e.beginVideoHandoff(&window,&video);
+    window.movie=&other; e.drawStageUpdate(&foreign);
+    assert(!e._videoHandoffWindow && !strcmp(lastReason,"owner-movie-change"));
+    window.movie=&movie; video._visible=false;
 
     // Hidden and offstage sources do not arm; subsequent video resumes.
     e.beginVideoHandoff(&window,&video); assert(!e._videoHandoffWindow);
