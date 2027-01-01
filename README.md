@@ -92,7 +92,13 @@ Log=0
 Fullscreen=1
 ```
 
-Fullscreen defaults to 1 if omitted. Set Fullscreen=0 to use windowed mode. Log=1 enables JOTOFix.log, or use `./JOTOFix --log` for one diagnostic session. When enabled the log is truncated at startup and records installer output, engine stdout/stderr and the exit status while retaining full diagnostics in the file. The terminal omits only known routine diagnostic lines; warnings about unimplemented operations and unexpected errors remain visible, even with Log=0. With logging disabled no new log is written. Engine configuration is stored in state/director.ini; legacy settings are migrated on first launch without overwriting existing state.
+Fullscreen defaults to 1 if omitted. Set Fullscreen=0 to use windowed mode.
+
+- New installations create `JOTOFix.ini` with `Log=0` by default. Existing Log and Fullscreen values are preserved.
+- When `game/` is absent, automatic installation and `--install-only` write `JOTOFix_installer.log` beside the executable, including failures during disc discovery or extraction. A retry replaces the installation log. Ordinary launches, CD inspection, dry runs, verification and refused reinstalls leave it intact.
+- `Log=1` writes `JOTOFix.log` for the current game or diagnostic session. `--log` enables it once without changing the INI. With `Log=0` and no override, an existing session log remains untouched. An installation-only command stops after the installer log. When installation leads directly into the game, the two phases share a session ID and use separate files.
+- Each log records the JOTOFix version and revision, timestamp, action, exit code on normal completion, and available system information. This includes OS and architecture, CPU, RAM, graphics and display details, locale, plus Wine detection and optional Proton hints on Windows builds. Linux also reports distribution, kernel and available desktop/session information. The launcher reads a limited set of fields locally. Ordinary game diagnostics can include local paths. Review logs before sharing them.
+- Game logging captures both engine output streams, including known routine lines hidden from the console. Unexpected warnings and errors remain visible in the terminal even with logging off.
 
 ## Portable layout
 
@@ -100,6 +106,8 @@ Fullscreen defaults to 1 if omitted. Set Fullscreen=0 to use windowed mode. Log=
 JOTOFix
 JEWELS.iso
 JOTOFix.ini
+JOTOFix_installer.log
+JOTOFix.log  (optional)
 docs/
   README.md
   COPYING

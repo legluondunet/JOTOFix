@@ -79,7 +79,7 @@ def metadata(edition):
 
 def check(executable, temp, edition, count, nav_size):
     exe = temp / executable.name
-    shutil.copyfile(executable, exe)
+    shutil.copy2(executable, exe)
     cue = temp / 'JEWELSCD.cue'
     cue.write_bytes(CUE.encode())
     image = metadata(edition)
@@ -91,9 +91,13 @@ def check(executable, temp, edition, count, nav_size):
         # must fail and clean its staging directory before starting the game.
         f.truncate(SECTORS * 2352)
 
-    def run(*args, success=True):
-        result = subprocess.run([str(exe), '--log', *args], cwd=temp, capture_output=True, timeout=120)
-        log = (temp / 'JOTOFix.log').read_text(encoding='utf-8')
+    installer = temp / 'JOTOFix_installer.log'
+    runtime = temp / 'JOTOFix.log'
+
+    def run(*args, success=True, installing=False):
+        flags = [] if installing else ['--log']
+        result = subprocess.run([str(exe), *flags, *args], cwd=temp, capture_output=True, timeout=120)
+        log = (installer if installing else runtime).read_text(encoding='utf-8')
         if (result.returncode == 0) != success:
             raise RuntimeError(log[-1500:])
         return log
@@ -103,14 +107,17 @@ def check(executable, temp, edition, count, nav_size):
         for marker in (f'edition={edition}', f'selected_files={count}', 'logical_bytes=656060416', 'result=plan_ok'):
             assert marker in log, log[:500]
     assert f'Edition: {edition}' in run('--inspect-iso', cue.name)
-    assert 'invalid CD sync pattern' in run(success=False)
+    diagnostic = runtime.read_bytes()
+    assert not installer.exists()
+    assert 'invalid CD sync pattern' in run(success=False, installing=True)
+    assert runtime.read_bytes() == diagnostic
     assert not (temp / 'game').exists() and not (temp / 'game.installing').exists()
     assert not list(temp.glob('*.iso'))
     iso = temp / 'control.iso'
     with iso.open('wb') as f:
         f.write(image)
         f.truncate(SECTORS * BLOCK)
-    assert 'Multiple ISO/CUE' in run(success=False)
+    assert 'Multiple ISO/CUE' in run(success=False, installing=True)
     assert f'edition={edition}' in run('--plan-install', iso.name)
     iso.unlink()
 
@@ -124,16 +131,25 @@ def check(executable, temp, edition, count, nav_size):
         for _ in range(remaining // 512):
             f.write(chunk)
         f.write(block * (remaining % 512))
-    assert 'result=install_ok' in run('--install-only', cue.name)
+    runtime.unlink()
+    install_log = run('--install-only', cue.name, installing=True)
+    assert 'result=install_ok' in install_log and 'action=install-only' in install_log
+    assert 'log_setting=0' in install_log and '[environment]' in install_log
+    assert 'verified_files=' not in install_log and install_log.endswith('exit_code=0\n')
+    assert not runtime.exists()
+    subprocess.run([str(exe), '--verify'], cwd=temp, capture_output=True, check=True, timeout=60)
+    assert not runtime.exists()
     assert not list(temp.glob('*.iso'))
     log = run('--verify')
     assert f'verified_files={count}' in log and f'edition={edition}' in log
     if edition == 'de-windows':
         assert 'cd_version_text=' + 'Z' * 35 in log
+        assert 'cd_version_text=' + 'Z' * 35 in install_log
         assert (temp / 'game/cipher/stage/movieidx.xobj').stat().st_size == 0
     with (temp / 'game' / 'cipher' / 'navload.dxr').open('rb') as f:
         assert f.read() == b'Z' * nav_size
     assert 'Refusing to overwrite' in run('--install-only', cue.name, success=False)
+    assert installer.read_text(encoding='utf-8') == install_log
     print(f'{edition} ISO, CUE/BIN, automatic selection, cleanup, extraction and verification passed.')
 
 

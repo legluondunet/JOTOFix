@@ -121,6 +121,11 @@ fn copy_exact<R: Read + Seek>(reader: &mut R, entry: &iso::Entry, dest: &Path) -
 }
 
 pub fn install(path: &Path, dry_run: bool) -> io::Result<()> {
+    if !dry_run {
+        if let Some(name) = path.file_name() {
+            crate::logging::detail(&format!("image_name={}", name.to_string_lossy().replace(['\r', '\n'], " ")));
+        }
+    }
     let mut image = crate::disc::open(path)?;
     let entries = iso::inspect(&mut image)?;
     let (edition, selected) = select_plan(&entries)?;
@@ -158,11 +163,26 @@ pub fn install(path: &Path, dry_run: bool) -> io::Result<()> {
         return Err(error);
     }
     println!("\nresult=install_ok\ninstall_path={}", game.display());
+    report_cd_version(&game, edition);
     println!("Original NE files are retained as data, not executed.");
     if let Err(error) = crate::oracle_icon::prepare(&game, &root.join("state")) {
         eprintln!("JOTOFix: {error}; icon extraction is optional");
     }
     Ok(())
+}
+
+fn report_cd_version(game: &Path, edition: Edition) {
+    // The German detector has no release number. Keep the CD's short
+    // version string as a diagnostic only, never as an identity check.
+    if edition == Edition::DeWindows {
+        let mut bytes = [0u8; 35];
+        if fs::File::open(game.join("version.txt"))
+            .and_then(|mut file| file.read_exact(&mut bytes)).is_ok() {
+            let text: String = bytes.iter().map(|&b|
+                if b.is_ascii_graphic() { char::from(b) } else { ' ' }).collect();
+            println!("cd_version_text={}", text.trim());
+        }
+    }
 }
 
 // Check the selected resources before launching, without touching an existing installation.
@@ -178,17 +198,7 @@ pub fn verify(game: &Path) -> io::Result<Edition> {
     match matched.as_slice() {
         [(edition, count)] => {
             println!("edition={}\nverified_files={count}\nverification=path_and_size_match", edition.id());
-            // The German detector has no release number. Keep the CD's short
-            // version string as a diagnostic only, never as an identity check.
-            if *edition == Edition::DeWindows {
-                let mut bytes = [0u8; 35];
-                if fs::File::open(game.join("version.txt"))
-                    .and_then(|mut file| file.read_exact(&mut bytes)).is_ok() {
-                    let text: String = bytes.iter().map(|&b|
-                        if b.is_ascii_graphic() { char::from(b) } else { ' ' }).collect();
-                    println!("cd_version_text={}", text.trim());
-                }
-            }
+            report_cd_version(game, *edition);
             Ok(*edition)
         }
         [] => Err(invalid(format!("No supported installation inventory matched:\n{}", failures.join("\n")))),

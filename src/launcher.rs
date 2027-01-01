@@ -7,7 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-fn root() -> io::Result<PathBuf> {
+pub(crate) fn root() -> io::Result<PathBuf> {
     env::current_exe()?.parent().map(Path::to_path_buf)
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Executable directory missing"))
 }
@@ -211,16 +211,32 @@ pub fn launch() -> io::Result<u8> {
     }
 }
 
-pub fn automatic() -> io::Result<u8> {
+// A fresh automatic run can have two phases. --install-only ends after
+// extraction. A refused reinstall must not erase the original installer log.
+pub fn install_or_launch(session: &crate::logging::Session, source: Option<&Path>) -> io::Result<u8> {
     let root = root()?;
     let game = root.join("game");
     match fs::symlink_metadata(&game) {
-        Ok(_) => {},
+        Ok(_) if source.is_some() => {
+            session.runtime("install-refused")?;
+            return Err(io::Error::new(io::ErrorKind::AlreadyExists,
+                format!("Refusing to overwrite {}", game.display())));
+        }
+        Ok(_) => {}
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            install::install(&crate::disc::discover(&root)?, false)?;
+            let action = if source.is_some() { "install-only" } else { "automatic-install" };
+            session.installer(action)?;
+            let image = match source {
+                Some(path) => path.to_path_buf(),
+                None => crate::disc::discover(&root)?,
+            };
+            install::install(&image, false)?;
+            crate::logging::finish(0);
+            if source.is_some() { return Ok(0); }
         }
         Err(e) => return Err(e),
     }
+    session.runtime("launch")?;
     launch()
 }
 

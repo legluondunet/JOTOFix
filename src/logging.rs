@@ -1,8 +1,8 @@
-//! Optional single-session diagnostic log, shared by installer and child engine.
-use std::env;
+//! Separate installation and runtime logs. The parent drains the child engine.
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::Mutex;
 
@@ -11,7 +11,7 @@ static LOG: Mutex<Option<File>> = Mutex::new(None);
 fn log_setting(text: &str) -> io::Result<Option<bool>> {
     let mut section = false;
     let mut setting = None;
-    for line in text.lines() {
+    for line in text.trim_start_matches('\u{feff}').lines() {
         let line = line.trim();
         if line.starts_with('[') && line.ends_with(']') {
             section = line[1..line.len()-1].trim().eq_ignore_ascii_case("JOTOFix");
@@ -50,22 +50,69 @@ fn settings(path: &Path) -> io::Result<bool> {
     Ok(false)
 }
 
-pub fn init(force: bool) -> io::Result<()> {
-    let exe = env::current_exe()?;
-    let root = exe.parent().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound,
-        "Executable directory missing"))?;
-    let enabled = settings(&root.join("JOTOFix.ini"))? || force;
-    if enabled {
-        let path = root.join("JOTOFix.log");
-        let file = File::create(&path)?;
-        *LOG.lock().unwrap() = Some(file);
-        line(false, &format!("JOTOFix {} revision={}", env!("CARGO_PKG_VERSION"),
-            option_env!("JOTOFIX_BUILD_REVISION").unwrap_or("local")));
-        line(false, &format!("log_path={}", path.display()));
-        line(false, &format!("session_start_unix={}", std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()));
+pub(crate) struct Session {
+    root: PathBuf,
+    configured: bool,
+    forced: bool,
+    start: Duration,
+}
+
+impl Session {
+    pub fn new(root: PathBuf, forced: bool) -> io::Result<Self> {
+        let configured = settings(&root.join("JOTOFix.ini"))?;
+        let start = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+        Ok(Self { root, configured, forced, start })
     }
-    Ok(())
+
+    pub fn installer(&self, action: &str) -> io::Result<()> {
+        self.open("JOTOFix_installer.log", action)
+    }
+
+    pub fn runtime(&self, action: &str) -> io::Result<()> {
+        if self.configured || self.forced {
+            self.open("JOTOFix.log", action)?;
+        }
+        Ok(())
+    }
+
+    fn open(&self, filename: &str, action: &str) -> io::Result<()> {
+        let path = self.root.join(filename);
+        // Never follow a stale link or truncate a hard-linked target. Only
+        // replace the named log, and only when this phase actually runs.
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_file() => fs::remove_file(&path)?,
+            Ok(_) => return Err(io::Error::new(io::ErrorKind::InvalidInput,
+                format!("Expected a regular log file: {filename}"))),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+        let file = OpenOptions::new().create_new(true).write(true).open(&path)?;
+        *LOG.lock().unwrap() = Some(file);
+        detail(&format!("JOTOFix {} revision={}", env!("CARGO_PKG_VERSION"),
+            option_env!("JOTOFIX_BUILD_REVISION").unwrap_or("local")));
+        detail(&format!("session_start_unix={}\nsession_id={}-{}",
+            self.start.as_secs(), self.start.as_nanos(), std::process::id()));
+        detail(&format!("action={action}\nlog_setting={}\nlog_override={}",
+            u8::from(self.configured), u8::from(self.forced)));
+        crate::environment::write();
+        Ok(())
+    }
+}
+
+// End the install phase before any runtime diagnostics, including verification.
+// With Log=0 this also leaves the engine's output disconnected from the file.
+pub fn finish(code: u8) {
+    if let Some(mut file) = LOG.lock().unwrap().take() {
+        if let Err(e) = writeln!(file, "exit_code={code}").and_then(|_| file.flush()) {
+            std::eprintln!("JOTOFix log write failed: {e}");
+        }
+    }
+}
+
+// Metadata belongs only in the log. Keep stdout machine-readable for tools
+// that pipe --inspect-iso and --inspect-imports into inventory files.
+pub(crate) fn detail(message: &str) {
+    append(format!("{message}\n").as_bytes());
 }
 
 pub fn enabled() -> bool { LOG.lock().unwrap().is_some() }
@@ -83,9 +130,7 @@ fn append(bytes: &[u8]) {
 pub fn line(stderr: bool, message: &str) {
     if stderr { std::eprintln!("{message}"); }
     else { std::println!("{message}"); }
-    let mut bytes = message.as_bytes().to_vec();
-    bytes.push(b'\n');
-    append(&bytes);
+    detail(message);
 }
 
 // Keep the full diagnostic stream in JOTOFix.log. Only known informational
@@ -197,10 +242,41 @@ mod tests {
     }
 
     #[test]
+    fn first_run_closes_installer_before_optional_runtime_logging() {
+        let id = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("jotofix-logs-{}-{id}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let runtime = root.join("JOTOFix.log");
+        for configured in [false, true] {
+            if configured {
+                fs::write(root.join("JOTOFix.ini"), "[JOTOFix]\nLog=1\n").unwrap();
+            }
+            let session = Session::new(root.clone(), false).unwrap();
+            session.installer("automatic-install").unwrap();
+            detail("installer-marker");
+            finish(0);
+            session.runtime("launch").unwrap();
+            detail("engine-marker");
+            finish(0);
+            let install = fs::read_to_string(root.join("JOTOFix_installer.log")).unwrap();
+            assert!(install.contains("installer-marker") && !install.contains("engine-marker"));
+            assert_eq!(runtime.exists(), configured);
+            if configured {
+                let game = fs::read_to_string(&runtime).unwrap();
+                assert!(game.contains("engine-marker") && !game.contains("installer-marker"));
+                let id = install.lines().find(|s| s.starts_with("session_id=")).unwrap();
+                assert!(game.lines().any(|s| s == id));
+            }
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn log_defaults_and_settings() {
         assert_eq!(log_setting("[scummvm]\nLog=1\n").unwrap(), None);
         assert_eq!(log_setting("[JOTOFix]\nLog=0\n").unwrap(), Some(false));
         assert_eq!(log_setting("[JOTOFix]\nLog=1\n").unwrap(), Some(true));
+        assert_eq!(log_setting("\u{feff}[jotofix]\r\nlog=1\r\n").unwrap(), Some(true));
         assert!(log_setting("[JOTOFix]\nLog=invalid\n").is_err());
     }
 }

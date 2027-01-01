@@ -5,6 +5,7 @@ macro_rules! eprintln {
     ($($arg:tt)*) => { crate::logging::line(true, &format!($($arg)*)) };
 }
 mod logging;
+mod environment;
 mod cue;
 mod disc;
 mod iso;
@@ -104,10 +105,16 @@ fn run(mut args: Vec<std::ffi::OsString>) -> io::Result<u8> {
     let force_log = args.first().map_or(false, |arg| arg == "--log");
     if force_log { args.remove(0); }
     if force_log || !matches!(args.as_slice(), [arg] if arg == "--help" || arg == "--version") {
-        logging::init(force_log)?;
+        let session = logging::Session::new(launcher::root()?, force_log)?;
+        match args.as_slice() {
+            [] => return launcher::install_or_launch(&session, None),
+            [arg, path] if arg == "--install-only" =>
+                return launcher::install_or_launch(&session, Some(Path::new(path))),
+            [arg] if arg == "--launch-only" => session.runtime("launch")?,
+            _ => session.runtime("diagnostic")?,
+        }
     }
     match args.as_slice() {
-        [] => launcher::automatic(),
         [arg] if arg == "--version" => {
             println!("JOTOFix {} (installer prototype; revision {})", env!("CARGO_PKG_VERSION"), option_env!("JOTOFIX_BUILD_REVISION").unwrap_or("local"));
             Ok(0)
@@ -142,19 +149,24 @@ fn run(mut args: Vec<std::ffi::OsString>) -> io::Result<u8> {
         [arg, path] if arg == "--inspect-iso" => inspect_iso(Path::new(path)),
         [arg, path] if arg == "--inspect-imports" => inspect_imports(Path::new(path)),
         [arg, path] if arg == "--plan-install" => { install::install(Path::new(path), true)?; Ok(0) }
-        [arg, path] if arg == "--install-only" => { install::install(Path::new(path), false)?; Ok(0) }
         _ => Err(io::Error::new(io::ErrorKind::InvalidInput, "Invalid arguments. See --help.")),
     }
 }
 
-fn main() -> ExitCode {
-    match run(env::args_os().skip(1).collect()) {
-        Ok(code) => ExitCode::from(code),
+fn execute(args: Vec<std::ffi::OsString>) -> u8 {
+    let code = match run(args) {
+        Ok(code) => code,
         Err(error) => {
             eprintln!("JOTOFix: {error}");
-            ExitCode::FAILURE
+            1
         }
-    }
+    };
+    logging::finish(code);
+    code
+}
+
+fn main() -> ExitCode {
+    ExitCode::from(execute(env::args_os().skip(1).collect()))
 }
 
 // Called once by the native C++ executable's main, before SDL is initialized.
@@ -179,13 +191,7 @@ pub unsafe extern "C" fn jotofix_rust_main(
             .collect();
         #[cfg(windows)]
         let args = std::env::args_os().skip(1).collect();
-        match run(args) {
-            Ok(code) => i32::from(code),
-            Err(error) => {
-                eprintln!("JOTOFix: {error}");
-                1
-            }
-        }
+        i32::from(execute(args))
     });
     result.unwrap_or(1)
 }

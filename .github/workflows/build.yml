@@ -3,12 +3,13 @@ name: Build JOTOFix
 on:
   push:
     branches:
-      - validation/jotofix-german-windows
+      - validation/jotofix-logging-windows
     paths:
       - .github/workflows/build.yml
       - 'src/**'
       - 'data/*-inventory.tsv'
       - tools/test-cue-bin.py
+      - tools/test-logging.py
       - 'engine/patches/**'
       - tools/build-engine.sh
       - tools/test-video-handoff.py
@@ -39,6 +40,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  logging-tests:
+    name: Linux launcher logging tests (no package)
+    if: github.event_name == 'push' || inputs.platform == 'linux' || inputs.platform == 'both'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          cargo +stable test --locked --offline --bin JOTOFix
+          cargo +stable build --locked --offline --bin JOTOFix
+          python3 tools/test-logging.py target/debug/JOTOFix
   audit:
     if: inputs.platform == 'audit'
     name: Audit embedded resource sizes (no build)
@@ -373,6 +387,9 @@ jobs:
           for id in 004e20 004e21 004e22 004e23 004e24 004e25 004e26; do
             grep -E "Entry: ID: 0x${id}," build/icon-test/resources.txt
           done
+      - name: Test installer and runtime logging without game data
+        shell: pwsh
+        run: python tools/test-logging.py build/engine/JOTOFix.exe
       - name: Test CUE/BIN installation with synthetic CD data
         shell: pwsh
         run: python tools/test-cue-bin.py build/engine/JOTOFix.exe
