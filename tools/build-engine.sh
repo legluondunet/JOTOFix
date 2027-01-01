@@ -1074,7 +1074,10 @@ for patch_name in \
     0146-director7-retain-score-video-bounds.patch \
     0147-director7-name-beetle-moves-saves.patch \
     0148-director7-legacy-text-cast-type.patch \
-    0149-director7-name-all-puzzle-saves.patch; do
+    0149-director7-name-all-puzzle-saves.patch \
+    0150-director7-resolve-extensionless-quicktime-links.patch \
+    0151-director7-read-all-xmed-text-records.patch \
+    0152-director7-mask-transparent-text-xtras.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply
@@ -1104,6 +1107,9 @@ python3 "$root/tools/test-director7-film-loops.py" "$source_dir"
 python3 "$root/tools/test-director7-jmb-saves.py" "$source_dir"
 # This regression also covers the 24 room titles and legacy JMB filenames.
 python3 "$root/tools/test-director7-beetle.py" "$source_dir"
+python3 "$root/tools/test-director7-mov-paths.py" "$source_dir"
+python3 "$root/tools/test-director7-xmed.py" "$source_dir"
+python3 "$root/tools/test-director7-text-ink.py" "$source_dir"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-3}"

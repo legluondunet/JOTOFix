@@ -1,0 +1,78 @@
+diff --git a/engines/director/castmember/castmember.h b/engines/director/castmember/castmember.h
+--- a/engines/director/castmember/castmember.h
++++ b/engines/director/castmember/castmember.h
+@@ -30,6 +30,7 @@
+ #include "director/lingo/lingo-object.h"
+ 
+ namespace Graphics {
++class ManagedSurface;
+ class MacWidget;
+ }
+ 
+@@ -68,6 +69,9 @@
+ 	bool isChanged() const { return _isChanged; }
+ 	void setModified(bool modified);
+ 	virtual Graphics::MacWidget *createWidget(Common::Rect &bbox, Channel *channel, SpriteType spriteType) { return nullptr; }
++	// Optional coverage for text rendered by an asset Xtra. The widget
++	// belongs to this channel, even if several sprites share the member.
++	virtual Graphics::ManagedSurface *getWidgetGlyphMask(Graphics::MacWidget *) const { return nullptr; }
+ 	virtual void updateWidget(Graphics::MacWidget *widget, Channel *channel) {}
+ 	virtual void updateFromWidget(Graphics::MacWidget *widget, bool spriteEditable) {}
+ 	virtual Common::Rect getInitialRect() { return _initialRect; }
+diff --git a/engines/director/lingo/xtras-cast/textxtra.h b/engines/director/lingo/xtras-cast/textxtra.h
+--- a/engines/director/lingo/xtras-cast/textxtra.h
++++ b/engines/director/lingo/xtras-cast/textxtra.h
+@@ -56,6 +56,8 @@
+ 
+ 	Graphics::MacWidget *createWidget(Common::Rect &bbox, Channel *channel, SpriteType spriteType) override;
+ 
++	Graphics::ManagedSurface *getWidgetGlyphMask(Graphics::MacWidget *widget) const override;
++
+ 	bool hasField(int field) override;
+ 	Datum getField(int field) override;
+ 	void setField(int field, const Datum &value) override;
+diff --git a/engines/director/lingo/xtras-cast/textxtra.cpp b/engines/director/lingo/xtras-cast/textxtra.cpp
+--- a/engines/director/lingo/xtras-cast/textxtra.cpp
++++ b/engines/director/lingo/xtras-cast/textxtra.cpp
+@@ -209,6 +209,7 @@
+ 		Common::String text;
+ 		if (TextXtra::decodeXMED(data, text)) {
+ 			_text = Common::U32String(text, g_director->getPlatformEncoding());
++			debug("Director Text Xtra: loaded member=%d bytes=%u", (int)_castId, (uint)text.size());
+ 			debugC(3, kDebugText, "TextXtraCastMember::load(): XMED %d: '%s'", it.index, text.c_str());
+ 		} else {
+ 			warning("TextXtraCastMember::load(): XMED %d not decoded", it.index);
+@@ -233,6 +234,11 @@
+ 	return widget;
+ }
+ 
++Graphics::ManagedSurface *TextXtraCastMember::getWidgetGlyphMask(Graphics::MacWidget *widget) const {
++	// createWidget() always creates a MacText for this member class.
++	return widget ? static_cast<Graphics::MacText *>(widget)->getGlyphMask() : nullptr;
++}
++
+ bool TextXtraCastMember::hasField(int field) {
+ 	switch (field) {
+ 	case kTheText:
+@@ -268,6 +274,7 @@
+ 	switch (field) {
+ 	case kTheText:
+ 		_text = Common::U32String(d.asString(), Common::kUtf8);
++		debug("Director Text Xtra: assigned member=%d chars=%u", (int)_castId, (uint)_text.size());
+ 		_loaded = true;
+ 		setModified(true);
+ 		return;
+diff --git a/engines/director/channel.cpp b/engines/director/channel.cpp
+--- a/engines/director/channel.cpp
++++ b/engines/director/channel.cpp
+@@ -176,6 +176,10 @@
+ 			if (widget)
+ 				pd.srfMask = widget->getGlyphMask();
+ 		}
++	} else if (_sprite->_cast && _sprite->_cast->_type == kCastXtra && pd.ink == kInkTypeBackgndTrans) {
++		// Text Xtras draw white on black, but the score may also use
++		// white as its transparent key. Keep the actual glyph pixels.
++		pd.srfMask = _sprite->_cast->getWidgetGlyphMask(_widget);
+ 	}
+ 
+ 	return pd;

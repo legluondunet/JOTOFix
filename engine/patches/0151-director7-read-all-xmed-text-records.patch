@@ -1,0 +1,84 @@
+diff --git a/engines/director/lingo/xtras-cast/textxtra.cpp b/engines/director/lingo/xtras-cast/textxtra.cpp
+--- a/engines/director/lingo/xtras-cast/textxtra.cpp
++++ b/engines/director/lingo/xtras-cast/textxtra.cpp
+@@ -48,6 +48,57 @@
+ 	return c - 'a' + 10;
+ }
+ 
++static bool readHex(const byte *src, uint count, uint32 &value) {
++	value = 0;
++	for (uint i = 0; i < count; ++i) {
++		if (!isHexDigit(src[i]))
++			return false;
++		value = (value << 4) + hexValue(src[i]);
++	}
++	return true;
++}
++
++// Hermes-Paige can split one document across multiple 0002 records.
++// Their offsets count original bytes, so join before converting to Unicode.
++// The stored record length includes the 0x03 separator but not the 20
++// characters of ASCII-hex header. Style and font records are not text.
++static bool decodeXMEDRecords(const Common::Array<byte> &data, uint32 pos, Common::String &text) {
++	const uint32 size = data.size();
++	Common::String result;
++	while (pos < size) {
++		uint32 tag, length, offset;
++		if (size - pos < 21 || data[pos] != 3 || !readHex(&data[pos + 1], 4, tag))
++			return false;
++		if (tag > 2)
++			break;
++		if (!readHex(&data[pos + 5], 8, length) || !readHex(&data[pos + 13], 8, offset) ||
++				length == 0 || length > size - pos - 20)
++			return false;
++
++		const uint32 end = pos + 20 + length;
++		pos += 21;
++		if (tag == 2) {
++			if (offset != result.size() || pos == end || data[pos++] != 0)
++				return false;
++			const uint32 start = pos;
++			while (pos < end && isHexDigit(data[pos]))
++				++pos;
++			uint32 bytes;
++			if (pos == start || pos - start > 8 || pos == end || data[pos] != ',' ||
++					!readHex(&data[start], pos - start, bytes))
++				return false;
++			++pos;
++			if (bytes != end - pos || memchr(data.data() + pos, 0, bytes))
++				return false;
++			const char *str = (const char *)data.data() + pos;
++			result.append(str, str + bytes);
++		}
++		pos = end;
++	}
++	text = result;
++	return true;
++}
++
+ // XMED payload is an ASCII-hex serialized Hermes-Paige document:
+ // "FFFF" header, then 0x00 <hex length> ',' <text>, then style runs.
+ bool decodeXMED(const Common::Array<byte> &data, Common::String &text) {
+@@ -55,7 +106,12 @@
+ 	if (size < 4 || memcmp(data.data(), "FFFF", 4) != 0)
+ 		return false;
+ 
+-	for (uint32 i = 0; i + 2 < size; i++) {
++	// Preserve the plain length-prefixed reader for unframed documents.
++	for (uint32 i = 4; size - i >= 3; ++i) {
++		if (data[i] == 3 && size - i >= 5 &&
++				(!memcmp(&data[i + 1], "0000", 4) || !memcmp(&data[i + 1], "0002", 4)))
++			return decodeXMEDRecords(data, i, text);
++
+ 		if (data[i] != 0x00)
+ 			continue;
+ 
+@@ -72,7 +128,7 @@
+ 			continue;
+ 		j++;
+ 
+-		if (j + len > size)
++		if (len > size - j)
+ 			continue;
+ 
+ 		uint32 printable = 0;
