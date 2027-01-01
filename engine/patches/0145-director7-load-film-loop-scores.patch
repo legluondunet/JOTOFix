@@ -1,0 +1,72 @@
+diff --git a/engines/director/castmember/filmloop.cpp b/engines/director/castmember/filmloop.cpp
+--- a/engines/director/castmember/filmloop.cpp
++++ b/engines/director/castmember/filmloop.cpp
+@@ -222,14 +222,14 @@
+ 
+ 	Common::SeekableReadStreamEndian *loop = nullptr;
+ 	uint16 filmLoopId = 0;
+-		uint32 tag = 0;
++	uint32 tag = 0;
+ 
+ 	if (_cast->_version < kFileVer400) {
+ 		// Director 3 and below should have a SCVW resource
+ 		filmLoopId = _castId + _cast->_castIDoffset;
+ 		tag = MKTAG('S', 'C', 'V', 'W');
+ 		loop = _cast->getResource(tag, filmLoopId);
+-	} else if (_cast->_version >= kFileVer400 && _cast->_version < kFileVer700) {
++	} else if (_cast->_version < kFileVer800) {
+ 		for (auto &it : _children) {
+ 			if (it.tag == MKTAG('S', 'C', 'V', 'W')) {
+ 				filmLoopId = it.index;
+@@ -252,7 +252,14 @@
+ 	if (loop) {
+ 		debugC(2, kDebugLoading, "****** FilmLoopCastMember::load(): Loading '%s' id: %d, %d bytes", tag2str(tag), filmLoopId, (int)loop->size());
+ 		_score = new Score(g_director->getCurrentMovie(), false);
++		// D7 SCVW uses the normal wrapped score format, with references
++		// relative to the cast containing this loop, not the current movie.
++		if (_cast->_version >= kFileVer700)
++			_score->_filmLoopCastLib = _cast->_castLibID;
+ 		_score->loadFrames(*loop, _cast->_version, true);
++		if (_score->_filmLoopCastLib)
++			debug("JOTOFix cast probe: D7 film loop cast=%d member=%d frames=%u",
++					_score->_filmLoopCastLib, _castId, (uint)_score->_scoreCache.size());
+ 		delete loop;
+ 	} else {
+ 		warning("FilmLoopCastMember::load(): Film loop not found");
+diff --git a/engines/director/score.cpp b/engines/director/score.cpp
+--- a/engines/director/score.cpp
++++ b/engines/director/score.cpp
+@@ -2423,6 +2423,22 @@
+ }
+ 
+ void Score::setSpriteCasts() {
++	// Resolve self references before Sprite::setCast looks up the member.
++	// D7 reads sprite libraries as signed words and sound libraries as
++	// unsigned words. Empty sound channels can carry the -2 sentinel.
++	if (_filmLoopCastLib) {
++		auto resolve = [this](CastMemberID &id) {
++			if (!id.member || (int16)id.castLib == -2)
++				id = CastMemberID();
++			else if ((int16)id.castLib == -1)
++				id.castLib = _filmLoopCastLib;
++		};
++		resolve(_currentFrame->_mainChannels.sound1);
++		resolve(_currentFrame->_mainChannels.sound2);
++		for (auto *sprite : _currentFrame->_sprites)
++			resolve(sprite->_castId);
++	}
++
+ 	// Update sprite cache of cast pointers/info
+ 	for (uint16 j = 0; j < _currentFrame->_sprites.size(); j++) {
+ 		_currentFrame->_sprites[j]->setCast(_currentFrame->_sprites[j]->_castId, !_currentFrame->_sprites[j]->_stretch);
+diff --git a/engines/director/score.h b/engines/director/score.h
+--- a/engines/director/score.h
++++ b/engines/director/score.h
+@@ -183,6 +183,7 @@
+ 	Datum _scriptChannelScriptInstance;
+ 
+ 	Common::Array<Frame *> _scoreCache;
++	int _filmLoopCastLib = 0; // Owner of a D7 SCVW score, zero for ordinary scores
+ 
+ 	// On demand frames loading
+ 	uint32 _version;

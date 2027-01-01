@@ -70,6 +70,12 @@ PUZ11 sets the immediate flag on each tile before the score attaches its mouse b
 
 Retest with `--log`. On the outer ring, the stone just below the horizontal on the right opens PUZ11. Let its 6.1-second room clip finish naturally. Click the middle of a piece to rotate it, then drag it and release. Look for `event=mouseDown` and `behavior=99` on a tile in the log. The stone immediately to the right of the bottom Oracle opens PUZ21. Check that the room clip is visible before clicking to skip it. The log records the source and sprite sizes at assignment, and the click targets and behavior counts for testing puzzle controls.
 
+Build 192 reached the altar and recorded a win in Connections (PUZ15). The original altar script highlights a stone and starts the trip to the chosen puzzle. It has no puzzle preview in the center. The center button appears after all 24 puzzles have been solved or forfeited.
+
+- 0144 registers FileIO for the 3.0 projector and routes Save and Open to the JOTOFix panels. The shared cast stores the current room and the results of 24 puzzles in its own JMB format. Saves use `saves/jewels1v300-*.txt`, separate from Director 4 files. The panel and FileIO validate the format before loading, and a complete save is required for atomic replacement. Test a new save, a reload after restarting, and a replacement.
+- 0145 loads the four shared gem animations as Director 7 film loops. Each contains 20 frames. After solving PUZ15, check for the animated gem, then the small jewel near the top of the inner ring back at the altar.
+- 0146 retains the score dimensions of the altar departure and return videos until their decoders are ready. Check playback on first entry and after a return.
+
 This edition uses `state/en-v300/director.ini`, the local `saves/` directory and the default icon. The Director 4 icon extractor requires a different cast. BudAPI and FileXtra are partially implemented. Menu availability, videos, save dialogs and gameplay still need testing on the original CD.
 
 Other commands:

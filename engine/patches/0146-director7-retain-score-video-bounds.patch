@@ -1,0 +1,15 @@
+diff --git a/engines/director/sprite.cpp b/engines/director/sprite.cpp
+--- a/engines/director/sprite.cpp
++++ b/engines/director/sprite.cpp
+@@ -626,6 +626,11 @@
+ 
+ 		if (replaceDims) {
+ 			Common::Rect dims = _cast->getInitialRect();
++			// A D7 QuickTime Xtra may not know its dimensions yet. Keep
++			// the authored score bounds until the decoder is loaded by
++			// Channel::replaceSprite instead of copying an empty rectangle.
++			if (_cast->_type == kCastDigitalVideo && g_director->getVersion() >= 700 && dims.isEmpty())
++				return;
+ 			switch (_cast->_type) {
+ 			case kCastShape:
+ 			case kCastText:
