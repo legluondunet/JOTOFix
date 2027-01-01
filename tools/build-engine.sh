@@ -1073,7 +1073,8 @@ for patch_name in \
     0145-director7-load-film-loop-scores.patch \
     0146-director7-retain-score-video-bounds.patch \
     0147-director7-name-beetle-moves-saves.patch \
-    0148-director7-legacy-text-cast-type.patch; do
+    0148-director7-legacy-text-cast-type.patch \
+    0149-director7-name-all-puzzle-saves.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply

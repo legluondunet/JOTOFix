@@ -1,0 +1,57 @@
+diff --git a/engines/director/joto-location.h b/engines/director/joto-location.h
+--- a/engines/director/joto-location.h
++++ b/engines/director/joto-location.h
+@@ -21,12 +21,48 @@
+ 	return movie;
+ }
+ 
+-// Jewels 3.0 numbers its rooms independently of Director 4 stone IDs.
+-// Only use names verified against the English JMB edition.
++// puzButton01..24 from the English 3.0 altar, in PUZ order. The
++// stone IDs and several titles differ from the Director 4 releases.
++// Keep the existing JOTOFix spelling of Beetle Moves for save files.
+ inline const char *jmbRoomTitle(const Common::String &stem) {
+-	if (stem == "puz00") return "Altar";
+-	if (stem == "puz15") return "Connections";
+-	if (stem == "puz23") return "Beetle Moves";
++	if (stem.size() != 5 || !stem.hasPrefix("puz") || !digit(stem[3]) || !digit(stem[4]))
++		return nullptr;
++
++	static const char *const titles[] = {
++		"Altar",  // 00
++		"Leap of the Locust",  // 01
++		"Horses of Asvah",  // 02
++		"Square of Ganj Dareh",  // 03
++		"Hall of the Night Sky",  // 04
++		"Equations",  // 05
++		"The Maze",  // 06
++		"Navigation",  // 07
++		"Assembler",  // 08
++		"Chato Spin",  // 09
++		"Runes",  // 10
++		"Pentablocks",  // 11
++		"Hawks & Doves",  // 12
++		"Tablet Sequence",  // 13
++		"Volumes",  // 14
++		"Connections",  // 15
++		"Slider",  // 16
++		"Two-Sided Puzzle",  // 17
++		"Saqqara",  // 18
++		"Spinner",  // 19
++		"Multi-Matching",  // 20
++		"Control Rods",  // 21
++		"Jump Solitaire",  // 22
++		"Beetle Moves",  // 23
++		"Sowing Seeds",  // 24
++	};
++	const uint room = (stem[3] - '0') * 10 + stem[4] - '0';
++	if (room < sizeof(titles) / sizeof(titles[0]))
++		return titles[room];
++
++	// Special movies outside the 24 puzzles. The shared cast routes
++	// Oracle clues for 99 to 00, and 33 contains the ending.
++	if (room == 33) return "Epilogue";
++	if (room == 99) return "Altar Room";
+ 	return nullptr;
+ }
+ 

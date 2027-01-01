@@ -18,10 +18,14 @@ def section(file, first, end, anchor=""):
 types = section("types.cpp", "const char *const castTypes[]", "const char *castType2str")
 query = section("castmember/castmember.cpp", "case kTheCastType:", "case kTheFileName:",
                 "Datum CastMember::getField(")
-location = section("joto-location.h", "inline Common::String movieStem", "inline int puzzleFromMovie")
+location = section("joto-location.h", "inline bool digit", "inline int puzzleFromMovie")
+save_location = section("util.cpp", "if (jotoUsesJmbSaves()) {", "int puzzle = JotoLocation::puzzleFromMovie",
+                        "static Common::String jotoSaveLocation(")
+new_file = section("joto-save-dialog.h", "Common::String uniqueFile(", "int count() const")
 dialog = section("joto-save-dialog.h", "Common::String displayName(", "void refreshFiles(")
 program = r"""
 #include <cassert>
+#include <cstdio>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -35,6 +39,12 @@ struct Engine {
 namespace Common {
 struct String : std::string {
     using std::string::string;
+    template<class... Args> static String format(const char *fmt, Args... args) {
+        char buf[128];
+        const int n = std::snprintf(buf, sizeof(buf), fmt, args...);
+        assert(n>0 && n<(int)sizeof(buf));
+        return buf;
+    }
     String(const std::string &s) : std::string(s) {}
     bool hasPrefix(const String &s) const { return find(s)==0; }
     bool hasPrefixIgnoreCase(const String &s) const { return hasPrefix(s); }
@@ -62,11 +72,21 @@ Common::String query(int field, int _type=kCastText) {
 namespace JotoLocation {
 """ + location + r"""
 }
+bool jotoUsesJmbSaves() { return true; }
+Common::String saveLocation(const Common::String &movie) {
+""" + save_location + r"""
+    return "";
+}
+struct TimeDate { int tm_year, tm_mon, tm_mday, tm_hour, tm_min, tm_sec; };
+struct System {
+    void getTimeAndDate(TimeDate &now) { now = {100, 0, 2, 3, 4, 5}; }
+} systemMock, *g_system = &systemMock;
 struct Dialog {
+    Common::String _level;
     bool _jmb = true;
     Common::String _prefix = "jewels1v300-", _suffix = ".txt";
     std::vector<Common::String> _files;
-""" + dialog + r"""
+""" + dialog + new_file + r"""
 };
 int main() {
     assert(query(kTheCastType)=="text" && query(kTheType)=="field");
@@ -80,10 +100,38 @@ int main() {
     assert(query(kTheCastType)=="text" && query(kTheType)=="text");
 
     using namespace JotoLocation;
-    assert(std::string(jmbRoomTitle(movieStem("JOTO:PUZ23.DXR")))=="Beetle Moves");
-    assert(std::string(jmbRoomTitle("puz00"))=="Altar");
-    assert(std::string(jmbRoomTitle("puz15"))=="Connections");
-    assert(!jmbRoomTitle("stone_23") && !jmbRoomTitle("puz22"));
+    const char *titles[] = {
+        "Altar", "Leap of the Locust", "Horses of Asvah", "Square of Ganj Dareh",
+        "Hall of the Night Sky", "Equations", "The Maze", "Navigation", "Assembler",
+        "Chato Spin", "Runes", "Pentablocks", "Hawks & Doves", "Tablet Sequence",
+        "Volumes", "Connections", "Slider", "Two-Sided Puzzle", "Saqqara",
+        "Spinner", "Multi-Matching", "Control Rods", "Jump Solitaire", "Beetle Moves",
+        "Sowing Seeds"
+    };
+    for (unsigned room = 0; room < 100; ++room) {
+        const auto id = Common::String::format("%02u", room);
+        const auto stem = "puz" + id;
+        const char *title = room <= 24 ? titles[room] :
+            room==33 ? "Epilogue" : room==99 ? "Altar Room" : nullptr;
+        if (!title) {
+            assert(!jmbRoomTitle(stem));
+            continue;
+        }
+        Dialog d;
+        d._level = saveLocation("C:\\game\\JOTO\\PUZ"+id+".DXR");
+        assert(d._level == title && saveLocation("JOTO:"+stem+".dxr")==title);
+        const auto expected = d._level + "_2000-01-02_03-04-05";
+        const auto file = d._prefix + expected + d._suffix;
+        assert(d.newFile()==file && d.displayName(file)==expected);
+        const auto legacy = d._prefix + "Puzzle " + id + "_2000-01-02_03-04-05.txt";
+        d._files.push_back(legacy);
+        assert(d.displayName(legacy)==expected && d._files[0]==legacy);
+        d._files.push_back(file);
+        assert(d.newFile()==d._prefix+expected+"-02.txt");
+        assert(d.displayName(legacy)!=d.displayName(file));
+    }
+    for (const char *bad : {"", "stone_23", "puz", "puz7", "puz007", "puz0x", "puz/1", "abc07"})
+        assert(!jmbRoomTitle(bad));
     Dialog panel;
     const Common::String old="jewels1v300-Puzzle 23_2000-01-02_03-04-05.txt";
     const Common::String label="Beetle Moves_2000-01-02_03-04-05";
@@ -91,7 +139,7 @@ int main() {
     assert(panel.displayName(old)==label && panel._files[0]==old);
     assert(panel.displayName("Puzzle 23_2000-01-02_03-04-05-02")==label+"-02");
     for (const char *s : {"Puzzle 23", "Puzzle 23_notes", "Puzzle 23_2000-01-02_03-04-05-x1",
-            "Puzzle 23_2000-01-02_03-04-05 extra", "Puzzle 22_2000-01-02_03-04-05"})
+            "Puzzle 23_2000-01-02_03-04-05 extra", "Puzzle 25_2000-01-02_03-04-05"})
         assert(panel.displayName(s)==s);
     panel._files.push_back(panel._prefix+label+panel._suffix);
     assert(panel.displayName(old)=="Puzzle 23_2000-01-02_03-04-05");
@@ -105,4 +153,4 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run([os.environ.get("CXX_FOR_BUILD", "c++"), "-std=c++11", "-Wall", "-Wextra", "-Werror",
                     "-x", "c++", "-", "-o", str(target)], input=program, text=True, check=True)
     subprocess.run([str(target)], check=True)
-print("Director 7 legacy castType and Beetle Moves save label checks passed")
+print("Director 7 legacy castType, 24 puzzle titles, special rooms and save filename checks passed")
