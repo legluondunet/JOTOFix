@@ -16,6 +16,9 @@ handoff = channel[start:channel.index("\n\t\t} else {", start)]
 end = events.index("channel->_scriptInstanceList.push_back(instance);", events.index("void Score::createScriptInstances("))
 bind = events[events.rindex("\n\t\t\t}\n", 0, end) + len("\n\t\t\t}\n"):end]
 
+start = events.index("bool synthesizeImmediate =", events.index("void Movie::queueEvent("))
+policy = events[start:events.index("if (synthesizeImmediate && _vm->getVersion() < 500)", start)]
+
 program = r"""
 #include <cassert>
 #include <vector>
@@ -33,7 +36,14 @@ struct Sprite {
     int _scriptId = 0, _spriteListIdx = 1, _copyBackMask = kSCBSpriteListIdx;
     SpriteInfo _spriteInfo{13, 13};
     std::vector<int> _behaviors;
+    bool _immediate = false;
 };
+bool legacyPair(Sprite *sprite) {
+    Engine *_vm = g_director;
+    (void)_vm;
+""" + policy + r"""
+    return synthesizeImmediate;
+}
 struct Channel {
     Sprite live, *_sprite = &live;
     int _startFrame = 13, _endFrame = 13;
@@ -61,6 +71,15 @@ int main() {
     c.update(&action);
     assert(c._startFrame == 14 && c._endFrame == 15);
     assert(c.live._spriteListIdx == 2 && c.live._behaviors == action._behaviors);
+    // A tile sets immediate before the score attaches its behavior.
+    // The synthesized pair lacks an index and would never reach that behavior.
+    assert(!legacyPair(nullptr));
+    assert(!legacyPair(&c.live));
+    c.live._immediate = true;
+    assert(!legacyPair(&c.live));
+    engine.version = 400;
+    assert(legacyPair(&c.live));
+    engine.version = 700;
     Behavior a, b;
     attach(a, 23);
     attach(b, 26);
@@ -69,6 +88,7 @@ int main() {
     blank._spriteListIdx = 0;
     c.update(&blank);
     assert(c.live._behaviors.empty() && c._startFrame == -1 && c._endFrame == -1);
+    assert(legacyPair(&c.live));  // no behavior after the span
     engine.version = 400;
     Channel legacy;
     legacy.update(&action);
@@ -82,4 +102,4 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run([os.environ.get("CXX_FOR_BUILD", "c++"), "-std=c++11", "-Wall", "-Wextra",
                     "-Werror", str(source), "-o", str(target)], check=True)
     subprocess.run([str(target)], check=True)
-print("Director 7 puppet behavior and spriteNum checks passed")
+print("Director 7 puppet behavior, spriteNum and immediate mouse checks passed")

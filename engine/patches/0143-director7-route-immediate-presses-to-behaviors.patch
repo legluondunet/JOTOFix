@@ -1,0 +1,15 @@
+diff --git a/engines/director/lingo/lingo-events.cpp b/engines/director/lingo/lingo-events.cpp
+--- a/engines/director/lingo/lingo-events.cpp
++++ b/engines/director/lingo/lingo-events.cpp
+@@ -721,6 +721,11 @@
+ 		uint16 spriteId = keyEvent ? 0 : _score->getMouseSpriteIDFromPos(pos);
+ 		Sprite *sprite = keyEvent ? nullptr : _score->getSpriteById(spriteId);
+ 		bool synthesizeImmediate = sprite && sprite->_immediate;
++		// D7 behaviors receive indexed events. The legacy immediate pair
++		// has no behavior index, so resolveScriptEvent drops both halves
++		// and a drag never sees the physical press.
++		if (synthesizeImmediate && _vm->getVersion() >= 700 && !sprite->_behaviors.empty())
++			synthesizeImmediate = false;
+ 		if (synthesizeImmediate && _vm->getVersion() < 500) {
+ 			// Immediate mode controls the execution of legacy, scopeless
+ 			// sprite scripts. D4 named mouseDown/mouseUp handlers need the

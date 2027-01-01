@@ -66,7 +66,9 @@ To test, wait for the first Oracle speech to finish, move onto the outer stone j
 
 Build 189 reached rooms 21 and 11 from the altar on Windows. The room script assigns a QuickTime member to sprite 46 and calls `updateStage` while the first score frame is still running. Patch 0142 refreshes the sprite dimensions after the decoder has loaded and enables video updates in that same Lingo handler. Stretched sprites retain their assigned dimensions. The first frame should now replace the black placeholder while the movie plays.
 
-Retest with `--log`. On the outer ring, the stone just below the horizontal on the right opens PUZ11. Let its 6.1-second room clip finish naturally. The stone immediately to the right of the bottom Oracle opens PUZ21. Check that the room clip is visible before clicking to skip it. The log records the source and sprite sizes at assignment, and the click targets and behavior counts for testing puzzle controls.
+PUZ11 sets the immediate flag on each tile before the score attaches its mouse behavior. The legacy immediate path synthesizes two events without a behavior index, so the D7 dispatcher ignores them. Patch 0143 sends the physical press and release through the existing indexed behavior queue. The Director 4 input path is unchanged.
+
+Retest with `--log`. On the outer ring, the stone just below the horizontal on the right opens PUZ11. Let its 6.1-second room clip finish naturally. Click the middle of a piece to rotate it, then drag it and release. Look for `event=mouseDown` and `behavior=99` on a tile in the log. The stone immediately to the right of the bottom Oracle opens PUZ21. Check that the room clip is visible before clicking to skip it. The log records the source and sprite sizes at assignment, and the click targets and behavior counts for testing puzzle controls.
 
 This edition uses `state/en-v300/director.ini`, the local `saves/` directory and the default icon. The Director 4 icon extractor requires a different cast. BudAPI and FileXtra are partially implemented. Menu availability, videos, save dialogs and gameplay still need testing on the original CD.
 
