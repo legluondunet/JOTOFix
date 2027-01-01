@@ -1,0 +1,157 @@
+diff --git a/engines/director/director.h b/engines/director/director.h
+--- a/engines/director/director.h
++++ b/engines/director/director.h
+@@ -350,6 +350,10 @@
+ 	Common::Array<CastMemberID> _videoHandoffCastIds;
+ 	uint _videoHandoffDeferredDraws = 0;
+ 	uint _videoHandoffForeignUpdates = 0;
++	uint _videoHandoffDirectDraws = 0;
++	uint _videoHandoffAllowedDraws = 0;
++	uint32 _videoHandoffArmedAt = 0;
++	bool _videoHandoffStageDraw = false;
+ 	uint32 _videoHandoffFirstDeferredAt = 0;
+ 	Graphics::ManagedSurface *_surface;
+ 	Graphics::Primitives *_primitives;
+diff --git a/engines/director/graphics.cpp b/engines/director/graphics.cpp
+--- a/engines/director/graphics.cpp
++++ b/engines/director/graphics.cpp
+@@ -317,12 +317,18 @@
+ 		_videoHandoffCastIds.push_back(channel->_sprite ? channel->_sprite->_castId : CastMemberID());
+ 	_videoHandoffDeferredDraws = 0;
+ 	_videoHandoffForeignUpdates = 0;
++	_videoHandoffDirectDraws = 0;
++	_videoHandoffAllowedDraws = 0;
++	_videoHandoffArmedAt = g_system->getMillis();
++	debug("Director video handoff begin: ms=%u", _videoHandoffArmedAt);
+ }
+ 
+ void DirectorEngine::finishVideoHandoff(const char *reason) {
+ 	if (_videoHandoffWindow) {
+-		debug("Director video handoff: deferred=%u release=%s foreign=%u",
+-				_videoHandoffDeferredDraws, reason, _videoHandoffForeignUpdates);
++		debug("Director video handoff: deferred=%u release=%s foreign=%u direct=%u allowed=%u elapsed_ms=%u",
++				_videoHandoffDeferredDraws, reason, _videoHandoffForeignUpdates,
++				_videoHandoffDirectDraws, _videoHandoffAllowedDraws,
++				g_system->getMillis() - _videoHandoffArmedAt);
+ 		_videoHandoffWindow = nullptr;
+ 		_videoHandoffMovie = nullptr;
+ 		_videoHandoffChannel = nullptr;
+@@ -382,10 +388,21 @@
+ 			}
+ 		}
+ 	}
++	if (_videoHandoffWindow)
++		++_videoHandoffAllowedDraws;
++	_videoHandoffStageDraw = true;
+ 	draw();
++	_videoHandoffStageDraw = false;
+ }
+ 
+ void DirectorEngine::draw() {
++	// Diagnostic only. Direct palette/movie-loading draws may bypass
++	// updateStage; count and report them without changing presentation.
++	if (_videoHandoffWindow && !_videoHandoffStageDraw) {
++		++_videoHandoffDirectDraws;
++		if (_videoHandoffDirectDraws <= 4)
++			debug("Director video handoff direct draw: ms=%u count=%u", g_system->getMillis(), _videoHandoffDirectDraws);
++	}
+ 	_wm->renderZoomBox(true);
+ 	_wm->draw();
+ 	g_system->updateScreen();
+diff --git a/engines/director/window.cpp b/engines/director/window.cpp
+--- a/engines/director/window.cpp
++++ b/engines/director/window.cpp
+@@ -39,6 +39,7 @@
+ #include "director/sound.h"
+ #include "director/sprite.h"
+ #include "director/castmember/castmember.h"
++#include "director/castmember/text.h"
+ #include "director/debugger/debugtools.h"
+ #include "graphics/managed_surface.h"
+ 
+@@ -283,6 +284,9 @@
+ 			renderChannel(chan, chan->_lastRenderedBbox, blitTo, chan == hiliteChannel);
+ 		}
+ 		renderChannel(chan, bbox, blitTo, chan == hiliteChannel);
++		if (blitTo == _window->getSurface() && chan->_sprite && chan->_sprite->_cast &&
++				chan->_sprite->_cast->_type == kCastText)
++			static_cast<TextCastMember *>(chan->_sprite->_cast)->traceTextDraw(_currentMovie, chan);
+ 		chan->_needsDraw = false;
+ 		chan->_lastRenderedBbox = bbox;
+ 		chan->_lastTrail = chan->isTrail();
+diff --git a/engines/director/castmember/text.cpp b/engines/director/castmember/text.cpp
+--- a/engines/director/castmember/text.cpp
++++ b/engines/director/castmember/text.cpp
+@@ -19,7 +19,9 @@
+  *
+  */
+ 
++#include "common/debug.h"
+ #include "common/events.h"
++#include "common/system.h"
+ #include "common/memstream.h"
+ 
+ #include "graphics/macgui/macbutton.h"
+@@ -429,6 +431,7 @@
+ 	if (_ptext.equals(Common::U32String(text)))
+ 		return;
+ 
++	const uint oldLength = _ptext.size();
+ 	_rtext = text;
+ 	_ptext = Common::U32String(text);
+ 
+@@ -440,6 +443,25 @@
+ 	Graphics::MacText *target = getWidget();
+ 	if (target)
+ 		target->setText(_ftext);
++
++	Movie *movie = g_director->getCurrentMovie();
++	_traceTextDrawBudget = 8;
++	debug("Director text change: ms=%u movie=%s cast=%u old_len=%u new_len=%u font=%u size=%u widget=%d",
++			g_system->getMillis(), movie ? movie->getMacName().c_str() : "<none>",
++			(unsigned)_castId, oldLength, (unsigned)_ptext.size(),
++			(unsigned)_fontId, (unsigned)_fontSize, (int)(target != nullptr));
++}
++
++void TextCastMember::traceTextDraw(Movie *movie, Channel *channel) {
++	if (!_traceTextDrawBudget || !movie || !channel)
++		return;
++	--_traceTextDrawBudget;
++	const Common::Rect bbox = channel->getBbox();
++	debug("Director text draw: ms=%u movie=%s cast=%u sprite=%d len=%u visible=%d hidden=%d widget=%d bbox=%d,%d,%d,%d fg=%08x bg=%08x",
++			g_system->getMillis(), movie->getMacName().c_str(), (unsigned)_castId,
++			channel->_priority, (unsigned)_ptext.size(), (int)channel->_visible,
++			(int)channel->_hideFromStage, (int)(channel->_widget != nullptr),
++			bbox.left, bbox.top, bbox.right, bbox.bottom, (unsigned)_fgcolor, (unsigned)_bgcolor);
+ }
+ 
+ int TextCastMember::getLineCount() {
+diff --git a/engines/director/castmember/text.h b/engines/director/castmember/text.h
+--- a/engines/director/castmember/text.h
++++ b/engines/director/castmember/text.h
+@@ -29,6 +29,8 @@
+ }
+ 
+ namespace Director {
++
++class Movie;
+ 
+ class TextCastMember : public CastMember {
+ public:
+@@ -131,6 +133,7 @@
+ 	Common::U32String getText();
+ 	Common::String getRawText();
+ 	void setRawText(const Common::String &text);
++	void traceTextDraw(Movie *movie, Channel *channel);
+ 
+ private:
+ 	Graphics::MacWidget *createWindowOrWidget(Common::Rect &bbox, Common::Rect dims, Graphics::MacFont *macFont);
+@@ -138,6 +141,8 @@
+ 	uint32 _bgcolor;
+ 	uint32 _fgcolor;
+ 	bool _bgColorSet;
++	// Bounded diagnostics for dynamically changed text, never the text itself.
++	uint _traceTextDrawBudget = 0;
+ };
+ 
+ } // End of namespace Director

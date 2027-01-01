@@ -65,7 +65,8 @@ struct System { uint32 now=0; uint32 getMillis(){return now;} } sys;
 System *g_system=&sys;
 static unsigned lastDeferred=0, lastForeign=0;
 static const char *lastReason=nullptr;
-void debug(const char *, unsigned count, const char *reason, unsigned foreign) {
+void debug(const char *, unsigned) {}
+void debug(const char *, unsigned count, const char *reason, unsigned foreign, unsigned, unsigned, unsigned) {
     lastDeferred=count; lastReason=reason; lastForeign=foreign;
 }
 struct DirectorEngine {
@@ -75,6 +76,9 @@ struct DirectorEngine {
     Common::Rect _videoHandoffRect;
     Common::Array<CastMemberID> _videoHandoffCastIds;
     uint _videoHandoffDeferredDraws=0, _videoHandoffForeignUpdates=0;
+    uint _videoHandoffDirectDraws=0, _videoHandoffAllowedDraws=0;
+    uint32 _videoHandoffArmedAt=0;
+    bool _videoHandoffStageDraw=false;
     uint32 _videoHandoffFirstDeferredAt=0;
     int surface=0,displayed=-1;
     unsigned presentations=0;
