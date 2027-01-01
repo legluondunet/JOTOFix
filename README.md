@@ -60,6 +60,10 @@ Build 186 installed all 373 files and started Director 7, then repeatedly failed
 
 The 3.0 shared script checks for a `#quickTimeMedia` member on sprite 15 before it replaces the corridor clip with `intro.mov`. Patch 0140 preserves this type for QuickTime Xtra members, supports the sprite properties `mTime` and `mRate`, and reports the result of relinking their video files. Older digital video members retain their original Lingo type. Test uninterrupted playback, click to skip on a second launch and check two successive Oracle clues.
 
+Build 188 played the intro and Oracle clips on Windows. The 3.0 altar selects puzzles by pointing at stones, with no keyboard movement in that room. The script sets the artwork on 24 puppet sprites before the next score span adds their mouse behaviors. Patch 0141 carries the behavior list and span across these updates and sets each cloned behavior's `spriteNum` before dispatch. The Director 4 profiles keep the old code path.
+
+To test, wait for the first Oracle speech to finish, move onto the outer stone just above the three o'clock position, then click once it lights up. The center is (406, 217) on the 640×480 stage. With `--log`, look for `JOTOFix cast probe: D7` with `mouseEnter` on sprite 23, member 104, then `mouseDown` with member 224 and a transition to `puz01.dxr`. Six other stones remain inactive until their groups are complete.
+
 This edition uses `state/en-v300/director.ini`, the local `saves/` directory and the default icon. The Director 4 icon extractor requires a different cast. BudAPI and FileXtra are partially implemented. Menu availability, videos, save dialogs and gameplay still need testing on the original CD.
 
 Other commands:
