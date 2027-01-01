@@ -214,25 +214,35 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Install Rust GNU target
-        shell: pwsh
-        run: rustup target add --toolchain stable x86_64-pc-windows-gnu
       - uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           path-type: inherit
           update: true
           install: >-
-            git make mingw-w64-x86_64-gcc
-            mingw-w64-x86_64-pkgconf
-            mingw-w64-x86_64-cmake
-            mingw-w64-x86_64-ninja
-            mingw-w64-x86_64-python
-            mingw-w64-x86_64-freetype
-            mingw-w64-x86_64-libpng
-            mingw-w64-x86_64-libjpeg-turbo
-            mingw-w64-x86_64-zlib
-            mingw-w64-x86_64-giflib
+            git make mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-freetype
+            mingw-w64-ucrt-x86_64-libpng
+            mingw-w64-ucrt-x86_64-libjpeg-turbo
+            mingw-w64-ucrt-x86_64-zlib
+            mingw-w64-ucrt-x86_64-giflib
+            mingw-w64-ucrt-x86_64-rust
+      - name: Verify native UCRT64 toolchain
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          test "$MSYSTEM" = UCRT64
+          test "$MINGW_PREFIX" = /ucrt64
+          /ucrt64/bin/gcc.exe --version
+          /ucrt64/bin/rustc.exe -vV
+          /ucrt64/bin/cargo.exe --version
+          /ucrt64/bin/rustc.exe -vV | tr -d '\r' | grep -Fx 'host: x86_64-pc-windows-gnu'
+          /ucrt64/bin/pkgconf.exe --static --libs freetype2 libpng libjpeg zlib
+          test -f /ucrt64/lib/libgif.a
       - name: Build pinned static SDL3
         shell: msys2 {0}
         run: |
@@ -284,8 +294,8 @@ jobs:
             }
           done < build/engine/docs/linked-libraries.txt
           # Preserve notices and exact package versions for the static build.
-          if test -d /mingw64/share/licenses; then
-            cp -R /mingw64/share/licenses build/engine/docs/third-party-licenses
+          if test -d /ucrt64/share/licenses; then
+            cp -R /ucrt64/share/licenses build/engine/docs/third-party-licenses
           fi
           pacman -Q | tee build/engine/docs/build-packages.txt
           if grep -Ei '^SDL[23]\\.dll' build/engine/docs/linked-libraries.txt; then

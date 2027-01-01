@@ -15,7 +15,7 @@ while (( ${#pending[@]} )); do
         [[ -z "${seen[$key]+x}" ]] || continue
         seen["$key"]=1
         # Windows system DLLs are supplied by Windows, not redistributed.
-        candidate="$(find /mingw64/bin -maxdepth 1 -iname "$dll" -print -quit)"
+        candidate="$(find "${MINGW_PREFIX:-/mingw64}/bin" -maxdepth 1 -iname "$dll" -print -quit)"
         if [[ -n "$candidate" ]]; then
             cp "$candidate" "$dest/"
             pending+=("$dest/$(basename "$candidate")")

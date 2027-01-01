@@ -1094,7 +1094,7 @@ if [[ "${JOTOFIX_WINDOWS_STATIC:-0}" == 1 ]]; then
     mkdir -p "$pkgconf_wrapper"
     cat > "$pkgconf_wrapper/pkg-config" <<'PKGCONF'
 #!/usr/bin/env bash
-exec /mingw64/bin/pkgconf.exe --static "$@"
+exec "${MINGW_PREFIX:-/mingw64}/bin/pkgconf.exe" --static "$@"
 PKGCONF
     chmod +x "$pkgconf_wrapper/pkg-config"
     export PATH="$pkgconf_wrapper:$PATH"
@@ -1279,6 +1279,7 @@ esac
 integrated="${JOTOFIX_INTEGRATED:-0}"
 if [[ "$integrated" == 1 ]]; then
     rust_target=()
+    cargo_cmd=(cargo +stable)
     rust_target_dir="$root/build/rust-integrated"
     case "$(uname -s)" in
         Linux)
@@ -1291,7 +1292,15 @@ if [[ "$integrated" == 1 ]]; then
             platform=windows
             exe=JOTOFix.exe
             rust_target=(--target x86_64-pc-windows-gnu)
-            export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$(cygpath -m /mingw64/bin/gcc.exe)"
+            mingw_prefix="${MINGW_PREFIX:-/mingw64}"
+            export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$(cygpath -m "$mingw_prefix/bin/gcc.exe")"
+            if [[ "${MSYSTEM:-}" == UCRT64 ]]; then
+                # Use MSYS2's UCRT-native Rust toolchain, not rustup's
+                # MSVCRT GNU distribution, to match the C++ runtime.
+                cargo_cmd=("$mingw_prefix/bin/cargo.exe")
+                export RUSTC="$(cygpath -m "$mingw_prefix/bin/rustc.exe")"
+                export RUSTDOC="$(cygpath -m "$mingw_prefix/bin/rustdoc.exe")"
+            fi
             ;;
         *) echo "Unsupported integrated platform" >&2; exit 1 ;;
     esac
@@ -1451,8 +1460,8 @@ PYICON
         export JOTOFIX_ENGINE_SOURCE="$(cygpath -m "$source_dir")"
         export CARGO_TARGET_DIR="$(cygpath -m "$rust_target_dir")"
     fi
-    (cd "$root" && cargo +stable test "${rust_target[@]}" --locked --offline --release --lib --features integrated)
-    rust_output="$(cd "$root" && cargo +stable rustc "${rust_target[@]}" --locked --offline --release --lib --features integrated -- --print native-static-libs 2>&1)" || { echo "$rust_output" >&2; exit 1; }
+    (cd "$root" && "${cargo_cmd[@]}" test "${rust_target[@]}" --locked --offline --release --lib --features integrated)
+    rust_output="$(cd "$root" && "${cargo_cmd[@]}" rustc "${rust_target[@]}" --locked --offline --release --lib --features integrated -- --print native-static-libs 2>&1)" || { echo "$rust_output" >&2; exit 1; }
     echo "$rust_output"
     rust_lib="$rust_target_dir/release/libjotofix.a"
     if [[ "$platform" == windows ]]; then
