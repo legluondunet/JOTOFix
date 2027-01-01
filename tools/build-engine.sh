@@ -1066,7 +1066,8 @@ for patch_name in \
     0138-jotofix-director7-english-v300.patch \
     0139-jotofix-director7-projector-quicktime.patch \
     0140-director7-quicktime-member-and-sprite-properties.patch \
-    0141-director7-keep-score-behaviors-on-puppet-sprites.patch; do
+    0141-director7-keep-score-behaviors-on-puppet-sprites.patch \
+    0142-director7-refresh-video-sprite-after-loading.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply
@@ -1090,6 +1091,7 @@ python3 "$root/tools/test-win-cursor-xobject.py" "$source_dir"
 python3 "$root/tools/test-foreign-score-loop.py" "$source_dir"
 python3 "$root/tools/test-video-handoff.py" "$source_dir"
 python3 "$root/tools/test-director7-behaviors.py" "$source_dir"
+python3 "$root/tools/test-director7-video-assignment.py" "$source_dir"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-3}"

@@ -64,6 +64,10 @@ Build 188 played the intro and Oracle clips on Windows. The 3.0 altar selects pu
 
 To test, wait for the first Oracle speech to finish, move onto the outer stone just above the three o'clock position, then click once it lights up. The center is (406, 217) on the 640×480 stage. With `--log`, look for `JOTOFix cast probe: D7` with `mouseEnter` on sprite 23, member 104, then `mouseDown` with member 224 and a transition to `puz01.dxr`. Six other stones remain inactive until their groups are complete.
 
+Build 189 reached rooms 21 and 11 from the altar on Windows. The room script assigns a QuickTime member to sprite 46 and calls `updateStage` while the first score frame is still running. Patch 0142 refreshes the sprite dimensions after the decoder has loaded and enables video updates in that same Lingo handler. Stretched sprites retain their assigned dimensions. The first frame should now replace the black placeholder while the movie plays.
+
+Retest with `--log`. On the outer ring, the stone just below the horizontal on the right opens PUZ11. Let its 6.1-second room clip finish naturally. The stone immediately to the right of the bottom Oracle opens PUZ21. Check that the room clip is visible before clicking to skip it. The log records the source and sprite sizes at assignment, and the click targets and behavior counts for testing puzzle controls.
+
 This edition uses `state/en-v300/director.ini`, the local `saves/` directory and the default icon. The Director 4 icon extractor requires a different cast. BudAPI and FileXtra are partially implemented. Menu availability, videos, save dialogs and gameplay still need testing on the original CD.
 
 Other commands:
