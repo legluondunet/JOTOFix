@@ -1,0 +1,105 @@
+diff --git a/engines/director/director.cpp b/engines/director/director.cpp
+--- a/engines/director/director.cpp
++++ b/engines/director/director.cpp
+@@ -406,15 +406,16 @@
+ 		// is visible even when playback is paused and step() renders nothing
+ 		DT::renderPendingWindow();
+ 
+-		// All windows have completed this iteration. Present the final
+-		// stage state instead of intermediate video-handoff redraws.
+-		finishVideoHandoff("frame");
+-		draw();
++		// A movie can remove a video and render its destination in separate
++		// iterations. Check the stage here just as we do for updateStage.
++		drawStageUpdate(nullptr);
+ 		while (!_windowsToForget.empty()) {
+ 			Window *window = _windowsToForget.back();
+ 			_windowsToForget.pop_back();
+ 			for (size_t i = 0; i < _windowList.size(); i++) {
+ 				if (_windowList[i] == window) {
++					if (window == _videoHandoffWindow)
++						finishVideoHandoff("owner-closed");
+ 					_windowList.remove_at(i);
+ 					// FIXME: force window to be removed from WM
+ 					window->decRefCount();
+diff --git a/engines/director/director.h b/engines/director/director.h
+--- a/engines/director/director.h
++++ b/engines/director/director.h
+@@ -225,6 +225,7 @@
+ 	void draw();
+ 	void beginVideoHandoff(Window *window, Channel *video);
+ 	void finishVideoHandoff(const char *reason);
++	// A null window denotes the main loop's composite of all windows.
+ 	void drawStageUpdate(Window *window);
+ 
+ 	Graphics::Primitives *getInkPrimitives();
+@@ -355,6 +356,7 @@
+ 	Common::Rect _videoHandoffRect;
+ 	Common::Array<CastMemberID> _videoHandoffCastIds;
+ 	uint _videoHandoffDeferredDraws = 0;
++	uint _videoHandoffDeferredFrames = 0;
+ 	uint _videoHandoffForeignUpdates = 0;
+ 	uint _videoHandoffDirectDraws = 0;
+ 	uint _videoHandoffAllowedDraws = 0;
+diff --git a/engines/director/graphics.cpp b/engines/director/graphics.cpp
+--- a/engines/director/graphics.cpp
++++ b/engines/director/graphics.cpp
+@@ -316,6 +316,7 @@
+ 	for (Channel *channel : score->_channels)
+ 		_videoHandoffCastIds.push_back(channel->_sprite ? channel->_sprite->_castId : CastMemberID());
+ 	_videoHandoffDeferredDraws = 0;
++	_videoHandoffDeferredFrames = 0;
+ 	_videoHandoffForeignUpdates = 0;
+ 	_videoHandoffDirectDraws = 0;
+ 	_videoHandoffAllowedDraws = 0;
+@@ -325,10 +326,10 @@
+ 
+ void DirectorEngine::finishVideoHandoff(const char *reason) {
+ 	if (_videoHandoffWindow) {
+-		debug("Director video handoff: deferred=%u release=%s foreign=%u direct=%u allowed=%u elapsed_ms=%u",
++		debug("Director video handoff: deferred=%u release=%s foreign=%u direct=%u allowed=%u elapsed_ms=%u held_frames=%u",
+ 				_videoHandoffDeferredDraws, reason, _videoHandoffForeignUpdates,
+ 				_videoHandoffDirectDraws, _videoHandoffAllowedDraws,
+-				g_system->getMillis() - _videoHandoffArmedAt);
++				g_system->getMillis() - _videoHandoffArmedAt, _videoHandoffDeferredFrames);
+ 		_videoHandoffWindow = nullptr;
+ 		_videoHandoffMovie = nullptr;
+ 		_videoHandoffChannel = nullptr;
+@@ -340,10 +341,11 @@
+ 
+ void DirectorEngine::drawStageUpdate(Window *window) {
+ 	if (_videoHandoffWindow) {
++		const uint32 handoffLimitMs = 100;
+ 		// updateStage composites the whole desktop, even when called by a
+ 		// different movie-in-a-window. A foreign update is not evidence that
+ 		// the originating video window has installed its replacement scene.
+-		if (window != _videoHandoffWindow)
++		if (window && window != _videoHandoffWindow)
+ 			++_videoHandoffForeignUpdates;
+ 		if (!isWindowRegistered(_videoHandoffWindow)) {
+ 			finishVideoHandoff("owner-closed");
+@@ -373,15 +375,22 @@
+ 
+ 			if (backgroundReady) {
+ 				finishVideoHandoff("background");
+-			} else if (!videoStillVisible) {
++			} else if (videoStillVisible) {
++				// Present a stopped video normally. Keep watching briefly in
++				// case the script moves it offstage in a later iteration.
++				if (!window && g_system->getMillis() - _videoHandoffArmedAt >= handoffLimitMs)
++					finishVideoHandoff("visible");
++			} else {
+ 				// Only suppress the gap after the old video has actually left.
+ 				// Never delay script execution; bound the suppression in case a
+ 				// script intentionally reveals the old background without replacing it.
+ 				const uint32 now = g_system->getMillis();
+ 				if (!_videoHandoffDeferredDraws)
+ 					_videoHandoffFirstDeferredAt = now;
+-				if (now - _videoHandoffFirstDeferredAt < 100) {
++				if (now - _videoHandoffFirstDeferredAt < handoffLimitMs) {
+ 					++_videoHandoffDeferredDraws;
++					if (!window)
++						++_videoHandoffDeferredFrames;
+ 					return;
+ 				}
+ 				finishVideoHandoff("deadline");

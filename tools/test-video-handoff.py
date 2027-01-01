@@ -17,7 +17,9 @@ for name in ("beginVideoHandoff", "finishVideoHandoff", "drawStageUpdate"):
     m = re.search(r"void DirectorEngine::" + name + r"\([^\n]*\) \{\n.*?\n\}", graphics, re.S)
     assert m, name
     methods.append(m.group(0))
-assert re.search(r'finishVideoHandoff\("frame"\);\s*draw\(\);', director)
+# Execute the real end-of-iteration presentation as well as Lingo's path.
+frame = director.split("DT::renderPendingWindow();", 1)[1].split("while (!_windowsToForget.empty())", 1)[0]
+assert frame.strip()
 assert re.search(r'finishVideoHandoff\("transition"\);\s*window->playTransition', lingo)
 stage = lingo.split("void LB::b_updateStage(int nargs)", 1)[1].split("////////////////////", 1)[0]
 assert stage.index("movie->getWindow()->render();") < stage.index("g_director->drawStageUpdate(window);")
@@ -63,11 +65,11 @@ struct Surface { Common::Rect getBounds(){return Common::Rect(0,0,640,480);} };
 struct Window { Movie *movie; Surface *surface; bool registered; Movie *getCurrentMovie(){return movie;} Surface *getSurface(){return surface;} };
 struct System { uint32 now=0; uint32 getMillis(){return now;} } sys;
 System *g_system=&sys;
-static unsigned lastDeferred=0, lastForeign=0;
+static unsigned lastDeferred=0, lastForeign=0, lastFrames=0;
 static const char *lastReason=nullptr;
 void debug(const char *, unsigned) {}
-void debug(const char *, unsigned count, const char *reason, unsigned foreign, unsigned, unsigned, unsigned) {
-    lastDeferred=count; lastReason=reason; lastForeign=foreign;
+void debug(const char *, unsigned count, const char *reason, unsigned foreign, unsigned, unsigned, unsigned, unsigned frames=0) {
+    lastDeferred=count; lastReason=reason; lastForeign=foreign; lastFrames=frames;
 }
 struct DirectorEngine {
     Window *_videoHandoffWindow=nullptr;
@@ -76,6 +78,7 @@ struct DirectorEngine {
     Common::Rect _videoHandoffRect;
     Common::Array<CastMemberID> _videoHandoffCastIds;
     uint _videoHandoffDeferredDraws=0, _videoHandoffForeignUpdates=0;
+    uint _videoHandoffDeferredFrames=0;
     uint _videoHandoffDirectDraws=0, _videoHandoffAllowedDraws=0;
     uint32 _videoHandoffArmedAt=0;
     bool _videoHandoffStageDraw=false;
@@ -87,6 +90,7 @@ struct DirectorEngine {
     void beginVideoHandoff(Window *, Channel *);
     void finishVideoHandoff(const char *);
     void drawStageUpdate(Window *);
+    void drawFrame(){''' + frame + r'''}
 };
 ''' + "\n".join(methods) + r'''
 int main(){
@@ -165,6 +169,40 @@ int main(){
     e.beginVideoHandoff(&window,&video);
     e.finishVideoHandoff("new-video");
     e.surface=50; e.drawStageUpdate(&window); assert(e.displayed==50);
+
+    // The movie moves the video offstage between iterations. It stays
+    // logically visible, and the next bitmap may still need rendering.
+    sys.now=2000; e.beginVideoHandoff(&window,&video);
+    e.drawFrame(); assert(e.displayed==50);
+    video.bounds={-2000,-2000,-1360,-1680}; e.surface=0;
+    unsigned before=e.presentations;
+    sys.now=2010; e.drawFrame();
+    assert(e.displayed==50 && e.presentations==before);
+    for (int i=0; i<5; ++i) e.drawStageUpdate(&window);
+    bg._castId=6; background._needsDraw=true;
+    e.drawStageUpdate(&foreign); sys.now=2030; e.drawFrame();
+    assert(e.displayed==50 && e.presentations==before);
+    background._needsDraw=false; e.surface=60; e.drawFrame();
+    assert(e.displayed==60 && e.presentations==before+1 && !e._videoHandoffWindow);
+    assert(lastFrames==2 && lastDeferred==8 && lastForeign==1 && !strcmp(lastReason,"background"));
+
+    // Bound a gap across frames from the first skipped presentation, even
+    // across clock wraparound. Repeated updates cannot restart the timer.
+    video.bounds={0,0,640,320}; sys.now=0xffffff80u;
+    e.beginVideoHandoff(&window,&video); video._visible=false;
+    e.surface=70; sys.now=0xffffffc0u; e.drawFrame();
+    sys.now+=99; e.drawStageUpdate(&foreign); e.drawFrame();
+    assert(e.displayed==60 && e._videoHandoffWindow==&window);
+    ++sys.now; e.drawFrame();
+    assert(e.displayed==70 && !strcmp(lastReason,"deadline") && lastFrames==2);
+
+    // A long pause remains presentable and cannot leave the guard armed.
+    video._visible=true; e.beginVideoHandoff(&window,&video);
+    e.surface=80; sys.now+=100; e.drawFrame();
+    assert(e.displayed==80 && !e._videoHandoffWindow && !strcmp(lastReason,"visible"));
+    e.beginVideoHandoff(&window,&video); video._visible=false; e.drawFrame();
+    window.registered=false; e.surface=90; e.drawFrame();
+    assert(e.displayed==90 && !strcmp(lastReason,"owner-closed"));
 }
 '''
 with tempfile.TemporaryDirectory() as tmp:
