@@ -3,13 +3,14 @@ name: Build JOTOFix
 on:
   push:
     branches:
-      - validation/jotofix-logging-windows
+      - validation/jotofix-about-a-windows
     paths:
       - .github/workflows/build.yml
       - 'src/**'
       - 'data/*-inventory.tsv'
       - tools/test-cue-bin.py
       - tools/test-logging.py
+      - tools/test-overlay-text.py
       - 'engine/patches/**'
       - tools/build-engine.sh
       - tools/test-video-handoff.py

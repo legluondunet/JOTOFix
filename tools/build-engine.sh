@@ -789,10 +789,16 @@ version = re.search(r'^version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"', Path(sys.argv[
 revision = os.environ["JOTOFIX_BUILD_REVISION"]
 if revision != "local" and not re.fullmatch(r"[a-fA-F0-9]{7,40}", revision):
     raise SystemExit("Invalid JOTOFix build revision")
+run = os.environ.get("GITHUB_RUN_NUMBER", "")
+if run and not re.fullmatch(r"[0-9]{1,10}", run):
+    raise SystemExit("Invalid JOTOFix build number")
+build = f"Build {run} · {revision[:7]}" if run else revision[:7]
 text = f"JOTOFix {version}-{revision[:7]} by Legluondunet"
 Path("graphics/joto-build-info.h").write_text(
     f'#define JOTOFIX_ABOUT_TEXT "{text}"\n'
     f'#define JOTOFIX_VERSION_TEXT "{version}-{revision[:7]}"\n'
+    f'#define JOTOFIX_RELEASE_TEXT "{version}"\n'
+    f'#define JOTOFIX_BUILD_TEXT "{build}"\n', encoding="utf-8"
 )
 print(f"About: {text}")
 PYABOUT
@@ -1055,7 +1061,8 @@ for patch_name in \
     0133-jotofix-support-german-windows.patch \
     0134-jotofix-german-ui.patch \
     0135-jotofix-german-save-labels.patch \
-    0136-jotofix-about-game-edition.patch; do
+    0136-jotofix-about-game-edition.patch \
+    0137-jotofix-about-two-sections.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply
