@@ -1,6 +1,6 @@
 # JOTOFix
 
-A dedicated native Jewels of the Oracle runtime derived from the GPL-3.0-or-later Director engine of ScummVM. The original French Windows v2.00 CD is the first reference edition. English Windows v2.0.1 is also supported and has passed initial native Linux gameplay testing (French regression passed). English Windows v2.00 (individual QuickTime movies, hybrid PC/Mac CD) has a separate experimental import and detection profile; runtime testing is pending. Native Windows gameplay and exhaustive puzzle/edition coverage remain pending. No original game assets are distributed.
+A dedicated native Jewels of the Oracle runtime derived from the GPL-3.0-or-later Director engine of ScummVM. The original French Windows v2.00 CD is the first reference edition. English Windows v2.0.1 is also supported and has passed initial native Linux gameplay testing (French regression passed). English Windows v2.00 (individual QuickTime movies, hybrid PC/Mac CD) has a separate experimental import and detection profile; runtime testing is pending. The German Windows CD has a separate experimental import and detection profile. Its release number and gameplay on original media still need confirmation. No original game assets are distributed.
 
 ## Current development baseline
 
@@ -31,7 +31,7 @@ The Director source revision is pinned in [engine/source.lock](engine/source.loc
 
 Download **JOTOFix-linux-x86_64-single-dev** or **JOTOFix-windows-x64-static-dev** from the full **Build JOTOFix** workflow. Artifacts expire after one day. Select Windows, Linux or both on manual dispatch; audit measures resource sizes without compiling. Builds run only on manual dispatch to conserve CI minutes and storage. Both Linux and Windows runtime executables are stripped before upload. Full debug executables are opt-in via the debug_symbols input. A successful build removes older archives of the same kind on its branch. Download any reference version you need to keep locally. These are development builds, not final releases.
 
-Extract the full artifact. For a fresh installation, place one original Windows CD image beside JOTOFix. Use a single ISO or a CUE file together with the BIN it names. Supported editions are French v2.00, English v2.0.1 and experimental English v2.00 QuickTime. No MSYS2 installation is needed. Older development builds may include required runtime DLLs; keep any supplied DLLs beside their executable.
+Extract the full artifact. For a fresh installation, place one original Windows CD image beside JOTOFix. Use a single ISO or a CUE file together with the BIN it names. Supported editions are French v2.00, English v2.0.1, experimental English v2.00 QuickTime and experimental German Windows. No MSYS2 installation is needed. Older development builds may include required runtime DLLs; keep any supplied DLLs beside their executable.
 
 Linux:
 
@@ -46,7 +46,9 @@ Windows (PowerShell):
 .\JOTOFix.exe
 ```
 
-The launcher installs if game/ does not exist, verifies all file paths and sizes of exactly one supported retail inventory (187 French v2.00, 182 English v2.0.1, or 775 English v2.00 QuickTime files), restores embedded engine resources, and launches the game. Existing incomplete installations are reported, not overwritten. The inventory is not cryptographic edition authentication. Apple QuickTime installers, nonempty Macintosh resource-fork duplicates, legacy drivers, demo files and legacy setup executables are excluded from installation. English v2.00 retains the actual QuickTime media data forks and zero-length aliases from the Windows tree.
+The launcher installs if game/ does not exist, verifies all file paths and sizes of exactly one supported retail inventory (187 French v2.00, 182 English v2.0.1, 775 English v2.00 QuickTime, or 189 German Windows files), restores embedded engine resources, and launches the game. Existing incomplete installations are reported, not overwritten. The inventory is not cryptographic edition authentication. Apple QuickTime installers, nonempty Macintosh resource-fork duplicates, legacy drivers, demo files and legacy setup executables are excluded from installation. English v2.00 retains the actual QuickTime media data forks and zero-length aliases from the Windows tree.
+
+The German profile (`de-windows`) selects the Windows data forks on hybrid discs, including the 405,236-byte retail `CIPHER/NAVLOAD.DXR` and 29 CMV containers. Director checks the original ScummVM signatures for the German Windows release at startup. The launcher writes the short `VERSION.TXT` text to the log during verification. Settings use `state/de-windows/director.ini`. Saves stay in `saves/` and use descriptive German location names. Use a separate installation folder for each edition.
 
 Other commands:
 

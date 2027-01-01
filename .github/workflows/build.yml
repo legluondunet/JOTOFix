@@ -3,10 +3,11 @@ name: Build JOTOFix
 on:
   push:
     branches:
-      - validation/jotofix-cue-bin-windows
+      - validation/jotofix-german-windows
     paths:
       - .github/workflows/build.yml
       - 'src/**'
+      - 'data/*-inventory.tsv'
       - tools/test-cue-bin.py
       - 'engine/patches/**'
       - tools/build-engine.sh

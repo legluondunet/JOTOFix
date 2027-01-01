@@ -1051,7 +1051,10 @@ for patch_name in \
     0129-director-preserve-video-handoff-across-window-updates.patch \
     0130-director-trace-video-presentation-and-text-updates.patch \
     0131-jotofix-lingo-map-save-location.patch \
-    0132-director-guard-video-handoff-across-frames.patch; do
+    0132-director-guard-video-handoff-across-frames.patch \
+    0133-jotofix-support-german-windows.patch \
+    0134-jotofix-german-ui.patch \
+    0135-jotofix-german-save-labels.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply

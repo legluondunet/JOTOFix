@@ -1,0 +1,291 @@
+diff --git a/backends/events/default/default-events.cpp b/backends/events/default/default-events.cpp
+index c0d79a7..7195d89 100644
+--- a/backends/events/default/default-events.cpp
++++ b/backends/events/default/default-events.cpp
+@@ -266,13 +266,16 @@ bool DefaultEventManager::pollEvent(Common::Event &event) {
+ 				PauseToken pt;
+ 				if (g_engine)
+ 					pt = g_engine->pauseEngine();
+-				const Common::U32String message = Joto::label("Do you really want to return to the Launcher?\nAny unsaved progress will be lost.", "Voulez-vous vraiment revenir au menu principal ?\nToute progression non enregistrée sera perdue.");
++				const Common::U32String message = Joto::label(
++					"Do you really want to return to the Launcher?\nAny unsaved progress will be lost.",
++					"Voulez-vous vraiment revenir au menu principal ?\nToute progression non enregistrée sera perdue.",
++					"Wirklich zum Startmenü zurückkehren?\nUngespeicherter Fortschritt geht verloren.");
+ 				if (Joto::Overlay::canRun()) {
+-					Joto::MessagePanel alert(message, Joto::label("Yes", "Oui"), Joto::label("Cancel", "Annuler"), true, Joto::Alternate);
++					Joto::MessagePanel alert(message, Joto::label("Yes", "Oui", "Ja"), Joto::label("Cancel", "Annuler", "Abbrechen"), true, Joto::Alternate);
+ 					forwardEvent = _shouldReturnToLauncher = (alert.run() == Joto::Accepted);
+ 				} else {
+ 					// Preserve the external GUI's existing overlay ownership.
+-					GUI::MessageDialog alert(message, Joto::label("Yes", "Oui"), Joto::label("Cancel", "Annuler"));
++					GUI::MessageDialog alert(message, Joto::label("Yes", "Oui", "Ja"), Joto::label("Cancel", "Annuler", "Abbrechen"));
+ 					forwardEvent = _shouldReturnToLauncher = (alert.runModal() == GUI::kMessageOK);
+ 				}
+ 			}
+@@ -297,12 +300,15 @@ bool DefaultEventManager::pollEvent(Common::Event &event) {
+ 			{
+ 				PauseToken pt;
+ 				pt = g_engine->pauseEngine();
+-				const Common::U32String message = Joto::label("Do you really want to quit?\nAny unsaved progress will be lost.", "Voulez-vous vraiment quitter ?\nToute progression non enregistrée sera perdue.");
++				const Common::U32String message = Joto::label(
++					"Do you really want to quit?\nAny unsaved progress will be lost.",
++					"Voulez-vous vraiment quitter ?\nToute progression non enregistrée sera perdue.",
++					"Spiel wirklich beenden?\nUngespeicherter Fortschritt geht verloren.");
+ 				if (Joto::Overlay::canRun()) {
+-					Joto::MessagePanel alert(message, Joto::label("Quit", "Quitter"), Joto::label("Cancel", "Annuler"), true, Joto::Alternate);
++					Joto::MessagePanel alert(message, Joto::label("Quit", "Quitter", "Beenden"), Joto::label("Cancel", "Annuler", "Abbrechen"), true, Joto::Alternate);
+ 					forwardEvent = _shouldQuit = (alert.run() == Joto::Accepted);
+ 				} else {
+-					GUI::MessageDialog alert(message, Joto::label("Quit", "Quitter"), Joto::label("Cancel", "Annuler"));
++					GUI::MessageDialog alert(message, Joto::label("Quit", "Quitter", "Beenden"), Joto::label("Cancel", "Annuler", "Abbrechen"));
+ 					forwardEvent = _shouldQuit = (alert.runModal() == GUI::kMessageOK);
+ 				}
+ 			}
+diff --git a/engines/director/events.cpp b/engines/director/events.cpp
+index 3b510a9..bac3720 100644
+--- a/engines/director/events.cpp
++++ b/engines/director/events.cpp
+@@ -205,7 +205,8 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
+ 				if (!opened) {
+ 					Joto::MessagePanel failure(Joto::label(
+ 						"Unable to open the browser. Visit https://github.com/legluondunet/JOTOFix",
+-						"Impossible d'ouvrir le navigateur. Rendez-vous sur https://github.com/legluondunet/JOTOFix"),
++						"Impossible d'ouvrir le navigateur. Rendez-vous sur https://github.com/legluondunet/JOTOFix",
++						"Browser konnte nicht geöffnet werden. Besuche https://github.com/legluondunet/JOTOFix"),
+ 						Common::U32String("OK"));
+ 					failure.run();
+ 				}
+@@ -235,8 +236,11 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
+ 
+ void DirectorEngine::processEventQUIT() {
+ 	if (g_lingo->_exitLock) {
+-		Common::U32String message = Joto::label("The game prevents quitting at this moment. Are you sure you want to quit anyway?", "Le jeu empêche de quitter pour le moment. Voulez-vous vraiment quitter ?");
+-		Joto::MessagePanel dialog(message, Joto::label("Yes", "Oui"), Joto::label("No", "Non"), true, Joto::Alternate);
++		Common::U32String message = Joto::label(
++			"The game prevents quitting at this moment. Are you sure you want to quit anyway?",
++			"Le jeu empêche de quitter pour le moment. Voulez-vous vraiment quitter ?",
++			"Das Spiel blockiert gerade das Beenden. Trotzdem beenden?");
++		Joto::MessagePanel dialog(message, Joto::label("Yes", "Oui", "Ja"), Joto::label("No", "Non", "Nein"), true, Joto::Alternate);
+ 
+ 		g_system->getEventManager()->resetQuit(); // Clear the quit event
+ 		_mixer->pauseAll(true);
+diff --git a/engines/director/joto-save-dialog.h b/engines/director/joto-save-dialog.h
+index be97179..f64d0bc 100644
+--- a/engines/director/joto-save-dialog.h
++++ b/engines/director/joto-save-dialog.h
+@@ -9,6 +9,7 @@
+ #include "common/events.h"
+ #include "common/savefile.h"
+ #include "common/system.h"
++#include "graphics/joto-language.h"
+ #include "graphics/joto-overlay.h"
+ #include "director/joto-save-validation.h"
+ 
+@@ -28,7 +29,9 @@ class JotoSaveDialog : private Joto::Overlay {
+ 	int _selected = 0, _top = 0, _confirm = 0;
+ 	bool _done = false, _mouseDown = false;
+ 
+-	const char *tr(const char *en, const char *fr) const { return _fr ? fr : en; }
++	const char *tr(const char *en, const char *fr, const char *de) const {
++		return _fr ? fr : (Joto::gameLanguage() == Common::DE_DEU ? de : en);
++	}
+ 
+ 	Common::String displayName(const Common::String &file) const {
+ 		Common::String name = file;
+@@ -114,47 +117,47 @@ class JotoSaveDialog : private Joto::Overlay {
+ 	void draw() override {
+ 		_surface.fillRect(Common::Rect(W, H), rgba(153));
+ 		if (_mode == List) {
+-			const char *title = _save ? tr("Save", "Enregistrer") : tr("Open", "Ouvrir");
++			const char *title = _save ? tr("Save", "Enregistrer", "Speichern") : tr("Open", "Ouvrir", "Öffnen");
+ 			text(title, 36, listTop() - 43, W - 72, true, 2);
+ 			_surface.fillRect(Common::Rect(48, listTop() - 5, 432, listTop() - 4), rgba(100, 255));
+ 			_surface.fillRect(Common::Rect(48, listTop() + visibleCount() * 29 + 2, 432, listTop() + visibleCount() * 29 + 3), rgba(100, 255));
+ 			for (int row = 0; row < Visible && _top + row < count(); ++row) {
+ 				const int i = _top + row;
+-				Common::String label = _save && i == 0 ? tr("+ New save", "+ Nouvelle sauvegarde") :
++				Common::String label = _save && i == 0 ? tr("+ New save", "+ Nouvelle sauvegarde", "+ Neuer Spielstand") :
+ 					displayName(_files[i - (_save ? 1 : 0)]);
+ 				button(listRect(row), (i == _selected ? ">   " : "    ") + label, i == _selected, false, false);
+ 			}
+-			if (!count()) text(tr("No saved games yet", "Aucune sauvegarde"), 48, listTop() + 7, 384, true);
++			if (!count()) text(tr("No saved games yet", "Aucune sauvegarde", "Noch keine Spielstände"), 48, listTop() + 7, 384, true);
+ 			if (count() > Visible) text(Common::String::format("%d - %d / %d", _top + 1, CLIP(_top + Visible, 0, count()), count()), 310, listTop() - 25, 122, true);
+-			button(cancelRect(), tr("Cancel", "Annuler"), !_save && !_pointerMode && _listFocus == CancelButton, true);
++			button(cancelRect(), tr("Cancel", "Annuler", "Abbrechen"), !_save && !_pointerMode && _listFocus == CancelButton, true);
+ 			if (existingSelected()) {
+-				button(deleteRect(), tr("Delete", "Supprimer"), !_save && !_pointerMode && _listFocus == DeleteButton, true);
++				button(deleteRect(), tr("Delete", "Supprimer", "Löschen"), !_save && !_pointerMode && _listFocus == DeleteButton, true);
+ 			}
+ 			if (_save ? count() > 0 : existingSelected())
+ 				button(submitRect(), title, !_save && !_pointerMode && _listFocus == SubmitButton, true);
+ 		} else if (_mode == LoadFailed) {
+-			text(tr("Unable to open", "Ouverture impossible"), 25, 115, 430, true, 2);
++			text(tr("Unable to open", "Ouverture impossible", "Öffnen fehlgeschlagen"), 25, 115, 430, true, 2);
+ 			text(displayName(_pending), 48, 161, 384, true);
+ 			const char *why = _loadError == JotoSaveValidation::MissingEnd ?
+-				tr("Incomplete saved game", "Sauvegarde incomplete") :
++				tr("Incomplete saved game", "Sauvegarde incomplete", "Unvollständiger Spielstand") :
+ 				_loadError == JotoSaveValidation::InvalidHeader ?
+-				tr("Invalid saved game", "Sauvegarde invalide") :
+-				tr("Unable to read the file", "Fichier illisible");
++				tr("Invalid saved game", "Sauvegarde invalide", "Ungültiger Spielstand") :
++				tr("Unable to read the file", "Fichier illisible", "Datei nicht lesbar");
+ 			text(why, 48, 187, 384, true);
+ 			button(confirmRect(1), "OK", true, true);
+ 		} else if (_mode == DeleteFailed) {
+-			text(tr("Unable to delete", "Suppression impossible"), 25, 115, 430, true, 2);
++			text(tr("Unable to delete", "Suppression impossible", "Löschen fehlgeschlagen"), 25, 115, 430, true, 2);
+ 			text(displayName(_pending), 48, 174, 384, true);
+ 			button(confirmRect(1), "OK", true, true);
+ 		} else {
+-			const char *title = _mode == NewSave ? tr("Save as", "Enregistrer sous") :
+-				_mode == Replace ? tr("Replace saved game?", "Remplacer la sauvegarde ?") :
+-				tr("Delete saved game?", "Supprimer la sauvegarde ?");
+-			const char *action = _mode == NewSave ? tr("Save", "Enregistrer") :
+-				_mode == Replace ? tr("Replace", "Remplacer") : tr("Delete", "Supprimer");
++			const char *title = _mode == NewSave ? tr("Save as", "Enregistrer sous", "Speichern unter") :
++				_mode == Replace ? tr("Replace saved game?", "Remplacer la sauvegarde ?", "Spielstand ersetzen?") :
++				tr("Delete saved game?", "Supprimer la sauvegarde ?", "Spielstand löschen?");
++			const char *action = _mode == NewSave ? tr("Save", "Enregistrer", "Speichern") :
++				_mode == Replace ? tr("Replace", "Remplacer", "Ersetzen") : tr("Delete", "Supprimer", "Löschen");
+ 			text(title, 25, 115, 430, true, 2);
+ 			text(displayName(_pending), 48, 174, 384, true);
+-			button(confirmRect(0), tr("Cancel", "Annuler"), _confirm == 0, true);
++			button(confirmRect(0), tr("Cancel", "Annuler", "Abbrechen"), _confirm == 0, true);
+ 			button(confirmRect(1), action, _confirm == 1, true);
+ 		}
+ 		compose();
+@@ -356,7 +359,7 @@ public:
+ 	JotoSaveDialog(bool save, bool french, const Common::String &prefix, const Common::String &suffix,
+ 			const Common::String &mask, const Common::String &level, bool saveAs)
+ 		: _save(save), _fr(french), _saveAs(save && saveAs), _prefix(prefix), _suffix(suffix),
+-		  _mask(mask), _level(level.empty() ? (french ? "Partie" : "Game") : level) {
++		  _mask(mask), _level(level.empty() ? tr("Game", "Partie", "Spiel") : level) {
+ 		if (!_save) _selected = -1;
+ 		refreshFiles();
+ 		if (_saveAs) prepareNew();
+diff --git a/engines/director/lingo/lingo-builtins.cpp b/engines/director/lingo/lingo-builtins.cpp
+index a879b8d..ef86ef4 100644
+--- a/engines/director/lingo/lingo-builtins.cpp
++++ b/engines/director/lingo/lingo-builtins.cpp
+@@ -3199,9 +3199,10 @@ void LB::b_installMenu(int nargs) {
+ 		debug("JOTOFix menu: game installed menu movie=%s", movie->getMacName().c_str());
+ 		int id = menu->addMenuItem(nullptr, Common::String("JOTOFix"));
+ 		Graphics::MacMenuSubMenu *items = menu->addSubMenu(nullptr, id);
+-		menu->addMenuItem(items, Common::String("Options"), Joto::kOptionsCommand);
+-		menu->addMenuItem(items, Common::String(g_director->getLanguage() == Common::FR_FRA ?
+-			"A propos de" : "About"), Joto::kAboutCommand);
++		const Common::Language language = g_director->getLanguage();
++		menu->addMenuItem(items, Common::String(language == Common::DE_DEU ? "Optionen" : "Options"), Joto::kOptionsCommand);
++		menu->addMenuItem(items, Common::String(language == Common::FR_FRA ?
++			"A propos de" : (language == Common::DE_DEU ? "Info" : "About")), Joto::kAboutCommand);
+ 	}
+ }
+ 
+diff --git a/engines/director/lingo/xlibs/f/fileio.cpp b/engines/director/lingo/xlibs/f/fileio.cpp
+index 7af4eff..c97d42e 100644
+--- a/engines/director/lingo/xlibs/f/fileio.cpp
++++ b/engines/director/lingo/xlibs/f/fileio.cpp
+@@ -418,7 +418,8 @@ void FileObject::clear(bool reportFailure) {
+ 	if (failed && reportFailure && g_system && Joto::Overlay::canRun()) {
+ 		Joto::MessagePanel message(
+ 			Joto::label("Unable to save the game. Any previous save was preserved.",
+-				"Impossible d’enregistrer la partie. Toute sauvegarde précédente a été conservée."),
++				"Impossible d’enregistrer la partie. Toute sauvegarde précédente a été conservée.",
++				"Speichern fehlgeschlagen. Vorhandene Spielstände bleiben erhalten."),
+ 			Common::U32String("OK"));
+ 		message.run();
+ 	}
+diff --git a/engines/director/util.cpp b/engines/director/util.cpp
+index 8e87442..f83f199 100644
+--- a/engines/director/util.cpp
++++ b/engines/director/util.cpp
+@@ -1211,7 +1211,8 @@ Common::String getFileNameFromModal(bool save, const Common::String &suggested,
+ 	// automatic unique save for Save As; keep the list on ordinary save requests.
+ 	Common::String lowerTitle = title;
+ 	lowerTitle.toLowercase();
+-	bool saveAs = lowerTitle.contains("save as") || lowerTitle.contains("enregistrer sous");
++	bool saveAs = lowerTitle.contains("save as") || lowerTitle.contains("enregistrer sous") ||
++		(g_director->getLanguage() == Common::DE_DEU && lowerTitle.contains("speichern unter"));
+ 	if (save && g_lingo && g_lingo->_state) {
+ 		for (const auto *frame : g_lingo->_state->callstack) {
+ 			if (frame && frame->sp.name &&
+diff --git a/graphics/joto-about-panel.h b/graphics/joto-about-panel.h
+index 4fad64c..87a205a 100644
+--- a/graphics/joto-about-panel.h
++++ b/graphics/joto-about-panel.h
+@@ -36,18 +36,21 @@ class AboutPanel : private Overlay {
+ 		_surface.fillRect(Common::Rect(W, H), rgba(153));
+ 		text(Common::U32String("JOTOFix"), 24, 46, W - 48, true, 2);
+ 		text(Common::U32String("Version " JOTOFIX_VERSION_TEXT), 24, 87, W - 48, true);
+-		text(label("by Legluondunet", "par Legluondunet"), 24, 108, W - 48, true);
++		text(label("by Legluondunet", "par Legluondunet", "von Legluondunet"), 24, 108, W - 48, true);
+ 
+ 		text(label("Uses ScummVM's Director engine",
+-			"Utilise le moteur Director de ScummVM"), 24, 153, W - 48, true);
++			"Utilise le moteur Director de ScummVM",
++			"Nutzt die Director-Engine von ScummVM"), 24, 153, W - 48, true);
+ 		text(label("and its Lingo interpreter.",
+-			"et son interpr\xc3\xa9teur Lingo."), 24, 173, W - 48, true);
++			"et son interpr\xc3\xa9teur Lingo.",
++			"und den zugehörigen Lingo-Interpreter."), 24, 173, W - 48, true);
+ 		text(label("License: GPL-3.0-or-later (GPL-3.0+)",
+-			"Licence : GPL-3.0 ou ult\xc3\xa9rieure (GPL-3.0+)"), 24, 208, W - 48, true);
++			"Licence : GPL-3.0 ou ult\xc3\xa9rieure (GPL-3.0+)",
++			"Lizenz: GPL-3.0 oder neuer (GPL-3.0+)"), 24, 208, W - 48, true);
+ 
+ 		const Choice focused = hit(_pointer);
+ 		button(bounds(Website), Common::U32String(projectUrl()), focused == Website, true);
+-		button(bounds(Close), label("Close", "Fermer"), focused == Close, true);
++		button(bounds(Close), label("Close", "Fermer", "Schließen"), focused == Close, true);
+ 		compose();
+ 	}
+ 
+diff --git a/graphics/joto-language.h b/graphics/joto-language.h
+index 423b65d..c5900a8 100644
+--- a/graphics/joto-language.h
++++ b/graphics/joto-language.h
+@@ -7,12 +7,14 @@
+ 
+ namespace Joto {
+ inline Common::Language &gameLanguage() {
+-	// French is the current supported edition; Director updates this at startup.
++	// Keep the original default until Director sets the detected language at startup.
+ 	static Common::Language language = Common::FR_FRA;
+ 	return language;
+ }
+ 
+-inline Common::U32String label(const char *en, const char *fr) {
++inline Common::U32String label(const char *en, const char *fr, const char *de = nullptr) {
++	if (de && gameLanguage() == Common::DE_DEU)
++		return Common::U32String(de);
+ 	return Common::U32String(gameLanguage() == Common::FR_FRA ? fr : en);
+ }
+ }
+diff --git a/graphics/joto-options-panel.h b/graphics/joto-options-panel.h
+index 1d1ab14..bfe7a7a 100644
+--- a/graphics/joto-options-panel.h
++++ b/graphics/joto-options-panel.h
+@@ -31,8 +31,8 @@ class OptionsPanel : private Overlay {
+ 
+ 	void draw() override {
+ 		_surface.fillRect(Common::Rect(W, H), rgba(153));
+-		text(Common::U32String("Options"), 24, 44, W - 48, true, 2);
+-		text(label("Menu style", "Style des menus"), 66, 94, 348);
++		text(label("Options", "Options", "Optionen"), 24, 44, W - 48, true, 2);
++		text(label("Menu style", "Style des menus", "Menüstil"), 66, 94, 348);
+ 		_surface.fillRect(Common::Rect(66, 114, 414, 115), rgba(150, 255));
+ 		const int focused = _pointerMode ? hit(_pointer) : _focus;
+ 		for (int i = 0; i < MenuStyleCount; ++i) {
+@@ -48,8 +48,8 @@ class OptionsPanel : private Overlay {
+ 			text(Common::String(menuStyleLabel((MenuStyle)i)), 107, cy - textHeight() / 2, 295);
+ 		}
+ 		_surface.fillRect(Common::Rect(66, 248, 414, 249), rgba(150, 255));
+-		button(bounds(Cancel), label("Cancel", "Annuler"), focused == Cancel, true);
+-		button(bounds(Apply), label("Apply", "Appliquer"), focused == Apply, true);
++		button(bounds(Cancel), label("Cancel", "Annuler", "Abbrechen"), focused == Cancel, true);
++		button(bounds(Apply), label("Apply", "Appliquer", "Übernehmen"), focused == Apply, true);
+ 		compose();
+ 	}
+ 

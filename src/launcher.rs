@@ -114,6 +114,7 @@ fn edition_config_path(root: &Path, edition: install::Edition) -> PathBuf {
         install::Edition::FrV200 => root.join("state").join("director.ini"),
         install::Edition::EnV201 => root.join("state").join("en-v201").join("director.ini"),
         install::Edition::EnV200 => root.join("state").join("en-v200").join("director.ini"),
+        install::Edition::DeWindows => root.join("state").join("de-windows").join("director.ini"),
     }
 }
 
@@ -308,7 +309,7 @@ mod edition_tests {
 
     #[test]
     fn save_directory_is_uniform_and_configs_remain_edition_specific() {
-        for edition in [install::Edition::FrV200, install::Edition::EnV201, install::Edition::EnV200] {
+        for edition in [install::Edition::FrV200, install::Edition::EnV201, install::Edition::EnV200, install::Edition::DeWindows] {
             let root = TestRoot::new();
             let saves = prepare_save_directory(&root.0).unwrap();
             assert_eq!(saves, root.0.join("saves"));
@@ -321,6 +322,7 @@ mod edition_tests {
         let root = Path::new("root");
         assert_eq!(edition_config_path(root, install::Edition::FrV200), root.join("state").join("director.ini"));
         assert_eq!(edition_config_path(root, install::Edition::EnV201), root.join("state").join("en-v201").join("director.ini"));
+        assert_eq!(edition_config_path(root, install::Edition::DeWindows), root.join("state").join("de-windows").join("director.ini"));
         assert_eq!(edition_config_path(root, install::Edition::EnV200), root.join("state").join("en-v200").join("director.ini"));
     }
 

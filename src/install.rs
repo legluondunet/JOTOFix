@@ -6,18 +6,26 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
+const DE_REFERENCE: &str = include_str!("../data/de-windows-inventory.tsv");
 const FR_REFERENCE: &str = include_str!("../data/fr-v2-inventory.tsv");
 const EN_REFERENCE: &str = include_str!("../data/en-v201-inventory.tsv");
 const EN_V200_REFERENCE: &str = include_str!("../data/en-v200-inventory.tsv");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Edition { FrV200, EnV201, EnV200 }
+pub enum Edition { FrV200, EnV201, EnV200, DeWindows }
 
-const EDITIONS: [Edition; 3] = [Edition::FrV200, Edition::EnV201, Edition::EnV200];
+const EDITIONS: [Edition; 4] = [
+    Edition::FrV200, Edition::EnV201, Edition::EnV200, Edition::DeWindows,
+];
 
 impl Edition {
     pub fn id(self) -> &'static str {
-        match self { Self::FrV200 => "fr-v200", Self::EnV201 => "en-v201", Self::EnV200 => "en-v200" }
+        match self {
+            Self::FrV200 => "fr-v200",
+            Self::EnV201 => "en-v201",
+            Self::EnV200 => "en-v200",
+            Self::DeWindows => "de-windows",
+        }
     }
 
     fn reference(self) -> &'static str {
@@ -25,11 +33,17 @@ impl Edition {
             Self::FrV200 => "FR-Windows-2.00-size-inventory",
             Self::EnV201 => "EN-Windows-2.0.1-size-inventory",
             Self::EnV200 => "EN-Windows-2.00-QuickTime-size-inventory",
+            Self::DeWindows => "DE-Windows-CMV-size-inventory",
         }
     }
 
     fn manifest(self) -> &'static str {
-        match self { Self::FrV200 => FR_REFERENCE, Self::EnV201 => EN_REFERENCE, Self::EnV200 => EN_V200_REFERENCE }
+        match self {
+            Self::FrV200 => FR_REFERENCE,
+            Self::EnV201 => EN_REFERENCE,
+            Self::EnV200 => EN_V200_REFERENCE,
+            Self::DeWindows => DE_REFERENCE,
+        }
     }
 }
 
@@ -164,6 +178,17 @@ pub fn verify(game: &Path) -> io::Result<Edition> {
     match matched.as_slice() {
         [(edition, count)] => {
             println!("edition={}\nverified_files={count}\nverification=path_and_size_match", edition.id());
+            // The German detector has no release number. Keep the CD's short
+            // version string as a diagnostic only, never as an identity check.
+            if *edition == Edition::DeWindows {
+                let mut bytes = [0u8; 35];
+                if fs::File::open(game.join("version.txt"))
+                    .and_then(|mut file| file.read_exact(&mut bytes)).is_ok() {
+                    let text: String = bytes.iter().map(|&b|
+                        if b.is_ascii_graphic() { char::from(b) } else { ' ' }).collect();
+                    println!("cd_version_text={}", text.trim());
+                }
+            }
             Ok(*edition)
         }
         [] => Err(invalid(format!("No supported installation inventory matched:\n{}", failures.join("\n")))),
@@ -285,6 +310,32 @@ mod tests {
         assert!(!selected.iter().any(|(_, path)| path.starts_with("qtime/")));
         // The small resource fork alone cannot match the retail profile.
         entries.retain(|entry| !(entry.path.eq_ignore_ascii_case("cipher/dummy.mov") && entry.size == 129506));
+        assert!(identify(&entries).is_err());
+    }
+
+    #[test]
+    fn german_cmv_disc_selects_retail_data_forks_and_requires_its_own_files() {
+        let mut entries = profile_entries(Edition::DeWindows);
+        entries.extend([
+            item("CIPDEMO/NAVLOAD.DXR", 403980), item("CIPHER/NAVLOAD.DXR", 531),
+            item("CIPHER/NAVIGO.MOV", 7688), item("VERSION.TXT", 332),
+            item("CIPHER/STAGE/MOVIEIDX.XOBJ", 17787), item("VIDEO/HQVIDEO/MOVDEMO.IDX", 332),
+        ]);
+        let (edition, selected) = select_plan(&entries).unwrap();
+        assert_eq!(edition, Edition::DeWindows);
+        assert_eq!(selected.len(), 189);
+        assert_eq!(selected.iter().map(|(entry, _)| u64::from(entry.size)).sum::<u64>(), 632429682);
+        assert_eq!(selected.iter().filter(|(_, path)| path.ends_with(".cmv")).count(), 29);
+        for (name, size) in [
+            ("cipher/navload.dxr", 405236), ("cipher/navigo.mov", 2847866),
+            ("cipher/stage/movieidx.xobj", 0), ("video/hqvideo/movdemo.idx", 274),
+            ("version.txt", 35), ("eloigrmn.dll", 311296),
+        ] {
+            assert!(selected.iter().any(|(entry, path)| path == name && entry.size == size));
+        }
+        assert!(!selected.iter().any(|(_, path)| path.starts_with("cipdemo/")));
+        entries.retain(|entry| entry.path != "eloigrmn.dll");
+        entries.push(item("ELOIENGL.DLL", 311296));
         assert!(identify(&entries).is_err());
     }
 

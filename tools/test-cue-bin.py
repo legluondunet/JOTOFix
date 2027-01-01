@@ -30,9 +30,9 @@ def record(name, lba, size, directory):
     return r
 
 
-def metadata():
+def metadata(edition):
     # Reserve eight sectors per directory, laying files out after metadata.
-    inventory = (ROOT / 'data/en-v201-inventory.tsv').read_text(encoding='utf-8')
+    inventory = (ROOT / f'data/{edition}-inventory.tsv').read_text(encoding='utf-8')
     dirs = {(): 20}
     files = []
     for line in inventory.splitlines():
@@ -41,6 +41,13 @@ def metadata():
         for i in range(1, len(path)):
             dirs.setdefault(path[:i], 20 + 8 * len(dirs))
         files.append((path, int(size)))
+    if edition == "de-windows":
+        # Macintosh resource forks have the same names as the Windows data.
+        files.extend([
+            (("CIPHER", "NAVLOAD.DXR"), 531),
+            (("CIPHER", "STAGE", "MOVIEIDX.XOBJ"), 17787),
+            (("VERSION.TXT",), 332),
+        ])
     first = 20 + 8 * len(dirs)
     image = bytearray(first * BLOCK)
     directory = lambda name, path: record(name, dirs[path], 8 * BLOCK, True)
@@ -70,12 +77,12 @@ def metadata():
     return image
 
 
-def check(executable, temp):
+def check(executable, temp, edition, count, nav_size):
     exe = temp / executable.name
     shutil.copyfile(executable, exe)
     cue = temp / 'JEWELSCD.cue'
     cue.write_bytes(CUE.encode())
-    image = metadata()
+    image = metadata(edition)
     with (temp / 'JEWELSCD.bin').open('wb') as f:
         header = b'\0' + b'\xff' * 10 + b'\0\0\0\0\1'
         for pos in range(0, len(image), BLOCK):
@@ -93,9 +100,9 @@ def check(executable, temp):
 
     for source in (cue.name, 'JEWELSCD.bin'):
         log = run('--plan-install', source)
-        for marker in ('edition=en-v201', 'selected_files=182', 'logical_bytes=656060416', 'result=plan_ok'):
+        for marker in (f'edition={edition}', f'selected_files={count}', 'logical_bytes=656060416', 'result=plan_ok'):
             assert marker in log, log[:500]
-    assert 'Edition: en-v201' in run('--inspect-iso', cue.name)
+    assert f'Edition: {edition}' in run('--inspect-iso', cue.name)
     assert 'invalid CD sync pattern' in run(success=False)
     assert not (temp / 'game').exists() and not (temp / 'game.installing').exists()
     assert not list(temp.glob('*.iso'))
@@ -104,7 +111,7 @@ def check(executable, temp):
         f.write(image)
         f.truncate(SECTORS * BLOCK)
     assert 'Multiple ISO/CUE' in run(success=False)
-    assert 'edition=en-v201' in run('--plan-install', iso.name)
+    assert f'edition={edition}' in run('--plan-install', iso.name)
     iso.unlink()
 
     # Replace the invalid sectors with a uniform test pattern. Headers and
@@ -119,13 +126,18 @@ def check(executable, temp):
         f.write(block * (remaining % 512))
     assert 'result=install_ok' in run('--install-only', cue.name)
     assert not list(temp.glob('*.iso'))
-    assert 'verified_files=182' in run('--verify')
+    log = run('--verify')
+    assert f'verified_files={count}' in log and f'edition={edition}' in log
+    if edition == 'de-windows':
+        assert 'cd_version_text=' + 'Z' * 35 in log
+        assert (temp / 'game/cipher/stage/movieidx.xobj').stat().st_size == 0
     with (temp / 'game' / 'cipher' / 'navload.dxr').open('rb') as f:
-        assert f.read() == b'Z' * 405042
+        assert f.read() == b'Z' * nav_size
     assert 'Refusing to overwrite' in run('--install-only', cue.name, success=False)
-    print('ISO, CUE/BIN, automatic selection, cleanup, extraction and verification passed.')
+    print(f'{edition} ISO, CUE/BIN, automatic selection, cleanup, extraction and verification passed.')
 
 
 if __name__ == '__main__':
-    with tempfile.TemporaryDirectory(prefix='JOTO CD ') as tmp:
-        check(Path(sys.argv[1]).resolve(), Path(tmp))
+    for profile in [('en-v201', 182, 405042), ('de-windows', 189, 405236)]:
+        with tempfile.TemporaryDirectory(prefix='JOTO CD ') as tmp:
+            check(Path(sys.argv[1]).resolve(), Path(tmp), *profile)

@@ -1,0 +1,43 @@
+diff --git a/engines/director/detection_tables.h b/engines/director/detection_tables.h
+--- a/engines/director/detection_tables.h
++++ b/engines/director/detection_tables.h
+@@ -48,6 +48,12 @@
+ 		"JEWELS.EXE", "342a30a28575249a6f18ce409e15fc26", 712515,
+ 		"CIPHER/NAVLOAD.DXR", "8c11e4282c40a82107e6638112d7b495", 765030,
+ 		Common::EN_ANY, Common::kPlatformWindows, GF_TRUECOLOR, 404),
++	// German Windows CD. Upstream identifies both files by their leading bytes.
++	// Use the retail path to keep the separate demo's NAVLOAD out of detection.
++	{ { "jewels1", "",
++		AD_ENTRY2s("JEWELS.EXE", "bb6d81471d166088260090472c6c3a87", 800395,
++			"CIPHER/NAVLOAD.DXR", "e7dfda887f9040bb29ad822717a11cc7", 405236),
++		Common::DE_DEU, Common::kPlatformWindows, (GF_TRUECOLOR | SUPPORT_STATUS), GUIO1(GUIO_NOASPECT) }, GID_GENERIC, 404 },
+ 	{ AD_TABLE_END_MARKER, GID_GENERIC, 0 }
+ };
+ 
+diff --git a/engines/director/lingo/xlibs/m/jewelsmessage.cpp b/engines/director/lingo/xlibs/m/jewelsmessage.cpp
+--- a/engines/director/lingo/xlibs/m/jewelsmessage.cpp
++++ b/engines/director/lingo/xlibs/m/jewelsmessage.cpp
+@@ -78,17 +78,20 @@
+ 	Datum id = g_lingo->pop();
+ 	const Common::Language language = g_director->getLanguage();
+ 	const bool fr = language == Common::FR_FRA;
++	const bool de = language == Common::DE_DEU;
+ 	if (id.type != INT || id.u.i != 128 ||
+ 		Common::String(g_director->getGameId()) != "jewels1" ||
+-		(!fr && language != Common::EN_ANY)) {
++		(!fr && !de && language != Common::EN_ANY)) {
+ 		g_lingo->lingoError("Message.mYesOrNo: unsupported dialog or game edition");
+ 		g_lingo->pushVoid();
+ 		return;
+ 	}
+ 	g_director->_wm->clearHandlingWidgets();
+ 	// Resource 128 has only Yes and No; Escape/B must not discard progress.
+-	Joto::MessagePanel dialog(Common::U32String(fr ? "Enregistrer la partie ?" : "Do you want to save your game ?"),
+-		Common::U32String(fr ? "Oui" : "Yes"), Common::U32String(fr ? "Non" : "No"), false);
++	Joto::MessagePanel dialog(
++		Common::U32String(fr ? "Enregistrer la partie ?" : (de ? "Spiel speichern?" : "Do you want to save your game ?")),
++		Common::U32String(fr ? "Oui" : (de ? "Ja" : "Yes")),
++		Common::U32String(fr ? "Non" : (de ? "Nein" : "No")), false);
+ 	int result = dialog.run();
+ 	if (result != Joto::Accepted && result != Joto::Alternate) {
+ 		g_lingo->lingoError("Message.mYesOrNo: dialog interrupted without a choice");
