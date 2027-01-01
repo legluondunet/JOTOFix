@@ -1054,7 +1054,8 @@ for patch_name in \
     0132-director-guard-video-handoff-across-frames.patch \
     0133-jotofix-support-german-windows.patch \
     0134-jotofix-german-ui.patch \
-    0135-jotofix-german-save-labels.patch; do
+    0135-jotofix-german-save-labels.patch \
+    0136-jotofix-about-game-edition.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply

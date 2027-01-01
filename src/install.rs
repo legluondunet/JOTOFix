@@ -33,7 +33,7 @@ impl Edition {
             Self::FrV200 => "FR-Windows-2.00-size-inventory",
             Self::EnV201 => "EN-Windows-2.0.1-size-inventory",
             Self::EnV200 => "EN-Windows-2.00-QuickTime-size-inventory",
-            Self::DeWindows => "DE-Windows-CMV-size-inventory",
+            Self::DeWindows => "DE-Windows-2.00-CMV-size-inventory",
         }
     }
 
@@ -172,8 +172,8 @@ pub fn install(path: &Path, dry_run: bool) -> io::Result<()> {
 }
 
 fn report_cd_version(game: &Path, edition: Edition) {
-    // The German detector has no release number. Keep the CD's short
-    // version string as a diagnostic only, never as an identity check.
+    // Keep the German CD's release text for diagnostics. Identification
+    // still uses the retail inventory and the Director detector signatures.
     if edition == Edition::DeWindows {
         let mut bytes = [0u8; 35];
         if fs::File::open(game.join("version.txt"))
