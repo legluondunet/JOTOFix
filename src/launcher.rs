@@ -112,9 +112,7 @@ fn direct_start_config(input: &str) -> String {
 fn edition_config_path(root: &Path, edition: install::Edition) -> PathBuf {
     match edition {
         install::Edition::FrV200 => root.join("state").join("director.ini"),
-        install::Edition::EnV201 => root.join("state").join("en-v201").join("director.ini"),
-        install::Edition::EnV200 => root.join("state").join("en-v200").join("director.ini"),
-        install::Edition::DeWindows => root.join("state").join("de-windows").join("director.ini"),
+        _ => root.join("state").join(edition.id()).join("director.ini"),
     }
 }
 
@@ -144,7 +142,10 @@ pub fn launch() -> io::Result<u8> {
         prepare_directory(parent)?;
     }
     println!("save_path={}", saves.display());
-    if let Err(error) = crate::oracle_icon::prepare(&game, &root.join("state")) {
+    if edition == install::Edition::EnV300 {
+        crate::logging::detail("director_profile=700 projector=jewels.exe movie=joto/intro.dxr cast=joto/shared.cxt");
+    }
+    if let Err(error) = edition.prepare_icon(&game, &root.join("state")) {
         eprintln!("JOTOFix: {error}; continuing without the Oracle icon");
     }
     if edition == install::Edition::FrV200 && !config.exists() {
@@ -325,7 +326,7 @@ mod edition_tests {
 
     #[test]
     fn save_directory_is_uniform_and_configs_remain_edition_specific() {
-        for edition in [install::Edition::FrV200, install::Edition::EnV201, install::Edition::EnV200, install::Edition::DeWindows] {
+        for edition in [install::Edition::FrV200, install::Edition::EnV201, install::Edition::EnV200, install::Edition::DeWindows, install::Edition::EnV300] {
             let root = TestRoot::new();
             let saves = prepare_save_directory(&root.0).unwrap();
             assert_eq!(saves, root.0.join("saves"));
@@ -340,6 +341,7 @@ mod edition_tests {
         assert_eq!(edition_config_path(root, install::Edition::EnV201), root.join("state").join("en-v201").join("director.ini"));
         assert_eq!(edition_config_path(root, install::Edition::DeWindows), root.join("state").join("de-windows").join("director.ini"));
         assert_eq!(edition_config_path(root, install::Edition::EnV200), root.join("state").join("en-v200").join("director.ini"));
+        assert_eq!(edition_config_path(root, install::Edition::EnV300), root.join("state").join("en-v300").join("director.ini"));
     }
 
     #[test]

@@ -54,6 +54,17 @@ def check(executable, root):
     assert ini.read_text() == '[JOTOFix]\nLog=0\n'
     run('--verify')
     assert runtime.read_text(encoding='utf-8') == trace
+    # A truncated Director 7 intro must be reported during verification,
+    # without starting the engine or losing the original installation log.
+    intro = root / 'game/joto/intro.dxr'
+    intro.parent.mkdir()
+    intro.write_bytes(bytes(21135))
+    run('--log', '--verify')
+    diagnostic = read_log(runtime, 'diagnostic', 1)
+    assert 'en-v300:' in diagnostic
+    assert 'joto/intro.dxr: expected regular file of 21136 bytes, found 21135' in diagnostic
+    assert 'Starting native Director runtime' not in diagnostic
+    assert installer.read_text(encoding='utf-8') == original
     # Preserve user settings, reset the runtime log only when requested.
     custom = b'[JOTOFix]\r\nFullscreen=0\r\nlog=1\r\n'
     ini.write_bytes(custom)

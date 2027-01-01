@@ -10,12 +10,13 @@ const DE_REFERENCE: &str = include_str!("../data/de-windows-inventory.tsv");
 const FR_REFERENCE: &str = include_str!("../data/fr-v2-inventory.tsv");
 const EN_REFERENCE: &str = include_str!("../data/en-v201-inventory.tsv");
 const EN_V200_REFERENCE: &str = include_str!("../data/en-v200-inventory.tsv");
+const EN_V300_REFERENCE: &str = include_str!("../data/en-v300-inventory.tsv");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Edition { FrV200, EnV201, EnV200, DeWindows }
+pub enum Edition { FrV200, EnV201, EnV200, DeWindows, EnV300 }
 
-const EDITIONS: [Edition; 4] = [
-    Edition::FrV200, Edition::EnV201, Edition::EnV200, Edition::DeWindows,
+const EDITIONS: [Edition; 5] = [
+    Edition::FrV200, Edition::EnV201, Edition::EnV200, Edition::DeWindows, Edition::EnV300,
 ];
 
 impl Edition {
@@ -25,6 +26,7 @@ impl Edition {
             Self::EnV201 => "en-v201",
             Self::EnV200 => "en-v200",
             Self::DeWindows => "de-windows",
+            Self::EnV300 => "en-v300",
         }
     }
 
@@ -34,6 +36,7 @@ impl Edition {
             Self::EnV201 => "EN-Windows-2.0.1-size-inventory",
             Self::EnV200 => "EN-Windows-2.00-QuickTime-size-inventory",
             Self::DeWindows => "DE-Windows-2.00-CMV-size-inventory",
+            Self::EnV300 => "EN-Windows-3.0-Director7-size-inventory",
         }
     }
 
@@ -43,7 +46,17 @@ impl Edition {
             Self::EnV201 => EN_REFERENCE,
             Self::EnV200 => EN_V200_REFERENCE,
             Self::DeWindows => DE_REFERENCE,
+            Self::EnV300 => EN_V300_REFERENCE,
         }
+    }
+
+    pub(crate) fn prepare_icon(self, game: &Path, state: &Path) -> io::Result<()> {
+        // The D4 icon extractor expects cipher/shared.dxr and a specific cast.
+        if self == Self::EnV300 {
+            crate::logging::detail("oracle_icon=default (Director 7 shared.cxt)");
+            return Ok(());
+        }
+        crate::oracle_icon::prepare(game, state)
     }
 }
 
@@ -164,24 +177,26 @@ pub fn install(path: &Path, dry_run: bool) -> io::Result<()> {
     }
     println!("\nresult=install_ok\ninstall_path={}", game.display());
     report_cd_version(&game, edition);
-    println!("Original NE files are retained as data, not executed.");
-    if let Err(error) = crate::oracle_icon::prepare(&game, &root.join("state")) {
+    println!("Original binaries are retained as data, not executed.");
+    if let Err(error) = edition.prepare_icon(&game, &root.join("state")) {
         eprintln!("JOTOFix: {error}; icon extraction is optional");
     }
     Ok(())
 }
 
 fn report_cd_version(game: &Path, edition: Edition) {
-    // Keep the German CD's release text for diagnostics. Identification
-    // still uses the retail inventory and the Director detector signatures.
-    if edition == Edition::DeWindows {
-        let mut bytes = [0u8; 35];
-        if fs::File::open(game.join("version.txt"))
-            .and_then(|mut file| file.read_exact(&mut bytes)).is_ok() {
-            let text: String = bytes.iter().map(|&b|
-                if b.is_ascii_graphic() { char::from(b) } else { ' ' }).collect();
-            println!("cd_version_text={}", text.trim());
-        }
+    // Release text is diagnostic only. Never use it to identify an edition.
+    let len = match edition {
+        Edition::DeWindows => 35,
+        Edition::EnV300 => 26,
+        _ => return,
+    };
+    let mut bytes = [0u8; 35];
+    if fs::File::open(game.join("version.txt"))
+        .and_then(|mut file| file.read_exact(&mut bytes[..len])).is_ok() {
+        let text: String = bytes[..len].iter().map(|&b|
+            if b.is_ascii_graphic() { char::from(b) } else { ' ' }).collect();
+        println!("cd_version_text={}", text.trim());
     }
 }
 
@@ -350,6 +365,32 @@ mod tests {
     }
 
     #[test]
+    fn director7_disc_selects_exact_retail_files_and_rejects_missing_cast() {
+        let mut entries = profile_entries(Edition::EnV300);
+        entries.extend([
+            item("JOTO/INTRO.MOV", 10318), item("VERSION.TXT", 332),
+            item("PuzzleMap.BMP", 2670), item("XTRAS/FileXtra", 17683),
+            item("LaunchJewels.exe", 2028892), item("QT3/qt31win95.exe", 7198006),
+        ]);
+        let (edition, selected) = select_plan(&entries).unwrap();
+        assert_eq!(edition, Edition::EnV300);
+        assert_eq!(selected.len(), 373);
+        for (extension, count) in [(".dxr", 28), (".aif", 28), (".mov", 308)] {
+            assert_eq!(selected.iter().filter(|(_, path)| path.ends_with(extension)).count(), count);
+        }
+        for (file, size) in [
+            ("jewels.exe", 2023828), ("joto/intro.dxr", 21136), ("joto/shared.cxt", 2003461),
+            ("joto/intro.mov", 21708725), ("xtras/budapi.x32", 137728), ("xtras/filextra", 21083),
+            ("puzzlemap.bmp", 607238), ("version.txt", 26),
+        ] {
+            assert!(selected.iter().any(|(entry, path)| path == file && entry.size == size));
+        }
+        assert!(!selected.iter().any(|(_, path)| path.starts_with("qt3/") || path == "launchjewels.exe"));
+        entries.retain(|entry| entry.path != "joto/shared.cxt");
+        assert!(identify(&entries).is_err());
+    }
+
+    #[test]
     fn ambiguous_required_file_is_rejected() {
         let entries = [item("JEWELS.EXE", 3), iso::Entry {
             path: "JEWELS.EXE".into(), size: 3, offset: 100,
@@ -377,6 +418,10 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
+    fn detector_movie(edition: Edition) -> &'static str {
+        if edition == Edition::EnV300 { "joto/intro.dxr" } else { "cipher/navload.dxr" }
+    }
+
     fn profile_entries(edition: Edition) -> Vec<iso::Entry> {
         edition.manifest().lines().map(|line| {
             let (path, size) = line.split_once('\t').unwrap();
@@ -392,7 +437,7 @@ mod tests {
             assert_eq!(files.len(), edition.manifest().lines().count());
             assert_eq!(identify(&entries).unwrap(), edition);
             // A demo or damaged disc cannot qualify on two detector files alone.
-            entries.retain(|entry| entry.path == "jewels.exe" || entry.path == "cipher/navload.dxr");
+            entries.retain(|entry| entry.path == "jewels.exe" || entry.path == detector_movie(edition));
             assert!(identify(&entries).is_err());
         }
         let mut both = profile_entries(Edition::FrV200);
@@ -404,12 +449,12 @@ mod tests {
     fn profile_rejects_ambiguous_and_incomplete_resources() {
         for edition in EDITIONS {
             let mut items = profile_entries(edition);
-            let nav = items.iter().find(|e| e.path == "cipher/navload.dxr").unwrap();
-            let duplicate = iso::Entry { path: nav.path.clone(), size: nav.size, offset: nav.offset + 2048 };
+            let movie = items.iter().find(|e| e.path == detector_movie(edition)).unwrap();
+            let duplicate = iso::Entry { path: movie.path.clone(), size: movie.size, offset: movie.offset + 2048 };
             items.push(duplicate);
             assert!(identify(&items).is_err());
             let mut items = profile_entries(edition);
-            items.iter_mut().find(|e| e.path == "cipher/navload.dxr").unwrap().size += 1;
+            items.iter_mut().find(|e| e.path == detector_movie(edition)).unwrap().size += 1;
             assert!(identify(&items).is_err());
         }
     }
@@ -430,7 +475,7 @@ mod tests {
                 File::create(file).unwrap().set_len(u64::from(entry.size)).unwrap();
             }
             assert_eq!(verify(&game).unwrap(), edition);
-            File::create(game.join("cipher/navload.dxr")).unwrap().set_len(1).unwrap();
+            File::create(game.join(detector_movie(edition))).unwrap().set_len(1).unwrap();
             assert!(verify(&game).is_err());
         }
         fs::remove_dir_all(dir).unwrap();

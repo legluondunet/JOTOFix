@@ -3,7 +3,7 @@ name: Build JOTOFix
 on:
   push:
     branches:
-      - validation/jotofix-about-a-windows
+      - validation/jotofix-director7-windows
     paths:
       - .github/workflows/build.yml
       - 'src/**'

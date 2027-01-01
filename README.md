@@ -1,6 +1,6 @@
 # JOTOFix
 
-A dedicated native Jewels of the Oracle runtime derived from the GPL-3.0-or-later Director engine of ScummVM. The original French Windows v2.00 CD is the first reference edition. English Windows v2.0.1 is also supported and has passed initial native Linux gameplay testing (French regression passed). English Windows v2.00 (individual QuickTime movies, hybrid PC/Mac CD) has a separate experimental import and detection profile; runtime testing is pending. The German Windows v2.00 CD (June 22, 1995) has a separate experimental profile. Its release is confirmed by VERSION.TXT. No original game assets are distributed.
+A dedicated native Jewels of the Oracle runtime derived from the GPL-3.0-or-later Director engine of ScummVM. The original French Windows v2.00 CD is the first reference edition. English Windows v2.0.1 is also supported and has passed initial native Linux gameplay testing (French regression passed). English Windows v2.00 (individual QuickTime movies, hybrid PC/Mac CD) has been exercised on Windows and Linux under its own experimental profile. The German Windows v2.00 CD (June 22, 1995) has a separate experimental profile. Its release is confirmed by VERSION.TXT. It has been exercised on Windows, including the localized About dialog in build 185. The English 1999 reissue (v3.0, Director 7) is a first experimental profile, pending a real-disc launch and gameplay tests. No original game assets are distributed.
 
 ## Current development baseline
 
@@ -31,7 +31,7 @@ The Director source revision is pinned in [engine/source.lock](engine/source.loc
 
 Download **JOTOFix-linux-x86_64-single-dev** or **JOTOFix-windows-x64-static-dev** from the full **Build JOTOFix** workflow. Artifacts expire after one day. Select Windows, Linux or both on manual dispatch; audit measures resource sizes without compiling. Builds run only on manual dispatch to conserve CI minutes and storage. Both Linux and Windows runtime executables are stripped before upload. Full debug executables are opt-in via the debug_symbols input. A successful build removes older archives of the same kind on its branch. Download any reference version you need to keep locally. These are development builds, not final releases.
 
-Extract the full artifact. For a fresh installation, place one original Windows CD image beside JOTOFix. Use a single ISO or a CUE file together with the BIN it names. Supported editions are French v2.00, English v2.0.1, experimental English v2.00 QuickTime and experimental German Windows v2.00. No MSYS2 installation is needed. Older development builds may include required runtime DLLs; keep any supplied DLLs beside their executable.
+Extract the full artifact. For a fresh installation, place one original Windows CD image beside JOTOFix. Use a single ISO or a CUE file together with the BIN it names. Supported editions are French v2.00, English v2.0.1, experimental English v2.00 QuickTime, experimental German Windows v2.00 and experimental English v3.0. No MSYS2 installation is needed. Older development builds may include required runtime DLLs; keep any supplied DLLs beside their executable.
 
 Linux:
 
@@ -46,9 +46,17 @@ Windows (PowerShell):
 .\JOTOFix.exe
 ```
 
-The launcher installs if game/ does not exist, verifies all file paths and sizes of exactly one supported retail inventory (187 French v2.00, 182 English v2.0.1, 775 English v2.00 QuickTime, or 189 German Windows v2.00 files), restores embedded engine resources, and launches the game. Existing incomplete installations are reported, not overwritten. The inventory is not cryptographic edition authentication. Apple QuickTime installers, nonempty Macintosh resource-fork duplicates, legacy drivers, demo files and legacy setup executables are excluded from installation. English v2.00 retains the actual QuickTime media data forks and zero-length aliases from the Windows tree.
+The launcher installs if game/ does not exist, verifies all file paths and sizes of exactly one supported retail inventory (187 French v2.00, 182 English v2.0.1, 775 English v2.00 QuickTime, 189 German Windows v2.00, or 373 English Windows v3.0 files), restores embedded engine resources, and launches the game. Existing incomplete installations are reported, not overwritten. The inventory is not cryptographic edition authentication. Apple QuickTime installers, nonempty Macintosh resource-fork duplicates, legacy drivers, demo files and legacy setup executables are excluded from installation. English v2.00 retains the actual QuickTime media data forks and zero-length aliases from the Windows tree.
 
 The German profile (`de-windows`) selects the Windows data forks on hybrid discs, including the 405,236-byte retail `CIPHER/NAVLOAD.DXR` and 29 CMV containers. Director checks the original ScummVM signatures for the German Windows release at startup. The launcher writes the short `VERSION.TXT` text to the log during installation and verification. Settings use `state/de-windows/director.ini`. Saves stay in `saves/` and use descriptive German location names. Use a separate installation folder for each edition.
+
+### English v3.0 test (Director 7, 1999)
+
+Keep this test in its own empty directory with the original disc image and JOTOFix. On Windows, run `.\JOTOFix.exe --log` from PowerShell. This records both installation and first launch without changing the default `Log=0`. Keep `JOTOFix_installer.log` and `JOTOFix.log` for diagnosis. Check whether the opening video, main menu, navigation and first puzzle work before trying a new save. Existing installations are left intact.
+
+The `en-v300` inventory selects the Windows projector, all 28 DXRs, the shared cast, 308 MOVs and 28 AIFs. It resolves duplicate paths by exact size, including the 21,708,725-byte intro movie. Director checks the upstream projector and intro signatures before loading the game. JOTOFix reads the original files as data and uses the built-in Xtra implementations. It does not launch the original Windows programs. The external hint viewer and QuickTime installers are excluded.
+
+This edition uses `state/en-v300/director.ini`, the local `saves/` directory and the default icon. The Director 4 icon extractor requires a different cast. BudAPI and FileXtra are partially implemented. Menu availability, videos, save dialogs and gameplay still need testing on the original CD.
 
 Other commands:
 
@@ -131,7 +139,7 @@ Save and load retain the integrated file chooser and existing portable save form
 
 ## Oracle icon
 
-No original game bitmap is shipped inside the public executable or in the repository. During installation and subsequent launch, JOTOFix extracts the 73 × 42 pixel gold Oracle face from `game/cipher/shared.dxr` (Director cast member 1000, "About BOX", palette 999) and centers it on a transparent 80 × 80 canvas. SDL3 uses this local artwork as the window icon. The portable state directory contains `JOTOFix.png` (for desktop launchers), `JOTOFix.ico` (16, 24, 32, 48, 64, 128 and 256 pixel sizes), and the native RGBA cache. It never stretches the source image or ships original artwork in CI.
+No original game bitmap is shipped inside the public executable or in the repository. On Director 4 editions, during installation and subsequent launch, JOTOFix extracts the 73 × 42 pixel gold Oracle face from `game/cipher/shared.dxr` (Director cast member 1000, "About BOX", palette 999) and centers it on a transparent 80 × 80 canvas. SDL3 uses this local artwork as the window icon. The portable state directory contains `JOTOFix.png` (for desktop launchers), `JOTOFix.ico` (16, 24, 32, 48, 64, 128 and 256 pixel sizes), and the native RGBA cache. It never stretches the source image or ships original artwork in CI.
 
 Use `JOTOFix --extract-icon` (Windows: `.\\JOTOFix.exe --extract-icon`) to regenerate the icon files without starting the game.
 

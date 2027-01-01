@@ -48,6 +48,16 @@ def metadata(edition):
             (("CIPHER", "STAGE", "MOVIEIDX.XOBJ"), 17787),
             (("VERSION.TXT",), 332),
         ])
+    if edition == "en-v300":
+        # Reproduce the alternate extents and extra launcher on the hybrid CD.
+        # Insert them first so picking the first matching name fails the test.
+        files[:0] = [
+            (("JOTO", "INTRO.MOV"), 10318),
+            (("PUZZLEMAP.BMP",), 2670),
+            (("VERSION.TXT",), 332),
+            (("XTRAS", "FILEXTRA"), 17683),
+            (("LAUNCHJEWELS.EXE",), 2028892),
+        ]
     first = 20 + 8 * len(dirs)
     image = bytearray(first * BLOCK)
     directory = lambda name, path: record(name, dirs[path], 8 * BLOCK, True)
@@ -77,7 +87,7 @@ def metadata(edition):
     return image
 
 
-def check(executable, temp, edition, count, nav_size):
+def check(executable, temp, edition, count, sample_path, sample_size):
     exe = temp / executable.name
     shutil.copy2(executable, exe)
     cue = temp / 'JEWELSCD.cue'
@@ -146,14 +156,28 @@ def check(executable, temp, edition, count, nav_size):
         assert 'cd_version_text=' + 'Z' * 35 in log
         assert 'cd_version_text=' + 'Z' * 35 in install_log
         assert (temp / 'game/cipher/stage/movieidx.xobj').stat().st_size == 0
-    with (temp / 'game' / 'cipher' / 'navload.dxr').open('rb') as f:
-        assert f.read() == b'Z' * nav_size
+    if edition == 'en-v300':
+        game = temp / 'game'
+        for report in (log, install_log):
+            assert 'cd_version_text=' + 'Z' * 26 + '\n' in report
+        assert (game / 'jewels.exe').stat().st_size == 2023828
+        assert (game / 'joto/intro.mov').stat().st_size == 21708725
+        assert (game / 'joto/shared.cxt').stat().st_size == 2003461
+        assert (game / 'joto/puz13_vid/houses etc/p13_h01.mov').stat().st_size == 548895
+        assert (game / 'puzzlemap.bmp').stat().st_size == 607238
+        assert (game / 'xtras/filextra').stat().st_size == 21083
+        assert not (game / 'launchjewels.exe').exists()
+        assert not (game / 'cipher').exists()
+    with (temp / 'game' / sample_path).open('rb') as f:
+        assert f.read() == b'Z' * sample_size
     assert 'Refusing to overwrite' in run('--install-only', cue.name, success=False)
     assert installer.read_text(encoding='utf-8') == install_log
     print(f'{edition} ISO, CUE/BIN, automatic selection, cleanup, extraction and verification passed.')
 
 
 if __name__ == '__main__':
-    for profile in [('en-v201', 182, 405042), ('de-windows', 189, 405236)]:
+    for profile in [('en-v201', 182, 'cipher/navload.dxr', 405042),
+                    ('de-windows', 189, 'cipher/navload.dxr', 405236),
+                    ('en-v300', 373, 'joto/intro.dxr', 21136)]:
         with tempfile.TemporaryDirectory(prefix='JOTO CD ') as tmp:
             check(Path(sys.argv[1]).resolve(), Path(tmp), *profile)

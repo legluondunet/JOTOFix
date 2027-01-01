@@ -1062,7 +1062,8 @@ for patch_name in \
     0134-jotofix-german-ui.patch \
     0135-jotofix-german-save-labels.patch \
     0136-jotofix-about-game-edition.patch \
-    0137-jotofix-about-two-sections.patch; do
+    0137-jotofix-about-two-sections.patch \
+    0138-jotofix-director7-english-v300.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply

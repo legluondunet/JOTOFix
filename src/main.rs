@@ -41,10 +41,14 @@ fn inspect_iso(path: &Path) -> io::Result<u8> {
     }
     let found = |present| if present { "found" } else { "missing" };
     println!("\nFiles: {}\nDXR: {dxr}\nCMV: {cmv}\nMOV: {mov}", files.len());
-    println!("JEWELS.EXE: {}\nNAVLOAD.DXR: {}\nMOVIEIDX.DLL: {}\nCATPLAYR.DLL: {}",
-        found(jewels), found(navload), found(movieidx), found(catplayr));
-    // A supported retail inventory, rather than CMV-specific heuristics, also
-    // recognizes the earlier Windows QuickTime edition.
+    if files.iter().any(|entry| entry.path.eq_ignore_ascii_case("joto/intro.dxr")) {
+        let shared = files.iter().any(|entry| entry.path.eq_ignore_ascii_case("joto/shared.cxt"));
+        println!("JEWELS.EXE: {}\nJOTO/INTRO.DXR: found\nJOTO/SHARED.CXT: {}", found(jewels), found(shared));
+    } else {
+        println!("JEWELS.EXE: {}\nNAVLOAD.DXR: {}\nMOVIEIDX.DLL: {}\nCATPLAYR.DLL: {}",
+            found(jewels), found(navload), found(movieidx), found(catplayr));
+    }
+    // Only a complete, unambiguous retail inventory can select a profile.
     let edition = install::identify(&files);
     let candidate = edition.is_ok();
     println!("Jewels Windows CD candidate: {}", if candidate { "yes" } else { "no" });
