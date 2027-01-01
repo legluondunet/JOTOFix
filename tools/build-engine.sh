@@ -1078,7 +1078,8 @@ for patch_name in \
     0150-director7-resolve-extensionless-quicktime-links.patch \
     0151-director7-read-all-xmed-text-records.patch \
     0152-director7-mask-transparent-text-xtras.patch \
-    0153-director7-decode-embedded-pfr1-and-xmed-styles.patch; do
+    0153-director7-decode-embedded-pfr1-and-xmed-styles.patch \
+    0154-director7-correct-pfr1-tangent-control-coordinates.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply

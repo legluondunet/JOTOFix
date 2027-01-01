@@ -66,7 +66,44 @@ Bytes fixture() {
     append(data,phys);append(data,gps);
     return data;
 }
+void checkPoint(Point p, int x, int y) {
+    assert(p.x == x && p.y == y);
+}
+void checkTangentCurves() {
+    // Synthetic ORUs x=[100,200], y=[100,200]. 130 is nearer to
+    // 100, but the outgoing tangent travels toward 200, so the
+    // implicit ORU must be 200. No private glyph data is used.
+    const Bytes horizontal{0x01,0x22,0x64,0x64,0x64,0x64,0x0b,0x23,0x08,0x26,0xe0};
+    Reader h(horizontal,1,horizontal.size()-1);
+    Common::Array<Segment> path;
+    assert(simple(h,horizontal[0],path) && path.size()==2);
+    assert(path[1].command==8);
+    checkPoint(path[1].points[0],130,0);
+    checkPoint(path[1].points[1],200,110);
+    checkPoint(path[1].points[2],200,200);
+    const Bytes vertical{0x01,0x22,0x64,0x64,0x64,0x64,0x0c,0x0b,0x08,0x26,0xe0};
+    Reader v(vertical,1,vertical.size()-1);
+    path.clear();
+    assert(simple(v,vertical[0],path) && path.size()==2);
+    checkPoint(path[1].points[0],0,130);
+    checkPoint(path[1].points[1],110,200);
+    checkPoint(path[1].points[2],200,200);
+    const Bytes downward{0x01,0x22,0x64,0x64,0x64,0x64,0xa0,0x10,0x1b,0x22,0xba,0xa6};
+    Reader d(downward,1,downward.size()-1);
+    path.clear();
+    assert(simple(d,downward[0],path) && path.size()==2);
+    checkPoint(path[0].points[0],200,200);
+    checkPoint(path[1].points[0],130,200);
+    checkPoint(path[1].points[1],100,110);
+    checkPoint(path[1].points[2],100,100);
+    const Common::Array<int> axis{100,200};
+    assert(tangentControl(axis,100,0)==100);
+    assert(tangentControl(axis,200,300)==200);
+    assert(tangentControl(axis,130,130)==100);
+    assert(tangentControl({},130,0)==130);
+}
 int main(int argc, char **argv) {
+    checkTangentCurves();
     // Optional local testing of private resources. The repository and CI
     // always use synthetic data.
     if(argc>1) {
