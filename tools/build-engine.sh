@@ -1077,7 +1077,8 @@ for patch_name in \
     0149-director7-name-all-puzzle-saves.patch \
     0150-director7-resolve-extensionless-quicktime-links.patch \
     0151-director7-read-all-xmed-text-records.patch \
-    0152-director7-mask-transparent-text-xtras.patch; do
+    0152-director7-mask-transparent-text-xtras.patch \
+    0153-director7-decode-embedded-pfr1-and-xmed-styles.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply
@@ -1110,6 +1111,8 @@ python3 "$root/tools/test-director7-beetle.py" "$source_dir"
 python3 "$root/tools/test-director7-mov-paths.py" "$source_dir"
 python3 "$root/tools/test-director7-xmed.py" "$source_dir"
 python3 "$root/tools/test-director7-text-ink.py" "$source_dir"
+python3 "$root/tools/test-director7-xmed-style.py" "$source_dir"
+python3 "$root/tools/test-director7-pfr1.py" "$source_dir"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-3}"
