@@ -1,22 +1,23 @@
 diff --git a/engines/director/events.cpp b/engines/director/events.cpp
 --- a/engines/director/events.cpp
 +++ b/engines/director/events.cpp
-@@ -197,8 +197,9 @@
+@@ -197,8 +197,10 @@
  			_jotoAboutRequested = false;
  			PauseToken pause = pauseEngine();
  			// getExtra() is the detected CD release. getVersion() describes Director.
 -			const Common::U32String edition = Joto::gameEdition(getExtra());
 -			debug("JOTOFix About: %s game=%s", JOTOFIX_ABOUT_TEXT, edition.encode().c_str());
 +			const Joto::GameEdition edition = Joto::gameEdition(getExtra());
-+			debug("JOTOFix About: %s game=Jewels of the Oracle (1995) %s | %s | %s", JOTOFIX_ABOUT_TEXT,
-+				edition.version.encode().c_str(), edition.detail.encode().c_str(), edition.credits.encode().c_str());
++			debug("JOTOFix About: %s game=Jewels of the Oracle (1995) %s%s%s | %s", JOTOFIX_ABOUT_TEXT,
++				edition.version.encode().c_str(), edition.detail.empty() ? "" : " | ",
++				edition.detail.encode().c_str(), edition.credits.encode().c_str());
  			Joto::AboutPanel about(edition);
  			if (about.run()) {
  				// Launch only after restoring the game's overlay and input mapping.
 diff --git a/graphics/joto-about-panel.h b/graphics/joto-about-panel.h
 --- a/graphics/joto-about-panel.h
 +++ b/graphics/joto-about-panel.h
-@@ -12,27 +12,52 @@
+@@ -12,27 +12,48 @@
  	return "https://github.com/legluondunet/JOTOFix";
  }
  
@@ -33,14 +34,13 @@ diff --git a/graphics/joto-about-panel.h b/graphics/joto-about-panel.h
  	if (version && *version) {
 -		title += ' ';
 -		title += Common::U32String(version);
--	}
--	title += label(" (English)", " (français)", " (Deutsch)");
--	return title;
 +		cd.version = Common::U32String("Version ");
 +		cd.version += Common::U32String(version[0] == 'v' ? version + 1 : version);
 +		cd.version += Common::U32String(" · ");
-+	}
-+	cd.version += label("English · Windows CD-ROM", "Français · CD-ROM Windows", "Deutsch · Windows CD-ROM");
+ 	}
+-	title += label(" (English)", " (français)", " (Deutsch)");
+-	return title;
++	cd.version += label("English", "Français", "Deutsch");
 +	cd.credits = Common::U32String("ELOI Productions Inc. · Discis");
 +	// Dates and local publisher identifiers from the respective VERSION.TXT.
 +	if (version && !strcmp(version, "v2.00")) {
@@ -50,9 +50,6 @@ diff --git a/graphics/joto-about-panel.h b/graphics/joto-about-panel.h
 +		} else if (gameLanguage() == Common::FR_FRA) {
 +			cd.detail = Common::U32String("Date de version · 4 juillet 1995");
 +			cd.credits += Common::U32String(" · UBISOFT");
-+		} else {
-+			// The English hybrid disc has no VERSION.TXT.
-+			cd.detail = Common::U32String("Video format · QuickTime");
 +		}
 +	} else if (version && !strcmp(version, "v2.0.1") && gameLanguage() == Common::EN_ANY) {
 +		cd.detail = Common::U32String("Version date · September 14, 1995");
@@ -67,51 +64,28 @@ diff --git a/graphics/joto-about-panel.h b/graphics/joto-about-panel.h
 -	const Common::U32String _edition;
 +	const GameEdition _edition;
 +	enum { Left = 55, Right = W - Left, Width = Right - Left };
-+	enum { Gold = 0xefd38a, Hairline = 0x89724a, Muted = 0xc6c5c0, Ink = 0xf6f3eb };
  	Choice _pressed = None;
  	bool _done = false, _openSite = false;
  
  	Common::Rect bounds(Choice choice) const {
 -		return choice == Website ? Common::Rect(36, 242, 444, 279) :
 -			Common::Rect(178, 296, 302, 332);
-+		return choice == Website ? Common::Rect(Left, 290, 224, 323) :
-+			Common::Rect(319, 290, Right, 323);
++		return choice == Website ? Common::Rect(Left, 292, 224, 322) :
++			Common::Rect(319, 292, Right, 322);
  	}
  
  	Choice hit(Common::Point p) const {
-@@ -43,26 +68,70 @@
+@@ -43,25 +64,40 @@
  		return None;
  	}
  
-+	uint32 color(uint32 rgb, byte alpha = 255) const {
-+		return _surface.format.ARGBToColor(alpha, (rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255);
-+	}
-+
 +	void heading(const char *name, const char *value, int y) {
 +		const Common::U32String title(name), tag(value);
 +		const int tagWidth = MAX(56, uiFont()->getStringWidth(tag) + 10);
 +		const int titleWidth = Width - tagWidth - 8;
 +		const int scale = uiFont(2)->getStringWidth(title) * rasterScale(2) <= titleWidth ? 2 : 1;
-+		text(title, Left, y + (26 - textHeight(scale)) / 2, titleWidth, false, scale, Gold);
-+		text(tag, Right - tagWidth, y + (26 - textHeight()) / 2, tagWidth, true, 1, Gold);
-+	}
-+
-+	void action(Choice choice, const Common::U32String &caption, bool active) {
-+		const Common::Rect r = bounds(choice);
-+		const bool link = choice == Website;
-+		if (active)
-+			_surface.fillRect(r, color(0x302d22));
-+		_surface.frameRect(r, color(link && !active ? 0xb2b1ab : Gold));
-+		text(caption, r.left + 4, r.top + (r.height() - textHeight()) / 2,
-+			r.width() - (link ? 24 : 8), true, 1, link && !active ? Ink : Gold);
-+		// Avoid relying on an external-link glyph in the fallback font.
-+		if (link) {
-+			const int x = r.right - 18, y = r.top + 13;
-+			_surface.fillRect(Common::Rect(x - 5, y, x + 1, y + 1), color(Gold));
-+			_surface.fillRect(Common::Rect(x, y, x + 1, y + 6), color(Gold));
-+			for (int i = 1; i <= 7; ++i)
-+				_surface.setPixel(x - i, y + i, color(Gold));
-+		}
++		text(title, Left, y + (26 - textHeight(scale)) / 2, titleWidth, false, scale);
++		text(tag, Right - tagWidth, y + (26 - textHeight()) / 2, tagWidth, true);
 +	}
 +
  	void draw() override {
@@ -120,7 +94,17 @@ diff --git a/graphics/joto-about-panel.h b/graphics/joto-about-panel.h
 -		text(Common::U32String("Version " JOTOFIX_VERSION_TEXT), 24, 77, W - 48, true);
 -		text(label("by Legluondunet", "par Legluondunet", "von Legluondunet"), 24, 98, W - 48, true);
 -		text(_edition, 24, 128, W - 48, true);
--
++		heading("Jewels of the Oracle", "1995", 39);
++		text(_edition.version, Left, 73, Width);
++		// The English v2.00 disc has no release date. Keep the credits adjacent.
++		int row = 94;
++		if (!_edition.detail.empty()) {
++			text(_edition.detail, Left, row, Width);
++			row += 21;
++		}
++		text(_edition.credits, Left, row, Width);
++		_surface.fillRect(Common::Rect(Left, 150, Right, 151), rgba(100, 255));
+ 
 -		text(label("Uses ScummVM's Director engine",
 -			"Utilise le moteur Director de ScummVM",
 -			"Nutzt die Director-Engine von ScummVM"), 24, 159, W - 48, true);
@@ -130,43 +114,23 @@ diff --git a/graphics/joto-about-panel.h b/graphics/joto-about-panel.h
 -		text(label("License: GPL-3.0-or-later (GPL-3.0+)",
 -			"Licence : GPL-3.0 ou ult\xc3\xa9rieure (GPL-3.0+)",
 -			"Lizenz: GPL-3.0 oder neuer (GPL-3.0+)"), 24, 210, W - 48, true);
-+		const Common::Rect panel(31, 20, W - 31, H - 20);
-+		_surface.fillRect(panel, color(0x0d0e0c, 242));
-+		_surface.frameRect(panel, color(Hairline));
-+		_surface.frameRect(Common::Rect(34, 23, W - 34, H - 23), color(0x413722));
-+
-+		heading("Jewels of the Oracle", "1995", 39);
-+		text(_edition.version, Left, 73, Width, false, 1, Ink);
-+		text(_edition.detail, Left, 94, Width, false, 1, Ink);
-+		text(_edition.credits, Left, 115, Width, false, 1, Muted);
-+
-+		const int mid = W / 2, y = 150;
-+		_surface.fillRect(Common::Rect(Left, y, mid - 10, y + 1), color(Hairline));
-+		_surface.fillRect(Common::Rect(mid + 10, y, Right, y + 1), color(Hairline));
-+		for (int i = -4; i <= 4; ++i) {
-+			const int span = 4 - (i < 0 ? -i : i);
-+			_surface.fillRect(Common::Rect(mid - span, y + i, mid + span + 1, y + i + 1), color(Hairline));
-+		}
-+
 +		heading("JOTOFix", JOTOFIX_RELEASE_TEXT, 170);
 +		Common::U32String author = label("by Legluondunet", "par Legluondunet", "von Legluondunet");
 +		author += Common::U32String(" · " JOTOFIX_BUILD_TEXT);
-+		text(author, Left, 204, Width, false, 1, Ink);
++		text(author, Left, 204, Width);
 +		text(label("ScummVM · Director engine and Lingo interpreter",
 +			"ScummVM · Moteur Director et interpréteur Lingo",
-+			"ScummVM · Director-Engine und Lingo-Interpreter"), Left, 225, Width, false, 1, Ink);
++			"ScummVM · Director-Engine und Lingo-Interpreter"), Left, 225, Width);
 +		text(label("License · GPL-3.0-or-later", "Licence · GPL-3.0-or-later",
-+			"Lizenz · GPL-3.0-or-later"), Left, 246, Width, false, 1, Muted);
++			"Lizenz · GPL-3.0-or-later"), Left, 246, Width);
  
  		const Choice focused = hit(_pointer);
 -		button(bounds(Website), Common::U32String(projectUrl()), focused == Website, true);
--		button(bounds(Close), label("Close", "Fermer", "Schließen"), focused == Close, true);
-+		action(Website, label("JOTOFix on GitHub", "JOTOFix sur GitHub", "JOTOFix auf GitHub"), focused == Website);
-+		action(Close, label("Close", "Fermer", "Schließen"), focused == Close);
++		button(bounds(Website), label("JOTOFix on GitHub", "JOTOFix sur GitHub", "JOTOFix auf GitHub"), focused == Website, true);
+ 		button(bounds(Close), label("Close", "Fermer", "Schließen"), focused == Close, true);
  		compose();
  	}
- 
-@@ -95,7 +164,7 @@
+@@ -95,7 +131,7 @@
  	}
  
  public:
@@ -175,103 +139,3 @@ diff --git a/graphics/joto-about-panel.h b/graphics/joto-about-panel.h
  
  	bool run() {
  		Common::EventManager *events = g_system->getEventManager();
-diff --git a/graphics/joto-overlay.h b/graphics/joto-overlay.h
---- a/graphics/joto-overlay.h
-+++ b/graphics/joto-overlay.h
-@@ -30,6 +30,7 @@
- 		int x, y, w;
- 		bool center;
- 		int scale;
-+		uint32 rgb;
- 	};
- 	Common::Array<TextRun> _textRuns;
- 	bool _mapped = false, _mouseVisible = false, _cursorLocked = false;
-@@ -94,12 +95,13 @@
- 		return _surface.format.ARGBToColor(a, gray, gray, gray);
- 	}
- 
--	void rasterText(const Common::U32String &label, int x, int y, int w, bool center, int scale) {
-+	void rasterText(const Common::U32String &label, int x, int y, int w, bool center, int scale, uint32 rgb) {
-+		const uint32 ink = _surface.format.ARGBToColor(255, (rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255);
- 		const Graphics::Font *font = uiFont(scale);
- 		scale = rasterScale(scale);
- 		const Graphics::TextAlign align = center ? Graphics::kTextAlignCenter : Graphics::kTextAlignLeft;
- 		if (scale == 1) {
--			font->drawString(&_surface, label, x, y, w, rgba(255, 255), align, 0, true);
-+			font->drawString(&_surface, label, x, y, w, ink, align, 0, true);
- 			return;
- 		}
- 		// Draw the heading at twice the normal font size without painting a box
-@@ -107,7 +109,7 @@
- 		Graphics::Surface glyphs;
- 		glyphs.create(w / scale, font->getFontHeight(), _surface.format);
- 		glyphs.fillRect(Common::Rect(glyphs.w, glyphs.h), 0);
--		font->drawString(&glyphs, label, 0, 0, glyphs.w, rgba(255, 255), align, 0, true);
-+		font->drawString(&glyphs, label, 0, 0, glyphs.w, ink, align, 0, true);
- 		Graphics::Surface *large = glyphs.scale(glyphs.w * scale, glyphs.h * scale);
- 		_surface.copyRectToSurfaceWithKey(*large, x, y, Common::Rect(large->w, large->h), 0);
- 		large->free();
-@@ -118,11 +120,11 @@
- 	// The panel geometry and layout still use the 480x360 coordinate system.
- 	// All current custom panels place their labels over non-overlapping
- 	// backgrounds; draw scalable text after enlarging those backgrounds.
--	void text(const Common::U32String &label, int x, int y, int w, bool center = false, int scale = 1) {
-+	void text(const Common::U32String &label, int x, int y, int w, bool center = false, int scale = 1, uint32 rgb = 0xffffff) {
- 		if (_bodyFont) {
--			_textRuns.push_back(TextRun{ label, x, y, w, center, scale });
-+			_textRuns.push_back(TextRun{ label, x, y, w, center, scale, rgb });
- 		} else {
--			rasterText(label, x, y, w, center, scale);
-+			rasterText(label, x, y, w, center, scale, rgb);
- 		}
- 	}
- 
-@@ -232,7 +234,7 @@
- 				const int tx = originX + mx, ty = originY + my;
- 				byte a, r, g, b;
- 				target.format.colorToARGB(target.getPixel(tx, ty), a, r, g, b);
--				const OverlayTextColor out = overlayWhiteOver(coverage, a, r, g, b);
-+				const OverlayTextColor out = overlayTextOver(coverage, a, r, g, b, run.rgb);
- 				target.setPixel(tx, ty, target.format.ARGBToColor(out.a, out.r, out.g, out.b));
- 			}
- 		}
-@@ -264,7 +266,7 @@
- 		const bool nativeText = !_textRuns.empty() && prepareNativeFonts(w, h);
- 		if (!nativeText)
- 			for (const TextRun &run : _textRuns)
--				rasterText(run.label, run.x, run.y, run.w, run.center, run.scale);
-+				rasterText(run.label, run.x, run.y, run.w, run.center, run.scale, run.rgb);
- 		Graphics::Surface *scaled = _surface.scale(w, h);
- 		if (nativeText)
- 			for (const TextRun &run : _textRuns)
-diff --git a/graphics/joto-overlay-text.h b/graphics/joto-overlay-text.h
---- a/graphics/joto-overlay-text.h
-+++ b/graphics/joto-overlay-text.h
-@@ -18,21 +18,20 @@
- 	unsigned a, r, g, b;
- };
- 
--// Straight-alpha source-over: white glyph with coverage s over destination.
-+// Straight-alpha source-over: RGB glyph with coverage s over destination.
- // Keep RGB unassociated with alpha until the backend blends the panel onto the
- // game image. This avoids applying antialias coverage twice on a dark veil.
--inline OverlayTextColor overlayWhiteOver(unsigned s, unsigned a,
--		unsigned r, unsigned g, unsigned b) {
-+inline OverlayTextColor overlayTextOver(unsigned s, unsigned a,
-+		unsigned r, unsigned g, unsigned b, unsigned rgb = 0xffffff) {
- 	if (s == 0)
- 		return { a, r, g, b };
- 	const unsigned oldWeight = a * (255 - s);
- 	const unsigned newWeight = 255 * s;
- 	const unsigned total = oldWeight + newWeight;
--	const unsigned white = newWeight * 255;
- 	return { (total + 127) / 255,
--		(white + r * oldWeight + total / 2) / total,
--		(white + g * oldWeight + total / 2) / total,
--		(white + b * oldWeight + total / 2) / total };
-+		(((rgb >> 16) & 255) * newWeight + r * oldWeight + total / 2) / total,
-+		(((rgb >> 8) & 255) * newWeight + g * oldWeight + total / 2) / total,
-+		((rgb & 255) * newWeight + b * oldWeight + total / 2) / total };
- }
- 
- } // namespace Joto
