@@ -1,0 +1,207 @@
+diff --git a/engines/director/joto-location.h b/engines/director/joto-location.h
+--- a/engines/director/joto-location.h
++++ b/engines/director/joto-location.h
+@@ -74,6 +74,34 @@
+ 	return 0;
+ }
+ 
++// Cast metadata is optional in protected Director movies. Accept only the
++// compact node identifiers used by the navigation map, not arbitrary cast
++// names, hotspot names, paths, or numeric cast IDs.
++inline Common::String nodeFromMetadata(Common::String node) {
++	node.toUppercase();
++	if (node == "WELLDOOR" || node == "CREDITS")
++		return node;
++	if (node.size() < 3 || node.size() > 5 || !digit(node[1]))
++		return Common::String();
++	uint suffix = 2;
++	if (node[0] == 'P') {
++		if (node.size() < 4 || !digit(node[2]) || !puzzleTitle(puzzleFromNode(node), false))
++			return Common::String();
++		suffix = 3;
++	} else if (node[0] != 'A' && node[0] != 'W' && node[0] != 'E') {
++		return Common::String();
++	}
++	if (node[suffix] < 'A' || node[suffix] > 'Z')
++		return Common::String();
++	// A hotspot identifier is not itself a destination node.
++	if (node[suffix] == 'H' || (node.size() == 5 && node[0] == 'P' && node[4] == 'H'))
++		return Common::String();
++	for (uint i = suffix + 1; i < node.size(); ++i)
++		if (!digit(node[i]) && (node[i] < 'A' || node[i] > 'Z'))
++			return Common::String();
++	return node;
++}
++
+ inline Common::String titleForNode(Common::String node, int index, bool fr) {
+ 	node.toUppercase();
+ 	// The map confirms PxxE/PxxX as the entrance/exit for every one
+diff --git a/engines/director/util.cpp b/engines/director/util.cpp
+--- a/engines/director/util.cpp
++++ b/engines/director/util.cpp
+@@ -40,5 +40,9 @@
+ #include "director/archive.h"
+ #include "director/movie.h"
+ #include "director/window.h"
++#include "director/score.h"
++#include "director/channel.h"
++#include "director/castmember/castmember.h"
++#include "director/lingo/lingo-object.h"
+ #include "graphics/macgui/macwindow.h"
+ #include "director/lingo/lingo.h"
+@@ -1019,6 +1023,115 @@
+ 	return movie->getArchive() ? movie->getArchive()->getFileName() : movie->getMacName();
+ }
+ 
++// Some Director 4 editions implement the map in Lingo instead of using
++// MapNavigator. The current score is authoritative even after a save restore
++// that does not play a video. Never infer a room from the last movie path.
++static Common::String jotoRenderedNode(Movie *nav) {
++	Score *score = nav ? nav->getScore() : nullptr;
++	if (!score)
++		return Common::String();
++	Channel *background = nullptr;
++	int bestArea = 0;
++	for (Channel *channel : score->_channels) {
++		if (!channel || !channel->_visible || channel->_hideFromStage ||
++				!channel->_sprite || !channel->_sprite->_cast ||
++				channel->_sprite->_cast->_type != kCastBitmap || !channel->_widget)
++			continue;
++		const Common::Rect bounds = channel->getBbox();
++		if (bounds.width() < 300 || bounds.height() < 200)
++			continue;
++		const int area = bounds.width() * bounds.height();
++		if (area >= bestArea) {
++			background = channel;
++			bestArea = area;
++		}
++	}
++	if (!background)
++		return Common::String();
++	const CastMemberID id = background->_sprite->_castId;
++	const CastMemberInfo *info = nav->getCastMemberInfo(id);
++	const Common::String name = info ? info->name : Common::String();
++	const Common::String fileName = info ? JotoLocation::movieStem(info->fileName) : Common::String();
++	const Common::String namedNode = JotoLocation::nodeFromMetadata(name);
++	const Common::String fileNode = JotoLocation::nodeFromMetadata(fileName);
++	const Common::String node = namedNode.empty() ? fileNode :
++		(fileNode.empty() || namedNode == fileNode ? namedNode : Common::String());
++	debug("JOTOFix save background: cast=%d lib=%d name=%s file=%s area=%d node=%s",
++		id.member, id.castLib, name.c_str(), fileName.c_str(), bestArea, node.c_str());
++	return node;
++}
++
++static Common::String jotoNodeDatum(const Datum &value) {
++	if (value.type == STRING && value.u.s)
++		return JotoLocation::nodeFromMetadata(*value.u.s);
++	// A D4 factory may hold the navigation handle rather than its name.
++	// Inspect only its existing properties; do not execute any Lingo code.
++	if (value.type != OBJECT || !value.u.obj || value.u.obj->isDisposed() ||
++			!(value.u.obj->getObjType() & (kFactoryObj | kScriptObj)))
++		return Common::String();
++	for (uint32 i = 1; i <= value.u.obj->getPropCount(); ++i) {
++		const Common::String key = value.u.obj->getPropAt(i);
++		if (!key.equalsIgnoreCase("nodeName") && !key.equalsIgnoreCase("name"))
++			continue;
++		const Datum field = value.u.obj->getProp(key);
++		if (field.type == STRING && field.u.s)
++			return JotoLocation::nodeFromMetadata(*field.u.s);
++	}
++	return Common::String();
++}
++
++static Common::String jotoLingoNode() {
++	if (!g_lingo)
++		return Common::String();
++	const char *const keys[] = {
++		"currentNodeName", "theCurrentNodeName", "currentNode", "theCurrentNode",
++		"currentNodeHandle", "theCurrentNodeHandle", "thisNodeName", "thisNodeHandle"
++	};
++	Common::String result;
++	for (const char *key : keys) {
++		if (!g_lingo->_globalvars.contains(key))
++			continue;
++		const Common::String node = jotoNodeDatum(g_lingo->_globalvars[key]);
++		if (node.empty())
++			continue;
++		if (!result.empty() && result != node)
++			return Common::String();
++		result = node;
++	}
++	return result;
++}
++
++// If an edition exposes neither a named bitmap nor an identifiable current
++// node, inventory only location-related variable names/types, not script or
++// text contents. This helps establish another read-only source if needed.
++static void jotoTraceLocationState() {
++	if (!g_lingo)
++		return;
++	for (const auto &it : g_lingo->_globalvars) {
++		Common::String key = it._key;
++		key.toLowercase();
++		if (key.contains("node") || key.contains("zone") || key.contains("puzz") || key == "showtext") {
++			const Datum &value = it._value;
++			debug("JOTOFix location state: global=%s type=%s int=%d node=%s",
++				it._key.c_str(), value.type2str(), value.type == INT ? value.u.i : 0,
++				jotoNodeDatum(value).c_str());
++		}
++	}
++	if (!g_lingo->_globalvars.contains("theGameStatus"))
++		return;
++	const Datum status = g_lingo->_globalvars["theGameStatus"];
++	if (status.type != OBJECT || !status.u.obj || status.u.obj->isDisposed() ||
++			!(status.u.obj->getObjType() & (kFactoryObj | kScriptObj)))
++		return;
++	for (uint32 i = 1; i <= status.u.obj->getPropCount(); ++i) {
++		const Common::String prop = status.u.obj->getPropAt(i);
++		const Datum value = status.u.obj->getProp(prop);
++		debug("JOTOFix location state: status=%s type=%s int=%d node=%s",
++			prop.c_str(), value.type2str(), value.type == INT ? value.u.i : 0,
++			jotoNodeDatum(value).c_str());
++	}
++}
++
+ static Common::String jotoSaveLocation(bool fr) {
+ 	const Common::String movie = jotoMovieName(g_director->getCurrentMovie());
+ 	int puzzle = JotoLocation::puzzleFromMovie(movie);
+@@ -1035,8 +1148,36 @@
+ 		puzzle = JotoLocation::puzzleFromNode(g_director->_jotoNavNode);
+ 		location = JotoLocation::titleForNode(g_director->_jotoNavNode, g_director->_jotoNavNodeIndex, fr);
+-	} else {
+-		// A visible puzzle is only a fallback if no node has been reported.
+-		for (Window *window : *g_director->getWindowList()) {
++	} else {
++		// In the editions using a Lingo map, select the current navigation
++		// display, not a preloaded puzzle movie or a previously played video.
++		Common::String node;
++		bool navigationVisible = false;
++		for (Window *window : *g_director->getWindowList()) {
++			if (!window || !window->getMacWindow() || !window->getMacWindow()->isVisible())
++				continue;
++			Movie *nav = window->getCurrentMovie();
++			if (JotoLocation::movieStem(jotoMovieName(nav)) != "navigate")
++				continue;
++			navigationVisible = true;
++			node = jotoRenderedNode(nav);
++			if (!node.empty())
++				break;
++		}
++		const bool fromBitmap = !node.empty();
++		if (navigationVisible && node.empty())
++			node = jotoLingoNode();
++		if (!node.empty()) {
++			puzzle = JotoLocation::puzzleFromNode(node);
++			location = JotoLocation::titleForNode(node, 0, fr);
++			debug("JOTOFix save location fallback: source=%s node=%s label=%s",
++				fromBitmap ? "bitmap" : "Lingo", node.c_str(), location.c_str());
++		} else if (navigationVisible) {
++			jotoTraceLocationState();
++		}
++		// A visible puzzle is only a fallback if no node has been reported.
++		for (Window *window : *g_director->getWindowList()) {
++			if (!location.empty())
++				break;
+ 			if (!window || !window->getMacWindow() || !window->getMacWindow()->isVisible())
+ 				continue;
+ 			const int candidate = JotoLocation::puzzleFromMovie(jotoMovieName(window->getCurrentMovie()));
