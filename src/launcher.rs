@@ -216,7 +216,7 @@ pub fn automatic() -> io::Result<u8> {
     match fs::symlink_metadata(&game) {
         Ok(_) => {},
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            install::install(&crate::find_iso()?, false)?;
+            install::install(&crate::disc::discover(&root)?, false)?;
         }
         Err(e) => return Err(e),
     }

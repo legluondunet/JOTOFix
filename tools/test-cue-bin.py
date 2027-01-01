@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Exercise the packaged installer with a generated ISO9660 tree, without CD assets."""
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+
+BLOCK = 2048
+SECTORS = 320342
+ROOT = Path(__file__).resolve().parents[1]
+CUE = ('CATALOG 0000000000000\r\nFILE "JEWELSCD.bin" BINARY\r\n'
+       '  TRACK 01 MODE1/2352\r\n    INDEX 01 00:00:00\r\n')
+
+
+def both(n):
+    return struct.pack("<I", n) + struct.pack(">I", n)
+
+
+def record(name, lba, size, directory):
+    r = bytearray(33 + len(name) + (len(name) % 2 == 0))
+    r[0] = len(r)
+    r[2:10] = both(lba)
+    r[10:18] = both(size)
+    r[25] = 2 if directory else 0
+    r[28:32] = b'\1\0\0\1'
+    r[32] = len(name)
+    r[33:33 + len(name)] = name
+    return r
+
+
+def metadata():
+    # Reserve eight sectors per directory, laying files out after metadata.
+    inventory = (ROOT / 'data/en-v201-inventory.tsv').read_text(encoding='utf-8')
+    dirs = {(): 20}
+    files = []
+    for line in inventory.splitlines():
+        name, size = line.split('\t')
+        path = tuple(name.upper().split('/'))
+        for i in range(1, len(path)):
+            dirs.setdefault(path[:i], 20 + 8 * len(dirs))
+        files.append((path, int(size)))
+    first = 20 + 8 * len(dirs)
+    image = bytearray(first * BLOCK)
+    directory = lambda name, path: record(name, dirs[path], 8 * BLOCK, True)
+    pvd = memoryview(image)[16 * BLOCK:17 * BLOCK]
+    pvd[:7] = b'\1CD001\1'
+    pvd[80:88] = both(SECTORS)
+    pvd[128:132] = b'\0\10\10\0'
+    pvd[156:190] = directory(b'\0', ())
+    image[17 * BLOCK:17 * BLOCK + 7] = b'\xffCD001\1'
+    records = {p: [directory(b'\0', p), directory(b'\1', p[:-1])] for p in dirs}
+    for path in dirs:
+        if path:
+            records[path[:-1]].append(directory(path[-1].encode(), path))
+    sector = first
+    for path, size in files:
+        records[path[:-1]].append(record((path[-1] + ';1').encode(), sector, size, False))
+        sector += (size + BLOCK - 1) // BLOCK
+    assert sector <= SECTORS
+    for path, entries in records.items():
+        start = pos = dirs[path] * BLOCK
+        for r in entries:
+            if pos % BLOCK + len(r) > BLOCK:
+                pos += BLOCK - pos % BLOCK
+            image[pos:pos + len(r)] = r
+            pos += len(r)
+        assert pos <= start + 8 * BLOCK
+    return image
+
+
+def check(executable, temp):
+    exe = temp / executable.name
+    shutil.copyfile(executable, exe)
+    cue = temp / 'JEWELSCD.cue'
+    cue.write_bytes(CUE.encode())
+    image = metadata()
+    with (temp / 'JEWELSCD.bin').open('wb') as f:
+        header = b'\0' + b'\xff' * 10 + b'\0\0\0\0\1'
+        for pos in range(0, len(image), BLOCK):
+            f.write(header + image[pos:pos + BLOCK] + bytes(288))
+        # Unpopulated file sectors are deliberately invalid. A real extraction
+        # must fail and clean its staging directory before starting the game.
+        f.truncate(SECTORS * 2352)
+
+    def run(*args, success=True):
+        result = subprocess.run([str(exe), '--log', *args], cwd=temp, capture_output=True, timeout=120)
+        log = (temp / 'JOTOFix.log').read_text(encoding='utf-8')
+        if (result.returncode == 0) != success:
+            raise RuntimeError(log[-1500:])
+        return log
+
+    for source in (cue.name, 'JEWELSCD.bin'):
+        log = run('--plan-install', source)
+        for marker in ('edition=en-v201', 'selected_files=182', 'logical_bytes=656060416', 'result=plan_ok'):
+            assert marker in log, log[:500]
+    assert 'Edition: en-v201' in run('--inspect-iso', cue.name)
+    assert 'invalid CD sync pattern' in run(success=False)
+    assert not (temp / 'game').exists() and not (temp / 'game.installing').exists()
+    assert not list(temp.glob('*.iso'))
+    iso = temp / 'control.iso'
+    with iso.open('wb') as f:
+        f.write(image)
+        f.truncate(SECTORS * BLOCK)
+    assert 'Multiple ISO/CUE' in run(success=False)
+    assert 'edition=en-v201' in run('--plan-install', iso.name)
+    iso.unlink()
+
+    # Replace the invalid sectors with a uniform test pattern. Headers and
+    # trailers are different, so a misplaced read also fails the content check.
+    block = header + b'Z' * BLOCK + bytes(288)
+    remaining = SECTORS - len(image) // BLOCK
+    with (temp / 'JEWELSCD.bin').open('r+b') as f:
+        f.seek(len(image) // BLOCK * 2352)
+        chunk = block * 512
+        for _ in range(remaining // 512):
+            f.write(chunk)
+        f.write(block * (remaining % 512))
+    assert 'result=install_ok' in run('--install-only', cue.name)
+    assert not list(temp.glob('*.iso'))
+    assert 'verified_files=182' in run('--verify')
+    with (temp / 'game' / 'cipher' / 'navload.dxr').open('rb') as f:
+        assert f.read() == b'Z' * 405042
+    assert 'Refusing to overwrite' in run('--install-only', cue.name, success=False)
+    print('ISO, CUE/BIN, automatic selection, cleanup, extraction and verification passed.')
+
+
+if __name__ == '__main__':
+    with tempfile.TemporaryDirectory(prefix='JOTO CD ') as tmp:
+        check(Path(sys.argv[1]).resolve(), Path(tmp))

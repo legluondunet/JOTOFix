@@ -2,7 +2,7 @@
 use crate::iso;
 use std::collections::BTreeMap;
 use std::env;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
@@ -107,7 +107,7 @@ fn copy_exact<R: Read + Seek>(reader: &mut R, entry: &iso::Entry, dest: &Path) -
 }
 
 pub fn install(path: &Path, dry_run: bool) -> io::Result<()> {
-    let mut image = File::open(path)?;
+    let mut image = crate::disc::open(path)?;
     let entries = iso::inspect(&mut image)?;
     let (edition, selected) = select_plan(&entries)?;
     let total: u64 = selected.iter().map(|(entry, _)| u64::from(entry.size)).sum();
@@ -238,6 +238,7 @@ fn extract<R: Read + Seek>(image: &mut R, selected: &[(&iso::Entry, String)],
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs::File;
     use std::io::Cursor;
 
     fn item(path: &str, size: u32) -> iso::Entry {

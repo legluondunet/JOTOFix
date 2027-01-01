@@ -3,9 +3,11 @@ name: Build JOTOFix
 on:
   push:
     branches:
-      - validation/director-video-handoff-refined-windows
+      - validation/jotofix-cue-bin-windows
     paths:
       - .github/workflows/build.yml
+      - 'src/**'
+      - tools/test-cue-bin.py
       - 'engine/patches/**'
       - tools/build-engine.sh
       - tools/test-video-handoff.py
@@ -246,6 +248,13 @@ jobs:
           /ucrt64/bin/rustc.exe -vV | tr -d '\r' | grep -Fx 'host: x86_64-pc-windows-gnu'
           /ucrt64/bin/pkgconf.exe --static --libs freetype2 libpng libjpeg zlib
           test -f /ucrt64/lib/libgif.a
+      - name: Test installer and CD track reader
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          export RUSTC="$(cygpath -m /ucrt64/bin/rustc.exe)"
+          export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$(cygpath -m /ucrt64/bin/gcc.exe)"
+          /ucrt64/bin/cargo.exe test --locked --offline --bin JOTOFix
       - name: Build pinned static SDL3
         shell: msys2 {0}
         run: |
@@ -363,6 +372,9 @@ jobs:
           for id in 004e20 004e21 004e22 004e23 004e24 004e25 004e26; do
             grep -E "Entry: ID: 0x${id}," build/icon-test/resources.txt
           done
+      - name: Test CUE/BIN installation with synthetic CD data
+        shell: pwsh
+        run: python tools/test-cue-bin.py build/engine/JOTOFix.exe
       - name: Test packaged executable outside MSYS2
         shell: pwsh
         run: |
