@@ -1,0 +1,69 @@
+diff --git a/engines/director/joto-location.h b/engines/director/joto-location.h
+--- a/engines/director/joto-location.h
++++ b/engines/director/joto-location.h
+@@ -19,6 +19,15 @@
+ 	if (dot != Common::String::npos) movie = movie.substr(0, dot);
+ 	movie.toLowercase();
+ 	return movie;
++}
++
++// Jewels 3.0 numbers its rooms independently of Director 4 stone IDs.
++// Only use names verified against the English JMB edition.
++inline const char *jmbRoomTitle(const Common::String &stem) {
++	if (stem == "puz00") return "Altar";
++	if (stem == "puz15") return "Connections";
++	if (stem == "puz23") return "Beetle Moves";
++	return nullptr;
+ }
+ 
+ inline int puzzleFromMovie(const Common::String &movie) {
+diff --git a/engines/director/joto-save-dialog.h b/engines/director/joto-save-dialog.h
+--- a/engines/director/joto-save-dialog.h
++++ b/engines/director/joto-save-dialog.h
+@@ -11,6 +11,7 @@
+ #include "common/system.h"
+ #include "graphics/joto-language.h"
+ #include "graphics/joto-overlay.h"
++#include "director/joto-location.h"
+ #include "director/joto-save-validation.h"
+ 
+ namespace Director {
+@@ -39,6 +40,24 @@
+ 			name = name.substr(_prefix.size());
+ 		if (name.hasSuffixIgnoreCase(_suffix))
+ 			name = name.substr(0, name.size() - _suffix.size());
++		// Show the current title for old generated JMB names. Always keep
++		// the original filename for reads, replacements and deletions.
++		if (_jmb && name.hasPrefix("Puzzle ") && name.size() >= 29 &&
++				digit(name[7]) && digit(name[8]) && name[9] == '_' &&
++				timestamp(name) == name.substr(10, 19)) {
++			const char *title = JotoLocation::jmbRoomTitle(Common::String("puz") + name.substr(7, 2));
++			if (!title)
++				return name;
++			if (name.size() > 29) {
++				if (name.size() < 32 || name[29] != '-')
++					return name;
++				for (uint i = 30; i < name.size(); ++i)
++					if (!digit(name[i])) return name;
++			}
++			const Common::String label = Common::String(title) + name.substr(9);
++			if (existing(_prefix + label + _suffix).empty())
++				return label;
++		}
+ 		return name;
+ 	}
+ 
+diff --git a/engines/director/util.cpp b/engines/director/util.cpp
+--- a/engines/director/util.cpp
++++ b/engines/director/util.cpp
+@@ -1140,8 +1140,8 @@
+ 	if (jotoUsesJmbSaves()) {
+ 		// The D7 puzzle numbers differ from the D4 stone numbers.
+ 		const Common::String stem = JotoLocation::movieStem(movie);
+-		if (stem == "puz00") return "Altar";
+-		if (stem == "puz15") return "Connections";
++		if (const char *title = JotoLocation::jmbRoomTitle(stem))
++			return title;
+ 		if (stem.size() == 5 && stem.hasPrefix("puz") && JotoLocation::digit(stem[3]) && JotoLocation::digit(stem[4]))
+ 			return Common::String("Puzzle ") + stem.substr(3);
+ 		return "Game";

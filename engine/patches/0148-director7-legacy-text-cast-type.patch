@@ -1,0 +1,34 @@
+diff --git a/engines/director/castmember/castmember.cpp b/engines/director/castmember/castmember.cpp
+--- a/engines/director/castmember/castmember.cpp
++++ b/engines/director/castmember/castmember.cpp
+@@ -189,8 +189,13 @@
+ 	case kTheType:
+ 		d = Common::String(castType2str(_type));
+ 		if (g_director->getVersion() >= 500 && _type == kCastText) {
+-			// D5 changes this from "text" to "field"
+-			d = Common::String("field");
++			// Jewels 3.0 still tests legacy cast(...).castType against
++			// #text before running a field that initializes a parent.
++			// Preserve the newer member(...).type result (#field).
++			const bool legacyText = field == kTheCastType && g_director->getVersion() == 700 &&
++					!strcmp(g_director->getGameId(), "jewels1");
++			if (!legacyText)
++				d = Common::String("field");
+ 		}
+ 		d.type = SYMBOL;
+ 		break;
+diff --git a/engines/director/lingo/lingo-the.cpp b/engines/director/lingo/lingo-the.cpp
+--- a/engines/director/lingo/lingo-the.cpp
++++ b/engines/director/lingo/lingo-the.cpp
+@@ -2665,6 +2665,11 @@
+ 	if (obj.type == OBJECT) {
+ 		if (obj.u.obj->hasProp(propName)) {
+ 			obj.u.obj->setProp(propName, val);
++			// Confirm that the legacy initialization field ran in the
++			// parent instance. Do not log arbitrary script or field text.
++			if (_vm->getVersion() == 700 && propName.equalsIgnoreCase("canSlide") &&
++					!strcmp(_vm->getGameId(), "jewels1"))
++				debug("JOTOFix D7: canSlide=%d", obj.u.obj->getProp(propName).asInt());
+ 			g_debugger->propWriteHook(propName);
+ 		} else {
+ 			g_lingo->lingoError("Lingo::setObjectProp: Object <%s> has no property '%s'", obj.asString(true).c_str(), propName.c_str());
