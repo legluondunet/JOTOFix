@@ -1102,6 +1102,7 @@ python3 "$root/tools/test-video-handoff.py" "$source_dir"
 python3 "$root/tools/test-director7-video-assignment.py" "$source_dir"
 python3 "$root/tools/test-director7-film-loops.py" "$source_dir"
 python3 "$root/tools/test-director7-jmb-saves.py" "$source_dir"
+# This regression also covers the 24 room titles and legacy JMB filenames.
 python3 "$root/tools/test-director7-beetle.py" "$source_dir"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.

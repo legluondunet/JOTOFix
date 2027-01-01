@@ -10,7 +10,7 @@ director = Path(sys.argv[1]) / "engines/director"
 
 
 def section(file, first, end, anchor=""):
-    text = (director / file).read_text()
+    text = (director / file).read_text(encoding="utf-8")
     start = text.index(first, text.index(anchor))
     return text[start:text.index(end, start)]
 
@@ -151,6 +151,6 @@ int main() {
 with tempfile.TemporaryDirectory() as tmp:
     target = Path(tmp) / ("beetle.exe" if os.name == "nt" else "beetle")
     subprocess.run([os.environ.get("CXX_FOR_BUILD", "c++"), "-std=c++11", "-Wall", "-Wextra", "-Werror",
-                    "-x", "c++", "-", "-o", str(target)], input=program, text=True, check=True)
+                    "-x", "c++", "-", "-o", str(target)], input=program, encoding="utf-8", check=True)
     subprocess.run([str(target)], check=True)
 print("Director 7 legacy castType, 24 puzzle titles, special rooms and save filename checks passed")
