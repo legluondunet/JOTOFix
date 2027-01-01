@@ -1,0 +1,257 @@
+diff --git a/engines/director/castmember/digitalvideo.cpp b/engines/director/castmember/digitalvideo.cpp
+--- a/engines/director/castmember/digitalvideo.cpp
++++ b/engines/director/castmember/digitalvideo.cpp
+@@ -564,6 +564,9 @@
+ 		if (_looping) {
+ 			rewindVideo();
+ 		} else {
++			if (g_director->_guardVideoHandoff && _videoType == kDVQuickTime && _enableVideo &&
++					_lastFrame && !_getFirstFrame && _channel && _channel->_movieRate > 0.0)
++				g_director->beginVideoHandoff(_channel);
+ 			stopVideo();
+ 		}
+ 	}
+@@ -1210,6 +1213,13 @@
+ 			return;
+ 	}
+ 
++	// Scripts can also interrupt playback before the end of the stream.
++	const bool keepFrame = g_director->_guardVideoHandoff && rate == 0.0 && _videoType == kDVQuickTime &&
++			_enableVideo && _lastFrame && !_getFirstFrame && _channel->_sprite &&
++			!_channel->_hideFromStage && _channel->isShowing(this);
++	if (keepFrame && _video->isPlaying())
++		g_director->beginVideoHandoff(_channel);
++
+ 	_channel->_movieRate = rate;
+ 
+ 	if (_channel->_stopTime == 0)
+@@ -1236,7 +1246,8 @@
+ 
+ 	_channel->_movieRate = rate;
+ 
+-	if (endOfVideo())
++	// A zero-rate seek would queue a preview of the first frame.
++	if (!keepFrame && endOfVideo())
+ 		rewindVideo();
+ }
+ 
+diff --git a/engines/director/director.cpp b/engines/director/director.cpp
+--- a/engines/director/director.cpp
++++ b/engines/director/director.cpp
+@@ -431,6 +431,7 @@
+ 			_windowsToForget.pop_back();
+ 			for (size_t i = 0; i < _windowList.size(); i++) {
+ 				if (_windowList[i] == window) {
++					cancelVideoHandoff(window);
+ 					_windowList.remove_at(i);
+ 					// FIXME: force window to be removed from WM
+ 					window->decRefCount();
+diff --git a/engines/director/director.h b/engines/director/director.h
+--- a/engines/director/director.h
++++ b/engines/director/director.h
+@@ -252,6 +252,9 @@
+ 	Graphics::MacPatterns &getPatterns();
+ 	void setCursor(DirectorCursor type);
+ 	void draw();
++	void beginVideoHandoff(Channel *video);
++	void cancelVideoHandoff(Window *owner);
++	bool shouldDeferVideoDraw();
+ 
+ 	Graphics::Primitives *getInkPrimitives();
+ 	const byte *getInverseTable();	// For the current palette
+@@ -343,6 +346,7 @@
+ 	uint32 _loadSlowdownCooldownTime;
+ 	int _fileIOType;
+ 	bool _vfwPaletteHack;
++	bool _guardVideoHandoff = false;
+ 
+ 	uint16 _key; // Of the key event which was handled last
+ 	int _keyCode;
+@@ -377,6 +381,16 @@
+ 	Common::HashMap<CastMemberID, PaletteV4> _loaded16Palettes;
+ 	byte _customMac16Palette[16 * 3];
+ 	PaletteV4 _loaded4Palette;
++
++	struct VideoHandoff {
++		Window *owner = nullptr;
++		Movie *movie = nullptr;
++		Common::Rect area;
++		Common::Array<CastMemberID> rendered;
++		uint32 stoppedAt = 0;
++		uint32 deferredAt = 0;
++		bool deferred = false;
++	} _videoHandoff;
+ 
+ 	Graphics::ManagedSurface *_surface;
+ 	Graphics::Primitives *_primitives;
+diff --git a/engines/director/game-quirks.cpp b/engines/director/game-quirks.cpp
+--- a/engines/director/game-quirks.cpp
++++ b/engines/director/game-quirks.cpp
+@@ -246,6 +246,13 @@
+ 	g_director->_vfwPaletteHack = true;
+ }
+ 
++static void quirkJewelsVideoHandoff() {
++	// Only the English 2.00 Windows disc uses individual QuickTime movies
++	// for these moves. Other scripts may intentionally reveal the old scene.
++	const ADGameDescription &desc = g_director->_gameDescription->desc;
++	g_director->_guardVideoHandoff = desc.language == Common::EN_ANY && desc.extra && !strcmp(desc.extra, "v2.00");
++}
++
+ static void quirkHollywoodHigh() {
+ 	// Hollywood High demo has a killswitch that stops playback
+ 	// if the year is after 1996.
+@@ -389,6 +396,8 @@
+ 	// version to be available.
+ 	{ "ingenious", Common::kPlatformWindows, &quirkForceFileIOXObj },
+ 	{ "ingenious", Common::kPlatformMacintosh, &quirkForceFileIOXObj },
++
++	{ "jewels1", Common::kPlatformWindows, &quirkJewelsVideoHandoff },
+ 
+ 	// McKenzie & Co. uses a greyscale palette in 8-bit mode, along with the standard 16 colour Windows palette.
+ 	// Remove the 16-colours from the video decoder.
+diff --git a/engines/director/graphics.cpp b/engines/director/graphics.cpp
+--- a/engines/director/graphics.cpp
++++ b/engines/director/graphics.cpp
+@@ -27,7 +27,10 @@
+ 
+ #include "director/director.h"
+ #include "director/cast.h"
++#include "director/channel.h"
+ #include "director/movie.h"
++#include "director/score.h"
++#include "director/window.h"
+ #include "director/images.h"
+ #include "director/picture.h"
+ #include "director/shape-mask.h"
+@@ -341,8 +344,105 @@
+ 	}
+ }
+ 
++void DirectorEngine::beginVideoHandoff(Channel *video) {
++	if (!_guardVideoHandoff || _videoHandoff.owner || !video)
++		return;
++
++	Window *owner = getCurrentWindow();
++	if (!owner || !owner->isShown() || owner->isMinimized())
++		return;
++	Movie *movie = owner->getCurrentMovie();
++	if (!movie || !movie->getScore())
++		return;
++
++	// A member can be shared. Only watch a video drawn in this movie.
++	const auto &channels = movie->getScore()->_channels;
++	bool found = false;
++	for (Channel *channel : channels) {
++		if (channel == video) {
++			found = true;
++			break;
++		}
++	}
++	if (!found || video->_hideFromStage || !video->_sprite || !video->_sprite->_cast ||
++			video->_sprite->_cast->_type != kCastDigitalVideo || !video->isShowing(video->_sprite->_cast))
++		return;
++
++	// Both rendered bounds and the score use unscaled movie coordinates.
++	Common::Rect area = video->_lastRenderedBbox;
++	area.clip(Common::Rect(movie->_movieRect.width(), movie->_movieRect.height()));
++	if (area.isEmpty())
++		return;
++
++	_videoHandoff.owner = owner;
++	_videoHandoff.movie = movie;
++	_videoHandoff.area = area;
++	_videoHandoff.stoppedAt = g_system->getMillis();
++	for (Channel *channel : channels)
++		_videoHandoff.rendered.push_back(channel->_lastRenderedCastId);
++}
++
++void DirectorEngine::cancelVideoHandoff(Window *owner) {
++	if (_videoHandoff.owner && _videoHandoff.owner == owner)
++		_videoHandoff = VideoHandoff();
++}
++
++bool DirectorEngine::shouldDeferVideoDraw() {
++	Window *owner = _videoHandoff.owner;
++	if (!owner)
++		return false;
++	if (!isWindowRegistered(owner) || owner->getCurrentMovie() != _videoHandoff.movie ||
++			!owner->isShown() || owner->isMinimized() || !_videoHandoff.movie->getScore()) {
++		cancelVideoHandoff(owner);
++		return false;
++	}
++
++	// The window manager composites all windows, including on updates from
++	// another movie. Only a rendered replacement in the owner closes the gap.
++	const uint32 limit = 100;
++	const uint32 now = g_system->getMillis();
++	const auto &channels = _videoHandoff.movie->getScore()->_channels;
++	bool videoVisible = false;
++	for (uint i = 0; i < channels.size(); ++i) {
++		Channel *channel = channels[i];
++		if (!channel->_sprite || !channel->_sprite->_cast || !channel->_widget ||
++				channel->_needsDraw || channel->_hideFromStage || !channel->isShowing(channel->_sprite->_cast) ||
++				!channel->_lastRenderedBbox.contains(_videoHandoff.area))
++			continue;
++		const bool changed = i >= _videoHandoff.rendered.size() ||
++				channel->_lastRenderedCastId != _videoHandoff.rendered[i];
++		if (channel->_sprite->_cast->_type == kCastDigitalVideo) {
++			if (changed || channel->_movieRate != 0.0) {
++				cancelVideoHandoff(owner);
++				return false;
++			}
++			videoVisible = true;
++		} else if (channel->_sprite->_cast->_type == kCastBitmap && changed) {
++			cancelVideoHandoff(owner);
++			return false;
++		}
++	}
++
++	// Never hide a paused frame or delay the script. Bound the wait from
++	// the first missing frame if a script deliberately reuses the backdrop.
++	if (videoVisible) {
++		if (now - _videoHandoff.stoppedAt >= limit)
++			cancelVideoHandoff(owner);
++		return false;
++	}
++	if (!_videoHandoff.deferred) {
++		_videoHandoff.deferred = true;
++		_videoHandoff.deferredAt = now;
++	}
++	if (now - _videoHandoff.deferredAt < limit)
++		return true;
++	cancelVideoHandoff(owner);
++	return false;
++}
++
+ void DirectorEngine::draw() {
+-	_wm->draw();
++	if (!shouldDeferVideoDraw())
++		_wm->draw();
+ 	g_system->updateScreen();
+ }
+ 
+diff --git a/engines/director/lingo/lingo.cpp b/engines/director/lingo/lingo.cpp
+--- a/engines/director/lingo/lingo.cpp
++++ b/engines/director/lingo/lingo.cpp
+@@ -728,7 +728,7 @@
+ 
+ 			if (g_system->getMillis() - lastUpdate > 20) {
+ 				lastUpdate = g_system->getMillis();
+-				if (_needsWindowDraw) {
++				if (_needsWindowDraw && !_vm->shouldDeferVideoDraw()) {
+ 					_needsWindowDraw = false;
+ 					_vm->_wm->draw();
+ 				}
+diff --git a/engines/director/transitions.cpp b/engines/director/transitions.cpp
+--- a/engines/director/transitions.cpp
++++ b/engines/director/transitions.cpp
+@@ -167,6 +167,8 @@
+ 		return;
+ 	}
+ 
++	// Scripted transitions present their own intermediate frames.
++	g_director->cancelVideoHandoff(this);
+ 	t.type = transType;
+ 	t.duration = stepTicks >= 0 ? 32000 : MAX<uint16>(250, transDuration); // When duration is < 1/4s, make it 1/4
+ 	t.frame = frame;

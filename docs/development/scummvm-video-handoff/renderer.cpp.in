@@ -1,0 +1,292 @@
+// Small scene for check.py. Method bodies marked with @ are read from Director.
+#include <algorithm>
+#include <cassert>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <vector>
+using uint = unsigned;
+using uint32 = uint32_t;
+using CastMemberID = int;
+namespace Common {
+enum Language { EN_ANY, FR_FRA };
+enum Platform { kPlatformWindows, kPlatformMacintosh };
+template<typename T> using Array = std::vector<T>;
+struct Rational { Rational(int, int) {} };
+struct Rect {
+	int left, top, right, bottom;
+	Rect(int w = 0, int h = 0) : left(0), top(0), right(w), bottom(h) {}
+	bool isEmpty() const { return left >= right || top >= bottom; }
+	bool contains(Rect r) const {
+		return left <= r.left && top <= r.top && right >= r.right && bottom >= r.bottom;
+	}
+	void clip(Rect r) {
+		left = std::max(left, r.left); top = std::max(top, r.top);
+		right = std::min(right, r.right); bottom = std::min(bottom, r.bottom);
+	}
+	int width() const { return right - left; }
+	int height() const { return bottom - top; }
+};
+}
+struct ADGameDescription { Common::Language language; const char *extra; };
+struct Description { ADGameDescription desc; };
+enum { kCastBitmap, kCastDigitalVideo, kDVQuickTime, kDVVideoForWindows };
+struct CastMember { int _type; };
+struct Sprite { CastMember *_cast; CastMemberID _castId; };
+struct Channel {
+	Sprite *_sprite;
+	int _lastRenderedCastId;
+	Common::Rect _lastRenderedBbox{640,320};
+	bool _visible = true, _needsDraw = false, _hideFromStage = false, _widget = true;
+	int _stopTime = 0;
+	double _movieRate = 0;
+	explicit Channel(Sprite *s) : _sprite(s), _lastRenderedCastId(s->_castId) {}
+	bool isShowing(const CastMember *) const;
+};
+@showing@
+struct Score { Common::Array<Channel *> _channels; };
+struct Movie {
+	Common::Rect _movieRect{640,320};
+	Score score;
+	Score *getScore() { return &score; }
+};
+struct Window {
+	Movie *movie = nullptr;
+	bool shown = true, minimized = false, registered = true;
+	bool isShown() const { return shown; }
+	bool isMinimized() const { return minimized; }
+	Movie *getCurrentMovie() { return movie; }
+};
+struct System {
+	uint32 now = 0;
+	int pumps = 0;
+	uint32 getMillis() const { return now; }
+	void updateScreen() { ++pumps; }
+} systemState;
+System *g_system = &systemState;
+enum Surface { DEPARTURE, LAST_FRAME, DESTINATION, NEXT_VIDEO };
+struct Manager {
+	Surface scene = LAST_FRAME, shown = LAST_FRAME;
+	void draw() { shown = scene; }
+};
+struct DirectorEngine {
+	Manager manager;
+	Manager *_wm = &manager;
+	Window *current = nullptr;
+	Description description;
+	Description *_gameDescription = &description;
+	@members@
+	bool isWindowRegistered(Window *w) { return w->registered; }
+	Window *getCurrentWindow() { return current; }
+	void beginVideoHandoff(Channel *);
+	void cancelVideoHandoff(Window *);
+	bool shouldDeferVideoDraw();
+	void draw();
+	void frame() { @frame@ }
+};
+DirectorEngine *g_director;
+@draw@
+@guard@
+@quirk@
+struct Lingo {
+	DirectorEngine *_vm;
+	bool _needsWindowDraw;
+	void tick() { @periodic@ }
+};
+struct Decoder {
+	bool playing = true;
+	bool isVideoLoaded() const { return true; }
+	bool isPlaying() const { return playing; }
+	bool needsUpdate() const { return false; }
+	void setRate(Common::Rational) {}
+	void start() { playing = true; }
+	void stop() { playing = false; }
+};
+struct DigitalVideoCastMember : CastMember {
+	bool _dirty = false, _isXtra = false, _looping = false, _getFirstFrame = false;
+	bool _lastFrame = true, _enableVideo = true, ended = true;
+	uint32 _lastBackwardStep = 0;
+	int _videoType = kDVQuickTime, rewinds = 0;
+	Channel *_channel = nullptr;
+	Decoder decoder;
+	Decoder *_video = &decoder;
+	DigitalVideoCastMember() { _type = kCastDigitalVideo; }
+	bool playBackwards() { return false; }
+	bool endOfVideo() { return ended; }
+	void stopVideo() { decoder.stop(); _channel->_movieRate = 0; }
+	void rewindVideo() { ++rewinds; }
+	bool loadVideoFromCast() { return false; }
+	int getMovieTotalTime() { return 60; }
+	bool isModified();
+	void setMovieRate(double);
+};
+@modified@
+@rate@
+
+struct Scene {
+	DirectorEngine engine;
+	Manager &wm = engine.manager;
+	Lingo lingo{&engine, true};
+	DigitalVideoCastMember clip;
+	CastMember bitmap{kCastBitmap};
+	Sprite bg{&bitmap,1}, vid{&clip,2}, small{&bitmap,3};
+	Channel background{&bg}, video{&vid}, overlay{&small};
+	Movie movie, other;
+	Window owner, foreign;
+
+	Scene(const char *id = "jewels1", Common::Language lang = Common::EN_ANY,
+	      const char *extra = "v2.00", Common::Platform platform = Common::kPlatformWindows) {
+		g_director = &engine;
+		engine.description.desc = {lang, extra};
+		struct Quirk {
+			const char *target; Common::Platform platform; void (*set)();
+		} entries[] = {
+			@registration@
+			{nullptr, Common::kPlatformWindows, nullptr}
+		};
+		for (auto &q : entries)
+			if (q.target && !strcmp(q.target, id) && platform == q.platform)
+				q.set();
+		owner.movie = &movie;
+		foreign.movie = &other;
+		engine.current = &owner;
+		clip._channel = &video;
+		video._movieRate = 1;
+		overlay._lastRenderedBbox = Common::Rect(16,16);
+		movie.score._channels = {&background, &video, &overlay};
+	}
+	void remove() {
+		video._lastRenderedBbox.left = -2000;
+		video._lastRenderedBbox.right = -1360;
+		wm.scene = DEPARTURE;
+	}
+	void renderDestination() {
+		background._lastRenderedCastId = bg._castId = 9;
+		background._needsDraw = false;
+		wm.scene = DESTINATION;
+	}
+	void expectOrdinaryDraw() {
+		clip.isModified();
+		remove();
+		engine.draw();
+		assert(wm.shown == DEPARTURE);
+	}
+};
+
+int main() {
+	Scene s;
+	s.clip.isModified();
+	s.engine.frame();
+	assert(s.wm.shown == LAST_FRAME);
+	s.remove();
+	s.engine.frame();
+#if !PATCHED
+	assert(s.wm.shown == DEPARTURE);
+	std::puts("Control: the simulated gap exposes the departure scene.");
+#else
+	assert(s.wm.shown == LAST_FRAME);
+	s.engine.current = &s.foreign;
+	s.overlay._lastRenderedCastId = s.small._castId = 4;
+	for (int i = 0; i < 5; ++i)
+		s.engine.draw();
+	s.bg._castId = 9;
+	s.background._needsDraw = true;
+	int before = g_system->pumps;
+	s.lingo.tick();
+	assert(s.wm.shown == LAST_FRAME && s.lingo._needsWindowDraw && g_system->pumps == before + 1);
+	s.background._needsDraw = false;
+	s.engine.draw(); // the requested cast has not actually been rendered
+	assert(s.wm.shown == LAST_FRAME);
+	s.renderDestination();
+	s.lingo.tick();
+	assert(s.wm.shown == DESTINATION && !s.lingo._needsWindowDraw);
+
+	// Neither another game, another language, nor an adjacent edition opts in.
+	Scene("other").expectOrdinaryDraw();
+	Scene("jewels1", Common::FR_FRA).expectOrdinaryDraw();
+	Scene("jewels1", Common::EN_ANY, "v2.0.1").expectOrdinaryDraw();
+	Scene("jewels1", Common::EN_ANY, nullptr).expectOrdinaryDraw();
+	Scene("jewels1", Common::EN_ANY, "v2.00", Common::kPlatformMacintosh).expectOrdinaryDraw();
+	for (int i = 0; i < 10; ++i) {
+		Scene a;
+		switch (i) {
+		case 0: a.video._visible = false; break;
+		case 1: a.video._hideFromStage = true; break;
+		case 2: a.clip._enableVideo = false; break;
+		case 3: a.clip._looping = true; break;
+		case 4: a.clip._getFirstFrame = true; break;
+		case 5: a.clip._lastFrame = false; break;
+		case 6: a.clip._videoType = kDVVideoForWindows; break;
+		case 7: a.engine.current = &a.foreign; break;
+		case 8: a.remove(); break;
+		case 9: a.video._movieRate = 0; break;
+		}
+		a.expectOrdinaryDraw();
+	}
+	for (int i = 0; i < 5; ++i) {
+		Scene a;
+		a.clip.isModified();
+		a.remove();
+		a.engine.frame();
+		assert(a.wm.shown == LAST_FRAME);
+		switch (i) {
+		case 0: a.owner.registered = false; break;
+		case 1: a.owner.movie = &a.other; break;
+		case 2: a.owner.minimized = true; break;
+		case 3: a.owner.shown = false; break;
+		case 4: a.engine.cancelVideoHandoff(&a.owner); break;
+		}
+		a.engine.frame();
+		assert(a.wm.shown == DEPARTURE);
+	}
+	Scene pause;
+	pause.clip.setMovieRate(0);
+	assert(pause.clip.rewinds == 0);
+	g_system->now += 100;
+	pause.engine.draw();
+	pause.remove();
+	pause.engine.draw();
+	assert(pause.wm.shown == DEPARTURE);
+	Scene ordinary("other");
+	ordinary.clip.setMovieRate(0);
+	assert(ordinary.clip.rewinds == 1);
+
+	Scene consecutive;
+	consecutive.clip.ended = false;
+	consecutive.clip.setMovieRate(0);
+	consecutive.remove();
+	consecutive.engine.cancelVideoHandoff(&consecutive.foreign);
+	consecutive.engine.draw();
+	assert(consecutive.wm.shown == LAST_FRAME);
+	consecutive.clip.setMovieRate(1);
+	consecutive.engine.frame();
+	assert(consecutive.wm.shown == LAST_FRAME);
+	consecutive.video._lastRenderedBbox = Common::Rect(640,320);
+	consecutive.wm.scene = NEXT_VIDEO;
+	consecutive.engine.frame();
+	assert(consecutive.wm.shown == NEXT_VIDEO);
+
+	// Exercise all three draws around the deadline, including clock rollover.
+	for (uint32 start : {0u, 0xffffffc0u}) {
+		for (uint delay = 0; delay <= 110; ++delay) {
+			for (uint first = 0; first < 3; ++first) {
+				Scene a;
+				g_system->now = start - 60;
+				a.clip.isModified();
+				for (uint t = 0; t <= delay; ++t) {
+					g_system->now = start + t;
+					if (t == 0) a.remove();
+					if (t == delay) a.renderDestination();
+					switch ((first + t) % 3) {
+					case 0: a.engine.draw(); break;
+					case 1: a.engine.frame(); break;
+					case 2: a.lingo._needsWindowDraw = true; a.lingo.tick(); break;
+					}
+					assert(a.wm.shown == (t == delay ? DESTINATION : t < 100 ? LAST_FRAME : DEPARTURE));
+				}
+			}
+		}
+	}
+	std::puts("Candidate: edition, stop, redraw, ownership and 666 timing cases passed.");
+#endif
+}
