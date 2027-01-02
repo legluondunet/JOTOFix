@@ -1,0 +1,15 @@
+diff --git a/engines/director/castmember/bitmap.cpp b/engines/director/castmember/bitmap.cpp
+index b779be0..3323c1f 100644
+--- a/engines/director/castmember/bitmap.cpp
++++ b/engines/director/castmember/bitmap.cpp
+@@ -611,8 +611,8 @@ void BitmapCastMember::createMatte(const Common::Rect &bbox) {
+ 					break;
+ 				}
+ 
+-				// Skip entirety of image, scan only the corners
+-				if (y > 0 && y < tmp.h - 1 && x == 0)
++				// Only skip interior pixels when the row has more than two columns.
++				if (tmp.w > 2 && y > 0 && y < tmp.h - 1 && x == 0)
+ 					x = tmp.w - 2;
+ 			}
+ 		}

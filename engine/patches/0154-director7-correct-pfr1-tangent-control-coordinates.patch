@@ -1,0 +1,58 @@
+diff --git a/engines/director/lingo/xtras-cast/pfr1.h b/engines/director/lingo/xtras-cast/pfr1.h
+--- a/engines/director/lingo/xtras-cast/pfr1.h
++++ b/engines/director/lingo/xtras-cast/pfr1.h
+@@ -105,6 +105,33 @@
+ 	return current;
+ }
+ 
++// A zero-step control reference in the compact tangent curves selects
++// the first ORU reached along the incoming tangent. On a stationary
++// axis, select the closest ORU. An exact match does not advance.
++static int tangentControl(const Common::Array<int> &axis, int current, int previous) {
++	if (axis.empty()) return current;
++	if (current > previous) {
++		for (uint i = 0; i < axis.size(); ++i)
++			if (axis[i] >= current) return axis[i];
++		return axis.back();
++	}
++	if (current < previous) {
++		for (int i = (int)axis.size() - 1; i >= 0; --i)
++			if (axis[i] <= current) return axis[i];
++		return axis[0];
++	}
++	int nearest = current, distance = 65536;
++	for (uint i = 0; i < axis.size(); ++i) {
++		int d = axis[i] - current;
++		if (d < 0) d = -d;
++		if (d < distance) {
++			distance = d;
++			nearest = axis[i];
++		}
++	}
++	return nearest;
++}
++
+ static int delta(Reader &r) {
+ 	int d = signedValue(r.read(3), 12);
+ 	if (d >= -128 && d <= 127)
+@@ -224,7 +251,19 @@
+ 			Point base = p;
+ 			Point initial = op >= 13 ? Point(signedValue(2 * p.x - previous.x, 16), signedValue(2 * p.y - previous.y, 16)) : p;
+ 			for (uint k = 0; k < 3; ++k) {
+-				s.points[k] = readPoint(r, (encoding >> (4 * k)) & 15, base, k ? base : initial, controls);
++				Point predicted = k ? base : initial;
++				if (k && op < 13) {
++					// These two cubic families have complementary tangent
++					// axes. A missing component of the second control or
++					// endpoint references an ORU, not the preceding point.
++					bool horizontalFirst = op == 7 || op == 9 || op == 11;
++					Point previousPoint = k == 1 ? p : s.points[0];
++					if ((k == 1) == horizontalFirst)
++						predicted.x = tangentControl(controls[0], base.x, previousPoint.x);
++					else
++						predicted.y = tangentControl(controls[1], base.y, previousPoint.y);
++				}
++				s.points[k] = readPoint(r, (encoding >> (4 * k)) & 15, base, predicted, controls);
+ 				base = s.points[k];
+ 			}
+ 		}

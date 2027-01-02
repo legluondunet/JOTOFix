@@ -1,0 +1,51 @@
+diff --git a/engines/director/channel.cpp b/engines/director/channel.cpp
+--- a/engines/director/channel.cpp
++++ b/engines/director/channel.cpp
+@@ -500,6 +500,23 @@
+ 		if (_sprite->_cast->_type == kCastDigitalVideo) {
+ 			DigitalVideoCastMember *dv = (DigitalVideoCastMember *)_sprite->_cast;
+ 			if (dv->loadVideoFromCast()) {
++				if (g_director->getVersion() >= 700) {
++					// A QuickTime Xtra can have no dimensions when setCast
++					// first asks for them. The decoder now knows the size.
++					const Common::Rect dims = dv->getInitialRect();
++					if (!_sprite->_stretch && !dims.isEmpty()) {
++						_sprite->_width = dims.width();
++						_sprite->_height = dims.height();
++					}
++					_startTime = _stopTime = 0;
++					// A member assignment can be followed by a loop of
++					// updateStage calls before the score advances again.
++					if (_score && _score->getMovie())
++						_score->getMovie()->_videoPlayback = true;
++					debug("JOTOFix cast probe: D7 video member=%d source=%dx%d sprite=%dx%d stretch=%d visible=%d",
++							memberID.member, dims.width(), dims.height(), _sprite->_width, _sprite->_height,
++							(int)_sprite->_stretch, (int)_visible);
++				}
+ 				_movieTime = 0;
+ 				dv->setChannel(this);
+ 				dv->startVideo();
+diff --git a/engines/director/lingo/lingo-events.cpp b/engines/director/lingo/lingo-events.cpp
+--- a/engines/director/lingo/lingo-events.cpp
++++ b/engines/director/lingo/lingo-events.cpp
+@@ -233,6 +233,20 @@
+ 	// run these steps at the very beginning (i.e. before the first source type).
+ 	if (event.eventHandlerSourceType == kPrimaryHandler) {
+ 		if ((event.event == kEventMouseDown) || (event.event == kEventRightMouseDown)) {
++			// Compare the real hit with the score bounds when a D7 puzzle
++			// does not receive a press. Do not run a second matte hit test.
++			if (_vm->getVersion() == 700 && event.event == kEventMouseDown) {
++				debug("JOTOFix cast probe: D7 press movie=%s frame=%d pos=%d,%d target=%d",
++						_macName.c_str(), _score->getCurrentFrameNum(), event.mousePos.x, event.mousePos.y, event.channelId);
++				for (uint i = 1; i < _score->_channels.size(); ++i) {
++					Channel *ch = _score->_channels[i];
++					if (!ch->_sprite || ch->_sprite->_behaviors.empty() || !ch->getBbox().contains(event.mousePos))
++						continue;
++					debug("JOTOFix cast probe: D7 bounds sprite=%u member=%d visible=%d behaviors=%u instances=%u",
++							i, ch->_sprite->_castId.member, (int)ch->_visible, (uint)ch->_sprite->_behaviors.size(),
++							(uint)ch->_scriptInstanceList.size());
++				}
++			}
+ 			if (!event.channelId && _isBeepOn) {
+ 				g_lingo->func_beep(1);
+ 			}

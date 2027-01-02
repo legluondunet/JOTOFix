@@ -789,10 +789,16 @@ version = re.search(r'^version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"', Path(sys.argv[
 revision = os.environ["JOTOFIX_BUILD_REVISION"]
 if revision != "local" and not re.fullmatch(r"[a-fA-F0-9]{7,40}", revision):
     raise SystemExit("Invalid JOTOFix build revision")
+run = os.environ.get("GITHUB_RUN_NUMBER", "")
+if run and not re.fullmatch(r"[0-9]{1,10}", run):
+    raise SystemExit("Invalid JOTOFix build number")
+build = f"Build {run} · {revision[:7]}" if run else revision[:7]
 text = f"JOTOFix {version}-{revision[:7]} by Legluondunet"
 Path("graphics/joto-build-info.h").write_text(
     f'#define JOTOFIX_ABOUT_TEXT "{text}"\n'
     f'#define JOTOFIX_VERSION_TEXT "{version}-{revision[:7]}"\n'
+    f'#define JOTOFIX_RELEASE_TEXT "{version}"\n'
+    f'#define JOTOFIX_BUILD_TEXT "{build}"\n', encoding="utf-8"
 )
 print(f"About: {text}")
 PYABOUT
@@ -1034,7 +1040,52 @@ for patch_name in \
     0100-director-create-missing-script-metadata.patch \
     0101-director-respect-failed-state-thaw.patch \
     0102-director-invalidate-cast-name-cache.patch \
-    0103-director-route-key-events-to-focus.patch; do
+    0103-director-route-key-events-to-focus.patch \
+    0106-backends-select-last-used-sdl3-controller.patch \
+    0108-jotofix-rasterize-overlay-text-at-output-resolution.patch \
+    0115-director-backport-narrow-matte-scan.patch \
+    0116-director-backport-builtin-script-errors.patch \
+    0117-director-backport-preloadcast.patch \
+    0118-jotofix-support-english-v201.patch \
+    0119-director-parse-movieidx-ne-relocations.patch \
+    0120-director-implement-windows-cursor-xobject.patch \
+    0124-director-skip-empty-video-window-redraw.patch \
+    0125-jotofix-support-english-v200-quicktime-cd.patch \
+    0126-director-preserve-foreign-score-loops.patch \
+    0127-director-coalesce-video-end-presentation.patch \
+    0128-director-bound-video-handoff-to-scene.patch \
+    0129-director-preserve-video-handoff-across-window-updates.patch \
+    0130-director-trace-video-presentation-and-text-updates.patch \
+    0131-jotofix-lingo-map-save-location.patch \
+    0132-director-guard-video-handoff-across-frames.patch \
+    0133-jotofix-support-german-windows.patch \
+    0134-jotofix-german-ui.patch \
+    0135-jotofix-german-save-labels.patch \
+    0136-jotofix-about-game-edition.patch \
+    0137-jotofix-about-two-sections.patch \
+    0138-jotofix-director7-english-v300.patch \
+    0139-jotofix-director7-projector-quicktime.patch \
+    0140-director7-quicktime-member-and-sprite-properties.patch \
+    0141-director7-keep-score-behaviors-on-puppet-sprites.patch \
+    0142-director7-refresh-video-sprite-after-loading.patch \
+    0143-director7-route-immediate-presses-to-behaviors.patch \
+    0144-director7-fileio-and-jmb-saves.patch \
+    0145-director7-load-film-loop-scores.patch \
+    0146-director7-retain-score-video-bounds.patch \
+    0147-director7-name-beetle-moves-saves.patch \
+    0148-director7-legacy-text-cast-type.patch \
+    0149-director7-name-all-puzzle-saves.patch \
+    0150-director7-resolve-extensionless-quicktime-links.patch \
+    0151-director7-read-all-xmed-text-records.patch \
+    0152-director7-mask-transparent-text-xtras.patch \
+    0153-director7-decode-embedded-pfr1-and-xmed-styles.patch \
+    0154-director7-correct-pfr1-tangent-control-coordinates.patch \
+    0155-jewels-v300-correct-navigation-d6-destination.patch \
+    0156-director-handle-unresolved-empty-linked-bitmaps.patch \
+    0157-director-skip-expired-sprite-behavior-events.patch \
+    0158-director7-retain-transferred-behavior-drag-source.patch \
+    0159-director-share-visual-drag-release-ownership.patch \
+    0160-director-poll-input-after-stage-updates.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply
@@ -1047,7 +1098,33 @@ done
 python3 "$root/tools/test-cast-script-metadata.py" "$source_dir"
 python3 "$root/tools/test-lingo-thaw.py" "$source_dir"
 python3 "$root/tools/test-cast-name-cache.py" "$source_dir"
+# Verify the score behavior handoff and dispatch of physical pointer events together.
+python3 "$root/tools/test-director7-behaviors.py" "$source_dir"
+python3 "$root/tools/test-director7-behavior-drag-release.py" "$source_dir"
+python3 "$root/tools/test-director-stage-input-cadence.py" "$source_dir"
 python3 "$root/tools/test-key-event-focus.py" "$source_dir"
+python3 "$root/tools/test-sdl3-last-used-controller.py" "$source_dir"
+python3 "$root/tools/test-overlay-text.py" "$source_dir"
+python3 "$root/tools/test-narrow-matte-scan.py" "$source_dir"
+python3 "$root/tools/test-builtin-script-errors.py" "$source_dir"
+python3 "$root/tools/test-preloadcast.py" "$source_dir"
+python3 "$root/tools/test-movieidx-ne.py" "$source_dir"
+python3 "$root/tools/test-win-cursor-xobject.py" "$source_dir"
+python3 "$root/tools/test-foreign-score-loop.py" "$source_dir"
+python3 "$root/tools/test-video-handoff.py" "$source_dir"
+python3 "$root/tools/test-director7-video-assignment.py" "$source_dir"
+python3 "$root/tools/test-director7-film-loops.py" "$source_dir"
+python3 "$root/tools/test-director7-jmb-saves.py" "$source_dir"
+# This regression also covers the 24 room titles and legacy JMB filenames.
+python3 "$root/tools/test-director7-beetle.py" "$source_dir"
+python3 "$root/tools/test-director7-mov-paths.py" "$source_dir"
+python3 "$root/tools/test-director7-xmed.py" "$source_dir"
+python3 "$root/tools/test-director7-text-ink.py" "$source_dir"
+python3 "$root/tools/test-director7-xmed-style.py" "$source_dir"
+python3 "$root/tools/test-director7-pfr1.py" "$source_dir"
+python3 "$root/tools/test-director7-navigation.py" "$source_dir"
+python3 "$root/tools/test-empty-linked-bitmaps.py" "$source_dir"
+python3 "$root/tools/test-director6-expired-behavior-events.py" "$source_dir"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-3}"
@@ -1072,7 +1149,7 @@ if [[ "${JOTOFIX_WINDOWS_STATIC:-0}" == 1 ]]; then
     mkdir -p "$pkgconf_wrapper"
     cat > "$pkgconf_wrapper/pkg-config" <<'PKGCONF'
 #!/usr/bin/env bash
-exec /mingw64/bin/pkgconf.exe --static "$@"
+exec "${MINGW_PREFIX:-/mingw64}/bin/pkgconf.exe" --static "$@"
 PKGCONF
     chmod +x "$pkgconf_wrapper/pkg-config"
     export PATH="$pkgconf_wrapper:$PATH"
@@ -1257,6 +1334,7 @@ esac
 integrated="${JOTOFIX_INTEGRATED:-0}"
 if [[ "$integrated" == 1 ]]; then
     rust_target=()
+    cargo_cmd=(cargo +stable)
     rust_target_dir="$root/build/rust-integrated"
     case "$(uname -s)" in
         Linux)
@@ -1269,7 +1347,15 @@ if [[ "$integrated" == 1 ]]; then
             platform=windows
             exe=JOTOFix.exe
             rust_target=(--target x86_64-pc-windows-gnu)
-            export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$(cygpath -m /mingw64/bin/gcc.exe)"
+            mingw_prefix="${MINGW_PREFIX:-/mingw64}"
+            export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$(cygpath -m "$mingw_prefix/bin/gcc.exe")"
+            if [[ "${MSYSTEM:-}" == UCRT64 ]]; then
+                # Use MSYS2's UCRT-native Rust toolchain, not rustup's
+                # MSVCRT GNU distribution, to match the C++ runtime.
+                cargo_cmd=("$mingw_prefix/bin/cargo.exe")
+                export RUSTC="$(cygpath -m "$mingw_prefix/bin/rustc.exe")"
+                export RUSTDOC="$(cygpath -m "$mingw_prefix/bin/rustdoc.exe")"
+            fi
             ;;
         *) echo "Unsupported integrated platform" >&2; exit 1 ;;
     esac
@@ -1429,8 +1515,8 @@ PYICON
         export JOTOFIX_ENGINE_SOURCE="$(cygpath -m "$source_dir")"
         export CARGO_TARGET_DIR="$(cygpath -m "$rust_target_dir")"
     fi
-    (cd "$root" && cargo +stable test "${rust_target[@]}" --locked --offline --release --lib --features integrated)
-    rust_output="$(cd "$root" && cargo +stable rustc "${rust_target[@]}" --locked --offline --release --lib --features integrated -- --print native-static-libs 2>&1)" || { echo "$rust_output" >&2; exit 1; }
+    (cd "$root" && "${cargo_cmd[@]}" test "${rust_target[@]}" --locked --offline --release --lib --features integrated)
+    rust_output="$(cd "$root" && "${cargo_cmd[@]}" rustc "${rust_target[@]}" --locked --offline --release --lib --features integrated -- --print native-static-libs 2>&1)" || { echo "$rust_output" >&2; exit 1; }
     echo "$rust_output"
     rust_lib="$rust_target_dir/release/libjotofix.a"
     if [[ "$platform" == windows ]]; then
@@ -1465,6 +1551,7 @@ else
     "$root/build/engine/$exe" --version
     "$root/build/engine/$exe" --list-engines
 fi
+
 
 
 

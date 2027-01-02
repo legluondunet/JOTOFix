@@ -1,0 +1,186 @@
+diff --git a/engines/director/joto-location.h b/engines/director/joto-location.h
+--- a/engines/director/joto-location.h
++++ b/engines/director/joto-location.h
+@@ -33,35 +33,43 @@
+ 	return number;
+ }
+ 
+-// The original shared cast's puzzle menu pairs these 24 titles with their
+-// stone IDs. Use concise, descriptive French names, ASCII for portable
+-// legacy FileIO filenames, and the original English names where possible.
+-inline const char *puzzleTitle(int number, bool fr) {
++// Keep save filenames ASCII for legacy FileIO. German labels are concise
++// descriptions tied to the same stone IDs as the English and French titles.
++struct Labels {
++	bool french, german;
++
++	const char *operator()(const char *en, const char *fr, const char *de) const {
++		return german ? de : (french ? fr : en);
++	}
++};
++
++inline const char *puzzleTitle(int number, bool fr, bool de = false) {
++	const Labels tr = {fr, de};
+ 	switch (number) {
+-	case 1:  return fr ? "Bond de la sauterelle" : "Leap of the Locust";
+-	case 2:  return fr ? "Joyaux du ciel nocturne" : "Jewels of the Nightsky";
+-	case 4:  return fr ? "Carres de Ganj Dareh" : "Squares of Ganj Dareh";
+-	case 6:  return fr ? "Valeurs deductives" : "Deductive Values";
+-	case 7:  return fr ? "Labyrinthe" : "Maze";
++	case 1:  return tr("Leap of the Locust", "Bond de la sauterelle", "Heuschreckensprung");
++	case 2:  return tr("Jewels of the Nightsky", "Joyaux du ciel nocturne", "Juwelen der Nacht");
++	case 4:  return tr("Squares of Ganj Dareh", "Carres de Ganj Dareh", "Quadrate von Ganj Dareh");
++	case 6:  return tr("Deductive Values", "Valeurs deductives", "Zahlenlogik");
++	case 7:  return tr("Maze", "Labyrinthe", "Labyrinth");
+ 	case 8:  return "Navigation";
+-	case 9:  return fr ? "Partitions du Kurdistan" : "Partitions of Kurdistan";
++	case 9:  return tr("Partitions of Kurdistan", "Partitions du Kurdistan", "Teilung Kurdistans");
+ 	case 11: return "Chatospin";
+-	case 12: return fr ? "Runes de Tureng" : "Runes of Tureng";
+-	case 14: return fr ? "Pentablocs" : "Pentablocks";
+-	case 15: return fr ? "Six cabochons" : "Six Caboch to Cross";
+-	case 16: return fr ? "Suite de tablettes" : "Tablet Sequence";
+-	case 17: return "Volumes";
+-	case 18: return fr ? "Similitudes" : "Connections";
+-	case 19: return fr ? "Chevaux d'Asvah" : "Horses of Asvah";
+-	case 20: return fr ? "Taquin" : "Slider";
+-	case 21: return fr ? "Assemblage recto verso" : "Interlocking 2-Side";
++	case 12: return tr("Runes of Tureng", "Runes de Tureng", "Runen von Tureng");
++	case 14: return tr("Pentablocks", "Pentablocs", "Pentabloecke");
++	case 15: return tr("Six Caboch to Cross", "Six cabochons", "Sechs Cabochons");
++	case 16: return tr("Tablet Sequence", "Suite de tablettes", "Tafelfolge");
++	case 17: return de ? "Volumen" : "Volumes";
++	case 18: return tr("Connections", "Similitudes", "Gemeinsamkeiten");
++	case 19: return tr("Horses of Asvah", "Chevaux d'Asvah", "Pferde von Asvah");
++	case 20: return tr("Slider", "Taquin", "Schiebepuzzle");
++	case 21: return tr("Interlocking 2-Side", "Assemblage recto verso", "Doppelseitiges Puzzle");
+ 	case 22: return "Saqqara";
+-	case 24: return fr ? "Roues" : "Spinner";
+-	case 25: return fr ? "Correspondances" : "Multi-Matching";
+-	case 27: return fr ? "Tiges de commande" : "Control Rods";
+-	case 28: return "Solitaire";
+-	case 29: return fr ? "Scarabee" : "Beetle Moves";
+-	case 30: return fr ? "Semis" : "Sowing Seeds";
++	case 24: return tr("Spinner", "Roues", "Drehscheiben");
++	case 25: return tr("Multi-Matching", "Correspondances", "Mehrfachzuordnung");
++	case 27: return tr("Control Rods", "Tiges de commande", "Steuerstaebe");
++	case 28: return de ? "Solitaer" : "Solitaire";
++	case 29: return tr("Beetle Moves", "Scarabee", "Skarabaeus");
++	case 30: return tr("Sowing Seeds", "Semis", "Aussaat");
+ 	default: return nullptr;
+ 	}
+ }
+@@ -101,47 +109,48 @@
+ 	return node;
+ }
+ 
+-inline Common::String titleForNode(Common::String node, int index, bool fr) {
++inline Common::String titleForNode(Common::String node, int index, bool fr, bool de = false) {
++	const Labels tr = {fr, de};
+ 	node.toUppercase();
+ 	// The map confirms PxxE/PxxX as the entrance/exit for every one
+ 	// of the 24 puzzles, and PxxP/PD/PE as its puzzle board.
+ 	const int number = puzzleFromNode(node);
+ 	if (number > 0) {
+-		if (const char *title = puzzleTitle(number, fr)) {
++		if (const char *title = puzzleTitle(number, fr, de)) {
+ 			Common::String label(title);
+ 			if (node == "P29M")
+-				return label + (fr ? " - Coffre" : " - Chest");
++				return label + tr(" - Chest", " - Coffre", " - Truhe");
+ 			if (node == "P16M2")
+-				return label + (fr ? " - Poetes" : " - Poets");
++				return label + tr(" - Poets", " - Poetes", " - Dichter");
+ 			if (node.size() == 4 && node[3] == 'E')
+-				return label + (fr ? " - Entree" : " - Entrance");
++				return label + tr(" - Entrance", " - Entree", " - Eingang");
+ 			if (node.size() == 4 && node[3] == 'X')
+-				return label + (fr ? " - Sortie" : " - Exit");
++				return label + tr(" - Exit", " - Sortie", " - Ausgang");
+ 			return label;
+ 		}
+-		return Common::String::format("%s %d", fr ? "Galerie des enigmes" : "Puzzle gallery", number);
++		return Common::String::format("%s %d", tr("Puzzle gallery", "Galerie des enigmes", "Raetselgalerie"), number);
+ 	}
+ 	// The additional map zones are named by the original navigation
+ 	// instructions' folders: ALTAROOM, WELLROOM, ENTRANCE and ENDGAME.
+ 	if (node == "WELLDOOR")
+-		return fr ? "Entree du puits" : "Well entrance";
++		return tr("Well entrance", "Entree du puits", "Brunneneingang");
+ 	if (node == "CREDITS")
+-		return fr ? "Generique" : "Credits";
++		return tr("Credits", "Generique", "Abspann");
+ 	if (node.size() >= 2 && digit(node[1])) {
+ 		if (node[0] == 'A')
+-			return fr ? "Salle de l'autel" : "Altar room";
++			return tr("Altar room", "Salle de l'autel", "Altarraum");
+ 		if (node[0] == 'W') {
+ 			if (node.size() == 3 && node[2] == 'S')
+-				return fr ? "Pierres du puits" : "Well stones";
+-			return fr ? "Salle du puits" : "Well room";
++				return tr("Well stones", "Pierres du puits", "Brunnensteine");
++			return tr("Well room", "Salle du puits", "Brunnenraum");
+ 		}
+ 		if (node[0] == 'E')
+-			return "Epilogue";
++			return de ? "Epilog" : "Epilogue";
+ 	}
+ 	// Keep a neutral fallback for modified or unfamiliar maps.
+ 	if (index > 0)
+-		return Common::String::format("Exploration %d", index);
+-	return "Exploration";
++		return Common::String::format(de ? "Erkundung %d" : "Exploration %d", index);
++	return de ? "Erkundung" : "Exploration";
+ }
+ 
+ } // namespace JotoLocation
+diff --git a/engines/director/util.cpp b/engines/director/util.cpp
+--- a/engines/director/util.cpp
++++ b/engines/director/util.cpp
+@@ -1130,9 +1130,10 @@
+ }
+ 
+ static Common::String jotoSaveLocation(bool fr) {
++	const bool de = g_director->getLanguage() == Common::DE_DEU;
+ 	const Common::String movie = jotoMovieName(g_director->getCurrentMovie());
+ 	int puzzle = JotoLocation::puzzleFromMovie(movie);
+-	const char *title = JotoLocation::puzzleTitle(puzzle, fr);
++	const char *title = JotoLocation::puzzleTitle(puzzle, fr, de);
+ 	Common::String location;
+ 	if (title) {
+ 		location = title;
+@@ -1140,7 +1141,7 @@
+ 		// The actual navigation node takes precedence over a movie merely
+ 		// preloaded in another window (loadPuzzle before visitPuzzleRoom).
+ 		puzzle = JotoLocation::puzzleFromNode(g_director->_jotoNavNode);
+-		location = JotoLocation::titleForNode(g_director->_jotoNavNode, g_director->_jotoNavNodeIndex, fr);
++		location = JotoLocation::titleForNode(g_director->_jotoNavNode, g_director->_jotoNavNodeIndex, fr, de);
+ 	} else {
+ 		// In the editions using a Lingo map, select the current navigation
+ 		// display, not a preloaded puzzle movie or a previously played video.
+@@ -1162,7 +1163,7 @@
+ 			node = jotoLingoNode();
+ 		if (!node.empty()) {
+ 			puzzle = JotoLocation::puzzleFromNode(node);
+-			location = JotoLocation::titleForNode(node, 0, fr);
++			location = JotoLocation::titleForNode(node, 0, fr, de);
+ 			debug("JOTOFix save location fallback: source=%s node=%s label=%s",
+ 				fromBitmap ? "bitmap" : "Lingo", node.c_str(), location.c_str());
+ 		} else if (navigationVisible) {
+@@ -1175,14 +1176,14 @@
+ 			if (!window || !window->getMacWindow() || !window->getMacWindow()->isVisible())
+ 				continue;
+ 			const int candidate = JotoLocation::puzzleFromMovie(jotoMovieName(window->getCurrentMovie()));
+-			if (const char *candidateTitle = JotoLocation::puzzleTitle(candidate, fr)) {
++			if (const char *candidateTitle = JotoLocation::puzzleTitle(candidate, fr, de)) {
+ 				puzzle = candidate;
+ 				location = candidateTitle;
+ 				break;
+ 			}
+ 		}
+ 		if (location.empty())
+-			location = JotoLocation::titleForNode(g_director->_jotoNavNode, g_director->_jotoNavNodeIndex, fr);
++			location = JotoLocation::titleForNode(g_director->_jotoNavNode, g_director->_jotoNavNodeIndex, fr, de);
+ 	}
+ 	debug("JOTOFix save location: movie=%s puzzle=%d node=%d name=%s label=%s",
+ 		movie.c_str(), puzzle, g_director->_jotoNavNodeIndex, g_director->_jotoNavNode.c_str(), location.c_str());

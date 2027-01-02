@@ -1,0 +1,54 @@
+diff --git a/engines/director/channel.cpp b/engines/director/channel.cpp
+--- a/engines/director/channel.cpp
++++ b/engines/director/channel.cpp
+@@ -540,6 +540,19 @@
+ 		if (_sprite->_puppet || _sprite->_autoPuppet || (!nextSprite->isQDShape() && partial)) {
+ 			// Updating scripts, etc. does not require a full re-render
+ 			_sprite->_scriptId = nextSprite->_scriptId;
++			// In D7 a puppet keeps its graphics, but the score still owns
++			// the span and its behaviors. Partial updates can cross a span
++			// boundary even when no pixels on the stage have changed.
++			if (g_director->getVersion() >= 700 && (_sprite->_spriteListIdx || nextSprite->_spriteListIdx)) {
++				_sprite->_behaviors = nextSprite->_behaviors;
++				_sprite->_spriteInfo = nextSprite->_spriteListIdx ? nextSprite->_spriteInfo : SpriteInfo();
++				if (nextSprite->_copyBackMask & kSCBSpriteListIdx)
++					_sprite->_spriteListIdx = nextSprite->_spriteListIdx;
++				if (_scriptInstanceList.empty() || _sprite->_spriteInfo.startFrame > 0) {
++					_startFrame = _sprite->_spriteInfo.startFrame;
++					_endFrame = _sprite->_spriteInfo.endFrame;
++				}
++			}
+ 		} else {
+ 			previousCastId = _sprite->_castId;
+ 			replaceSprite(nextSprite);
+diff --git a/engines/director/lingo/lingo-events.cpp b/engines/director/lingo/lingo-events.cpp
+--- a/engines/director/lingo/lingo-events.cpp
++++ b/engines/director/lingo/lingo-events.cpp
+@@ -1010,6 +1010,14 @@
+ 			state->currentScriptType = st;
+ 
+ 			g_director->getCurrentMovie()->_currentSpriteNum = channelId;
++			if (g_director->getVersion() == 700 && channelId > 0 &&
++					(event == kEventMouseEnter || event == kEventMouseDown || event == kEventMouseLeave)) {
++				Movie *movie = g_director->getCurrentMovie();
++				Sprite *sprite = movie->getScore()->getSpriteById(channelId);
++				debug("JOTOFix cast probe: D7 movie=%s frame=%d event=%s sprite=%d member=%d behavior=%d",
++						movie->getMacName().c_str(), movie->getScore()->getCurrentFrameNum(),
++						_eventHandlerTypes[event], channelId, sprite ? sprite->_castId.member : 0, scriptId.member);
++			}
+ 			push(Datum(obj));
+ 			LC::call(_eventHandlerTypes[event], 1, false);
+ 			bool res = execute();
+@@ -1208,6 +1216,12 @@
+ 				continue;
+ 			}
+ 
++			// An explicit spriteNum property starts out VOID and shadows
++			// the implicit currentSpriteNum. Bind each clone to its own
++			// channel before beginSprite, including behaviors without params.
++			if (g_director->getVersion() >= 700 && instance.u.obj->getObjType() == kScriptObj)
++				instance.u.obj->setProp("spriteNum", Datum(i), true);
++
+ 			channel->_scriptInstanceList.push_back(instance);
+ 		}
+ 

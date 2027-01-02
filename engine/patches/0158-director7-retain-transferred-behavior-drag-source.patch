@@ -1,0 +1,196 @@
+diff --git a/engines/director/lingo/lingo-events.cpp b/engines/director/lingo/lingo-events.cpp
+--- a/engines/director/lingo/lingo-events.cpp
++++ b/engines/director/lingo/lingo-events.cpp
+@@ -140,6 +140,75 @@
+ 	return true;
+ }
+ 
++// A behavior can transfer its visual to a temporary drag sprite and hide
++// its own channel. Track only a real named press/release behavior. A live
++// object is authoritative, rather than a cast number or score script ID.
++static void rememberBehaviorDrag(Movie &movie, const LingoEvent &event, Score &score) {
++	if (event.event != kEventMouseDown || event.scriptType != kScoreScript ||
++			!event.channelId || !event.scriptInstance || movie._behaviorDragSource)
++		return;
++	Channel *source = score.getChannelById(event.channelId);
++	if (!source || !source->_sprite || !source->_visible || !source->_sprite->_castId.member ||
++			event.scriptInstance->getMethod("mouseDown").type == VOIDSYM ||
++			event.scriptInstance->getMethod("mouseUp").type == VOIDSYM)
++		return;
++	movie._behaviorDragSource = event.channelId;
++	movie._behaviorDragMember = source->_sprite->_castId;
++	movie._behaviorDragOwner = event.scriptInstance;
++	movie._behaviorDragVisibleCopies.resize(score._channels.size());
++	for (uint i = 1; i < score._channels.size(); ++i) {
++		Channel *ch = score._channels[i];
++		movie._behaviorDragVisibleCopies[i] = ch && ch->_sprite && ch->_visible &&
++				ch->_sprite->_castId == movie._behaviorDragMember;
++	}
++}
++
++static void clearBehaviorDrag(Movie &movie) {
++	movie._behaviorDragSource = 0;
++	movie._behaviorDragOwner = nullptr;
++	movie._behaviorDragVisibleCopies.clear();
++}
++
++// Select a release owner only if the same live behavior is still attached
++// to the hidden source and exactly one new noninteractive visual copy
++// exists. Ordinary clicks, drop targets and mouseUp-only handlers retain
++// their usual routing. Never dereference an expired behavior pointer.
++static uint16 finishBehaviorDrag(Movie &movie, Score &score) {
++	const uint16 id = movie._behaviorDragSource;
++	Channel *source = id && id < score._channels.size() ? score._channels[id] : nullptr;
++	bool liveOwner = false;
++	if (source && source->_sprite && !source->_visible &&
++			source->_sprite->_castId == movie._behaviorDragMember) {
++		for (const Datum &instance : source->_scriptInstanceList) {
++			if (instance.type == OBJECT && instance.u.obj && instance.u.obj == movie._behaviorDragOwner &&
++					instance.u.obj->getMethod("mouseUp").type != VOIDSYM) {
++				liveOwner = true;
++				break;
++			}
++		}
++	}
++	unsigned copies = 0;
++	if (liveOwner) {
++		for (uint i = 1; i < score._channels.size(); ++i) {
++			Channel *copy = score._channels[i];
++			if (!copy || copy == source || !copy->_sprite || !copy->_visible ||
++					copy->_sprite->_castId != movie._behaviorDragMember ||
++					copy->_sprite->respondsToMouse())
++				continue;
++			if (i < movie._behaviorDragVisibleCopies.size() && movie._behaviorDragVisibleCopies[i])
++				continue;
++			++copies;
++		}
++	}
++	clearBehaviorDrag(movie);
++	return liveOwner && copies == 1 ? id : 0;
++}
++
++// A D7 release's indexed behaviors must be selected after preceding
++// Lingo input has run. The OS may report the release while mouseDown
++// is still executing, or while an earlier input handler is busy.
++static const int kDeferredBehaviorRelease = -2;
++
+ void Movie::resolveScriptEvent(LingoEvent &event) {
+ 	// Resolve the script details of an event.
+ 	// This must be done at execution time, as it relies on
+@@ -166,12 +235,32 @@
+ 		const bool mouseDown = event.event == kEventMouseDown || event.event == kEventRightMouseDown;
+ 		const bool mouseUp = event.event == kEventMouseUp || event.event == kEventRightMouseUp;
+ 		if (mouseDown) {
++			if (_vm->getVersion() == 700 && event.event == kEventMouseDown &&
++					event.eventHandlerSourceType == kPrimaryHandler) {
++				clearBehaviorDrag(*this);
++				_behaviorDragReleaseId = -1;
++				_behaviorDragReleaseTarget = 0;
++			}
+ 			// A mouseDown handler can hide its own sprite. Do not lose the
+ 			// pressed channel when resolving later (possibly skipped)
+ 			// handlers in the same event chain.
+ 			if (!director4 || event.eventHandlerSourceType == kPrimaryHandler)
+ 				_lastClickedSpriteId = spriteId;
+ 		} else if (mouseUp) {
++			if (_vm->getVersion() == 700 && event.event == kEventMouseUp) {
++				if (event.eventHandlerSourceType == kPrimaryHandler) {
++					_behaviorDragReleaseId = event.eventId;
++					_behaviorDragReleaseTarget = finishBehaviorDrag(*this, *_score);
++					if (_behaviorDragReleaseTarget)
++						debug("Director behavior drag: movie=%s frame=%d release=%d source=%u hit=%u",
++								_macName.c_str(), _score->getCurrentFrameNum(), event.eventId,
++								(uint)_behaviorDragReleaseTarget, (uint)spriteId);
++				}
++				if (_behaviorDragReleaseId == event.eventId && _behaviorDragReleaseTarget) {
++					spriteId = _behaviorDragReleaseTarget;
++					event.channelId = spriteId; // clickOn must name the original channel
++				}
++			}
+ 			// D4 drag scripts can hide the clicked sprite and display a
+ 			// non-interactive copy until their mouseUp handler restores it.
+ 			// A hit test alone cannot find the hidden original. Preserve
+@@ -785,7 +874,12 @@
+ 		case kEventMouseUpOutSide:	// D6+
+ 		case kEventMouseWithin:		// D6+
+ 			if (_vm->getVersion() >= 600) {
+-				if (pointedSpriteId != 0) {
++				if (_vm->getVersion() == 700 && event == kEventMouseUp) {
++					// Defer behavior indices, but keep the ordinary release hit
++					// in case no actual transfer is detected.
++					queue.push(LingoEvent(event, eventId, kSpriteHandler, false, pos,
++							pointedSpriteId, kDeferredBehaviorRelease));
++				} else if (pointedSpriteId != 0) {
+ 					Channel *channel = _score->getChannelById(pointedSpriteId);
+ 
+ 					// Generate event for each behavior, and pass through for all but the last one.
+@@ -968,6 +1062,25 @@
+ 		if (sc->_playState == kPlayStopped && el.event != kEventStopMovie)
+ 			continue;
+ 
++		if (el.event == kEventMouseUp && el.eventHandlerSourceType == kSpriteHandler &&
++				el.behaviorIndex == kDeferredBehaviorRelease) {
++			if (movie->_behaviorDragReleaseId == el.eventId && movie->_behaviorDragReleaseTarget)
++				el.channelId = movie->_behaviorDragReleaseTarget;
++			Channel *channel = el.channelId && el.channelId < sc->_channels.size() ?
++					sc->_channels[el.channelId] : nullptr;
++			if (channel) {
++				// Prepend the indexed events without losing them if one
++				// handler freezes. Rotate the existing queue behind them.
++				const int pending = queue.size();
++				for (uint i = 0; i < channel->_scriptInstanceList.size(); ++i)
++					queue.push(LingoEvent(el.event, el.eventId, kSpriteHandler,
++							i + 1 < channel->_scriptInstanceList.size(), el.mousePos, el.channelId, i));
++				for (int i = 0; i < pending; ++i)
++					queue.push(queue.pop());
++			}
++			continue;
++		}
++
+ 		// fetch the sprite ID, script ID to call, etc if not present.
+ 		movie->resolveScriptEvent(el);
+ 
+@@ -997,6 +1110,8 @@
+ 		debugC(5, kDebugEvents, "Lingo::processEvents: starting event script (%s, %s, %s, %d)",
+ 			_eventHandlerTypes[el.event], scriptType2str(el.scriptType), el.scriptId.asString().c_str(), el.channelId
+ 		);
++		if (_vm->getVersion() == 700)
++			rememberBehaviorDrag(*movie, el, *sc);
+ 		bool completed = processEvent(el.event, el.scriptType, el.scriptId, el.channelId, el.scriptInstance);
+ 		movie->_lastEventId[el.event] = el.eventId;
+ 
+@@ -1040,7 +1155,8 @@
+ 
+ 			g_director->getCurrentMovie()->_currentSpriteNum = channelId;
+ 			if (g_director->getVersion() == 700 && channelId > 0 &&
+-					(event == kEventMouseEnter || event == kEventMouseDown || event == kEventMouseLeave)) {
++					(event == kEventMouseEnter || event == kEventMouseDown || event == kEventMouseLeave ||
++							event == kEventMouseUp || event == kEventMouseUpOutSide)) {
+ 				Movie *movie = g_director->getCurrentMovie();
+ 				Sprite *sprite = movie->getScore()->getSpriteById(channelId);
+ 				debug("JOTOFix cast probe: D7 movie=%s frame=%d event=%s sprite=%d member=%d behavior=%d",
+diff --git a/engines/director/movie.h b/engines/director/movie.h
+--- a/engines/director/movie.h
++++ b/engines/director/movie.h
+@@ -38,6 +38,7 @@
+ 
+ namespace Director {
+ 
++class AbstractObject;
+ class Archive;
+ class Cast;
+ struct CastMemberInfo;
+@@ -169,6 +170,13 @@
+ 	PointerReleaseOwner _d4ScriptPressOwner; // physical presses submitted to the Lingo queue
+ 	D4DragRelease _d4DragRelease;
+ 	Common::Array<uint8> _d4VisiblePressCopies;
++	// D7 behavior drag ownership, resolved in Lingo queue order.
++	uint16 _behaviorDragSource = 0;
++	CastMemberID _behaviorDragMember;
++	AbstractObject *_behaviorDragOwner = nullptr; // compare only with a live instance
++	Common::Array<uint8> _behaviorDragVisibleCopies;
++	int _behaviorDragReleaseId = -1;
++	uint16 _behaviorDragReleaseTarget = 0;
+ 	uint16 _currentHoveredSpriteId;
+ 	uint _currentSpriteNum;
+ 	CastMemberID _currentMouseDownCastID;

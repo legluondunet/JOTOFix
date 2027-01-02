@@ -1,0 +1,804 @@
+diff --git a/engines/director/lingo/xtras-cast/textxtra.cpp b/engines/director/lingo/xtras-cast/textxtra.cpp
+--- a/engines/director/lingo/xtras-cast/textxtra.cpp
++++ b/engines/director/lingo/xtras-cast/textxtra.cpp
+@@ -21,17 +21,25 @@
+ 
+ #include "common/endian.h"
+ 
++#include "common/memstream.h"
++#include "graphics/fonts/ttf.h"
++#include "graphics/fontman.h"
+ #include "graphics/macgui/macfontmanager.h"
+ #include "graphics/macgui/mactext.h"
+ #include "graphics/macgui/macwindowmanager.h"
+ 
+ #include "director/director.h"
+ #include "director/cast.h"
++#include "director/movie.h"
+ #include "director/castmember/xtra.h"
+ #include "director/lingo/lingo-the.h"
+ #include "director/lingo/xtras-cast/textxtra.h"
+ #include "director/window.h"
+ 
++#ifdef USE_FREETYPE2
++#include "director/lingo/xtras-cast/pfr1.h"
++#endif
++
+ namespace Director {
+ 
+ namespace TextXtra {
+@@ -162,6 +170,176 @@
+ 	return true;
+ }
+ 
++// XMED 0x40001 uses the Hermes-Paige numeric packing scheme. A value
++// begins with a short/long tag, followed by ASCII hexadecimal digits;
++// the high bits encode repeated numeric values. Binary values have a
++// hexadecimal length and a comma instead. Keep font table strings
++// separate from numeric fields (they can contain NULs).
++struct PackedValue {
++	uint32 number = 0;
++	Common::String bytes;
++	bool binary = false;
++};
++
++struct StyleRecord {
++	uint32 start = 0;
++	uint32 end = 0;
++	uint32 count = 0;
++};
++
++static bool readPackedValues(const Common::Array<byte> &data, StyleRecord r, uint32 maxValues, Common::Array<PackedValue> &values) {
++	uint32 last = 0;
++	bool haveLast = false;
++	for (uint32 pos = r.start; pos < r.end;) {
++		const byte code = data[pos++];
++		PackedValue value;
++		uint32 repeat = 1;
++		if (code == 0) {
++			uint32 start = pos;
++			while (pos < r.end && isHexDigit(data[pos])) ++pos;
++			uint32 size;
++			if (pos == start || pos - start > 8 || pos == r.end || data[pos] != ',' ||
++					!readHex(&data[start], pos - start, size))
++				return false;
++			++pos;
++			if (size > r.end - pos || size > 64)
++				return false;
++			value.binary = true;
++			value.bytes = Common::String((const char *)data.data() + pos, size);
++			pos += size;
++			haveLast = false;
++		} else if (code == 1 || code == 2) {
++			const bool negative = pos < r.end && data[pos] == '-';
++			if (negative) ++pos;
++			const uint32 start = pos;
++			while (pos < r.end && isHexDigit(data[pos])) ++pos;
++			if (pos == start || pos - start > 8 || !readHex(&data[start], pos - start, last))
++				return false;
++			if (negative) last = 0U - last;
++			value.number = last;
++			haveLast = true;
++		} else if (code == 0x81 || code == 0x82 || code == 0xc1 || code == 0xc2) {
++			if (!haveLast)
++				return false;
++			if (code & 0x40) {
++				if (pos == r.end || data[pos] == 0 || data[pos] > 127)
++					return false;
++				repeat = data[pos++];
++			}
++			value.number = last;
++		} else {
++			return false;
++		}
++		if (repeat > maxValues - values.size())
++			return false;
++		while (repeat--)
++			values.push_back(value);
++	}
++	return true;
++}
++
++// The supported Director 7 Paige revision has 77 numeric fields per
++// character format, 54 fields per tab-free paragraph format, and 19
++// values per font entry (two 64-byte Pascal names, then numbers).
++// We handle the common single-format document here. Do not flatten
++// documents with multiple actual style or paragraph runs.
++bool decodeXMEDStyle(const Common::Array<byte> &data, uint32 textBytes, TextStyle &style) {
++	if (textBytes > data.size())
++		return false;
++	const uint32 size = data.size();
++	if (size < 4 || memcmp(data.data(), "FFFF", 4) != 0)
++		return false;
++
++	StyleRecord records[9];
++	uint32 pos = 4;
++	while (size - pos >= 5 && !(data[pos] == 3 && !memcmp(&data[pos + 1], "0000", 4)))
++		++pos;
++	while (size - pos >= 21) {
++		uint32 tag, length, count;
++		if (data[pos] != 3 || !readHex(&data[pos + 1], 4, tag) ||
++				!readHex(&data[pos + 5], 8, length) || !readHex(&data[pos + 13], 8, count) ||
++				length == 0 || length > size - pos - 20)
++			return false;
++		if (tag > 8)
++			break;
++		if (tag != 2) {
++			if (records[tag].start)
++				return false;
++			records[tag].start = pos + 21;
++			records[tag].end = pos + 20 + length;
++			records[tag].count = count;
++		}
++		pos += 20 + length;
++	}
++	if (!records[0].start || !records[4].start || !records[5].start || !records[6].start ||
++			!records[7].start || !records[8].start)
++		return false;
++
++	// First number in the document header is the Paige revision.
++	StyleRecord header = records[0];
++	if (header.end - header.start < 2 || data[header.start] != 2)
++		return false;
++	uint32 first = header.start + 1, end = first, revision;
++	while (end < header.end && isHexDigit(data[end])) ++end;
++	if (end == first || end - first > 8 || !readHex(&data[first], end - first, revision) || revision != 0x40001)
++		return false;
++
++	const uint32 styleFields = 77, paraFields = 54, fontFields = 19;
++	const uint32 styles = records[6].count, paragraphs = records[7].count, fonts = records[8].count;
++	// Bound expansion of packed repetitions and check counts before indexing.
++	if (records[4].count != 2 || records[5].count != 2 ||
++			styles == 0 || styles > 256 || paragraphs == 0 || paragraphs > 256 || fonts == 0 || fonts > 256)
++		return false;
++	Common::Array<PackedValue> runs, paraRuns, character, paragraph, font;
++	if (!readPackedValues(data, records[4], 4, runs) || runs.size() != 4 ||
++			!readPackedValues(data, records[5], 4, paraRuns) || paraRuns.size() != 4 ||
++			!readPackedValues(data, records[6], 1 + styles * styleFields, character) || character.size() != 1 + styles * styleFields ||
++			!readPackedValues(data, records[7], paragraphs * paraFields, paragraph) || paragraph.size() != paragraphs * paraFields ||
++			!readPackedValues(data, records[8], fonts * fontFields, font) || font.size() != fonts * fontFields)
++		return false;
++
++	for (const auto &v : runs) if (v.binary) return false;
++	for (const auto &v : paraRuns) if (v.binary) return false;
++	for (const auto &v : character) if (v.binary) return false;
++	for (const auto &v : paragraph) if (v.binary) return false;
++	if (runs[0].number != 0 || paraRuns[0].number != 0 ||
++			runs[2].number != textBytes + 2 || paraRuns[2].number != textBytes + 2 ||
++			runs[1].number >= styles || paraRuns[1].number >= paragraphs || character[0].number >= styles)
++		return false;
++
++	const PackedValue *c = &character[1 + runs[1].number * styleFields];
++	const PackedValue *p = &paragraph[paraRuns[1].number * paraFields];
++	if (c[0].number >= fonts || p[0].number > 2)
++		return false;
++	const PackedValue *f = &font[c[0].number * fontFields];
++	if (!f[0].binary || f[0].bytes.size() != 64 || !f[1].binary || f[1].bytes.size() != 64)
++		return false;
++	const uint32 nameLength = (byte)f[0].bytes[0];
++	if (nameLength == 0 || nameLength > 63 ||
++			memchr(f[0].bytes.c_str() + 1, 0, nameLength))
++		return false;
++
++	TextStyle result;
++	result.family = Common::String(f[0].bytes.c_str() + 1, nameLength);
++	// The size is 16.16 fixed-point. Metrics are already pixel values.
++	const uint32 point = c[18].number;
++	if (point < 0x10000 || point > 0x800000 || c[3].number > 128 ||
++			c[4].number > 128 || c[5].number > 128 ||
++			c[9].number > 0xffff || c[10].number > 0xffff || c[11].number > 0xffff)
++		return false;
++	result.size = (point + 0x8000) >> 16;
++	result.lineHeight = c[3].number + c[4].number + c[5].number;
++	result.red = c[9].number >> 8;
++	result.green = c[10].number >> 8;
++	result.blue = c[11].number >> 8;
++	result.alignment = p[0].number;
++	result.bold = c[39].number != 0;
++	result.italic = c[40].number != 0;
++	result.valid = true;
++	style = result;
++	return true;
++}
++
+ CastMember *createCastMember(Cast *cast, uint16 castId, XtraCastMember *xtra) {
+ 	return new TextXtraCastMember(cast, castId, *xtra);
+ }
+@@ -184,6 +362,7 @@
+ 	_initialRect = source._initialRect;
+ 	_boundingRect = source._boundingRect;
+ 	_text = source._text;
++	_style = source._style;
+ 	_loaded = source._loaded;
+ 	if (cast == source._cast)
+ 		_children = source._children;
+@@ -209,6 +388,10 @@
+ 		Common::String text;
+ 		if (TextXtra::decodeXMED(data, text)) {
+ 			_text = Common::U32String(text, g_director->getPlatformEncoding());
++			if (TextXtra::decodeXMEDStyle(data, text.size(), _style))
++				debug("Director Text Xtra: style member=%d font=%s size=%d color=%02x%02x%02x align=%d line=%d",
++						(int)_castId, _style.family.c_str(), _style.size, (uint)_style.red, (uint)_style.green,
++						(uint)_style.blue, _style.alignment, _style.lineHeight);
+ 			debug("Director Text Xtra: loaded member=%d bytes=%u", (int)_castId, (uint)text.size());
+ 			debugC(3, kDebugText, "TextXtraCastMember::load(): XMED %d: '%s'", it.index, text.c_str());
+ 		} else {
+@@ -220,16 +403,121 @@
+ 	_loaded = true;
+ }
+ 
++#ifdef USE_FREETYPE2
++// Director's trailing " *" marks an embedded font; some documents use the
++// unmarked family name even when an embedded face exists. Search the cast that
++// owns the text first, then the movie's shared and external casts. Match
++// the family in the PFR font identifier, not a game-specific resource ID.
++static int findEmbeddedFont(Cast *cast, const Common::String &family,
++		const TextXtra::TextStyle &style, int slant) {
++	if (!cast || !cast->getArchive())
++		return -1;
++	Graphics::MacFontManager *manager = g_director->_wm->_fontMan;
++	const uint32 tag = MKTAG('X', 'M', 'E', 'D');
++	for (auto resource : cast->getArchive()->getResourceIDList(tag)) {
++		Common::SeekableReadStreamEndian *r = cast->getArchive()->getResource(tag, resource);
++		if (!r)
++			continue;
++		if (r->size() < 84 || r->size() > 4 * 1024 * 1024 || r->readUint32BE() != MKTAG('P', 'F', 'R', '1')) {
++			delete r;
++			continue;
++		}
++		r->seek(0);
++		Common::Array<byte> bytes(r->size());
++		uint32 read = r->read(bytes.data(), bytes.size());
++		delete r;
++		if (read != bytes.size())
++			continue;
++
++		// Scope rasterized fonts to the original resource bytes, including
++		// fonts of the same family with different embedded glyph subsets.
++		uint32 hash = 2166136261U;
++		for (byte value : bytes)
++			hash = (hash ^ value) * 16777619U;
++		Common::String cacheName = Common::String::format("PFR %s %08x", family.c_str(), hash);
++		// A cached entry exists only for a resource previously matched and
++		// successfully decoded at this point size.
++		int id = manager->registerFontName(cacheName);
++		Common::String key = manager->getFontName(id, style.size, slant);
++		if (FontMan.getFontByName(key))
++			return id;
++		Common::Array<byte> converted;
++		if (!Pfr1::convert(bytes, converted, family.c_str()))
++			continue;
++		byte *buffer = (byte *)malloc(converted.size());
++		if (!buffer)
++			return -1;
++		memcpy(buffer, converted.data(), converted.size());
++		Common::MemoryReadStream *stream = new Common::MemoryReadStream(buffer, converted.size(), DisposeAfterUse::YES);
++		Graphics::Font *font = Graphics::loadTTFFont(stream, DisposeAfterUse::YES,
++				style.size, Graphics::kTTFSizeModeCharacter, 72, 72, Graphics::kTTFRenderModeMonochrome);
++		if (!font) {
++			delete stream;
++			warning("Director Text Xtra: FreeType rejected embedded font %s", family.c_str());
++			continue;
++		}
++		FontMan.assignFontToName(key, font);
++		debug("Director Text Xtra: embedded PFR1 font=%s resource=%u size=%d", family.c_str(),
++				(uint)resource, style.size);
++		return id;
++	}
++	return -1;
++}
++#endif
++
++static int resolveTextXtraFont(Cast *cast, const TextXtra::TextStyle &style) {
++	Graphics::MacFontManager *manager = g_director->_wm->_fontMan;
++	Common::String family = style.family;
++	bool embedded = family.hasSuffix(" *");
++	if (embedded)
++		family = family.substr(0, family.size() - 2);
++	family.trim();
++#ifdef USE_FREETYPE2
++	{
++		const int slant = (style.bold ? Graphics::kMacFontBold : 0) |
++				(style.italic ? Graphics::kMacFontItalic : 0);
++		int id = findEmbeddedFont(cast, family, style, slant);
++		Movie *movie = cast->getMovie();
++		if (id < 0 && movie) {
++			Cast *shared = movie->getSharedCast();
++			if (shared != cast)
++				id = findEmbeddedFont(shared, family, style, slant);
++			if (id < 0) {
++				for (const auto &entry : *movie->getCasts()) {
++					if (entry._value == cast || entry._value == shared)
++						continue;
++					id = findEmbeddedFont(entry._value, family, style, slant);
++					if (id >= 0)
++						break;
++				}
++			}
++		}
++		if (id >= 0)
++			return id;
++		if (embedded)
++			warning("Director Text Xtra: embedded PFR1 font %s unavailable, using default", family.c_str());
++	}
++#endif
++	return manager->getFontIdByName(family);
++}
++
+ Graphics::MacWidget *TextXtraCastMember::createWidget(Common::Rect &bbox, Channel *channel, SpriteType spriteType) {
+ 	if (!bbox.width() || !bbox.height())
+ 		return nullptr;
+ 
+-	// TODO: Parse the authored Paige style runs (font, size, colours)
+-	Graphics::MacFont macFont(1, 12);
++	load();
++	if (_style.valid && _styleFontId < 0)
++		_styleFontId = resolveTextXtraFont(_cast, _style);
++	const int slant = (_style.bold ? Graphics::kMacFontBold : 0) |
++			(_style.italic ? Graphics::kMacFontItalic : 0);
++	Graphics::MacFont macFont(_styleFontId >= 0 ? _styleFontId : 1, _style.size, slant);
++	const uint32 foreground = _style.valid ?
++			g_director->_wm->findBestColor(_style.red, _style.green, _style.blue) : g_director->_wm->_colorWhite;
++	const Graphics::TextAlign alignment = _style.alignment == 1 ? Graphics::kTextAlignCenter :
++			(_style.alignment == 2 ? Graphics::kTextAlignRight : Graphics::kTextAlignLeft);
+ 	Graphics::MacText *widget = new Graphics::MacText(g_director->getCurrentWindow()->getMacWindow(),
+ 			bbox.left, bbox.top, bbox.width(), bbox.height(), g_director->_wm, _text, &macFont,
+-			g_director->_wm->_colorWhite, g_director->_wm->_colorBlack, _initialRect.width(),
+-			Graphics::kTextAlignLeft);
++			foreground, g_director->_wm->_colorBlack, _initialRect.width(), alignment, _style.lineHeight);
+ 	widget->draw();
+ 	return widget;
+ }
+@@ -273,6 +561,8 @@
+ void TextXtraCastMember::setField(int field, const Datum &d) {
+ 	switch (field) {
+ 	case kTheText:
++		// Lingo replaces the characters without replacing the authored style.
++		load();
+ 		_text = Common::U32String(d.asString(), Common::kUtf8);
+ 		debug("Director Text Xtra: assigned member=%d chars=%u", (int)_castId, (uint)_text.size());
+ 		_loaded = true;
+diff --git a/engines/director/lingo/xtras-cast/textxtra.h b/engines/director/lingo/xtras-cast/textxtra.h
+--- a/engines/director/lingo/xtras-cast/textxtra.h
++++ b/engines/director/lingo/xtras-cast/textxtra.h
+@@ -37,6 +37,15 @@
+ 
+ CastMember *createCastMember(Cast *cast, uint16 castId, XtraCastMember *xtra);
+ bool decodeXMED(const Common::Array<byte> &data, Common::String &text);
++struct TextStyle {
++	Common::String family;
++	int size = 12;
++	int lineHeight = 0;
++	byte red = 255, green = 255, blue = 255;
++	int alignment = 0;
++	bool bold = false, italic = false, valid = false;
++};
++bool decodeXMEDStyle(const Common::Array<byte> &data, uint32 textBytes, TextStyle &style);
+ bool parseXtraData(const Common::Array<byte> &data, Common::Rect &rect);
+ 
+ } // End of namespace TextXtra
+@@ -65,6 +74,8 @@
+ 	Common::String formatInfo() override;
+ 
+ 	Common::U32String _text;
++	TextXtra::TextStyle _style;
++	int _styleFontId = -1;
+ };
+ 
+ } // End of namespace Director
+diff --git a/engines/director/lingo/xtras-cast/pfr1.h b/engines/director/lingo/xtras-cast/pfr1.h
+new file mode 100644
+--- /dev/null
++++ b/engines/director/lingo/xtras-cast/pfr1.h
+@@ -0,0 +1,411 @@
++/* ScummVM - Graphic Adventure Engine
++ *
++ * ScummVM is the legal property of its developers, whose names
++ * are too numerous to list here. Please refer to the COPYRIGHT
++ * file distributed with this source distribution.
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation, either version 3 of the License, or
++ * (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
++ *
++ */
++
++#ifndef DIRECTOR_LINGO_XTRAS_CAST_PFR1_H
++#define DIRECTOR_LINGO_XTRAS_CAST_PFR1_H
++
++#include "common/array.h"
++#include "common/debug.h"
++
++namespace Director {
++// PFR1 stores glyph programs in nibbles. Transcode at runtime to the
++// uncompressed coordinate instructions of PFR0 (FreeType's PFR driver).
++// Only single-outline-face resources are accepted here. No font files
++// are written to disk. Bounds apply to both source and expanded data.
++namespace Pfr1 {
++
++typedef Common::Array<byte> Bytes;
++
++static void put(Bytes &out, uint32 value, uint n) {
++	for (uint i = n; i; --i)
++		out.push_back((byte)(value >> (8 * (i - 1))));
++}
++
++static void patch(Bytes &out, uint offset, uint32 value, uint n) {
++	for (uint i = 0; i < n; ++i)
++		out[offset + i] = (byte)(value >> (8 * (n - i - 1)));
++}
++
++static int signedValue(uint32 v, uint bits) {
++	return (int)(v & ((1U << bits) - 1)) - ((v & (1U << (bits - 1))) ? (1 << bits) : 0);
++}
++
++class Reader {
++	const Bytes &_data;
++	uint _at, _end;
++public:
++	bool ok;
++	Reader(const Bytes &data, uint start, uint length) : _data(data),
++		_at(start * 2), _end((start + length) * 2), ok(start <= data.size() && length <= data.size() - start) {}
++	uint left() const { return ok && _at <= _end ? _end - _at : 0; }
++	uint position() const { return _at / 2; }
++	uint read(uint n) {
++		if (!ok || n > left() || n > 6) { ok = false; return 0; }
++		uint result = 0;
++		while (n--) {
++			byte b = _data[_at / 2];
++			result = (result << 4) | ((_at++ & 1) ? (b & 15) : (b >> 4));
++		}
++		return result;
++	}
++	uint u8() { return read(2); }
++	uint u16() { return read(4); }
++	uint u24() { return read(6); }
++	void skip(uint n) { if (n > left() / 2) ok = false; else _at += n * 2; }
++	void align() { if (_at & 1) read(1); }
++};
++
++struct Point {
++	int x, y;
++	Point(int a = 0, int b = 0) : x(a), y(b) {}
++};
++
++struct Segment {
++	byte command;
++	Point points[3];
++};
++
++struct Transform {
++	double scaleX, scaleY, shiftX, shiftY;
++	Transform() : scaleX(1), scaleY(1), shiftX(0), shiftY(0) {}
++	Point apply(Point p) const {
++		return Point((int)(scaleX * p.x + shiftX), (int)(scaleY * p.y + shiftY));
++	}
++};
++
++static int relativeControl(const Common::Array<int> &axis, int current, int steps) {
++	if (steps > 0) {
++		for (uint i = 0; i < axis.size(); ++i)
++			if (axis[i] > current)
++				return axis[MIN(i + (uint)steps - 1, (uint)axis.size() - 1)];
++	}
++	if (steps < 0) {
++		for (int i = (int)axis.size() - 1; i >= 0; --i)
++			if (axis[i] < current)
++				return axis[MAX(i + steps + 1, 0)];
++	}
++	return current;
++}
++
++static int delta(Reader &r) {
++	int d = signedValue(r.read(3), 12);
++	if (d >= -128 && d <= 127)
++		d = d * 256 + r.u8();
++	return d;
++}
++
++static int coordinate(Reader &r, uint type, int current, int predicted, const Common::Array<int> &control) {
++	switch (type) {
++	case 0: return predicted;
++	case 1: return signedValue(current + r.read(1) - 8, 16);
++	case 2: {
++		int d = signedValue(r.u8(), 8);
++		return d >= -8 && d <= 7 ? relativeControl(control, current, d < 0 ? d : d + 1) : signedValue(current + d, 16);
++	}
++	default: return signedValue(current + delta(r), 16);
++	}
++}
++
++static Point readPoint(Reader &r, uint encoding, Point current, Point predicted,
++		const Common::Array<int> (&controls)[2]) {
++	int x = coordinate(r, encoding & 3, current.x, predicted.x, controls[0]);
++	int y = coordinate(r, (encoding >> 2) & 3, current.y, predicted.y, controls[1]);
++	return Point(x, y);
++}
++
++static bool simple(Reader &r, uint flags, Common::Array<Segment> &path) {
++	uint count[2] = {0, 0};
++	if ((flags & 3) == 1) {
++		uint both = r.u8();
++		count[0] = both & 15;
++		count[1] = both >> 4;
++	} else if (flags & 3) {
++		count[0] = r.u8();
++		count[1] = r.u8();
++	}
++	Common::Array<int> controls[2];
++	uint cache = 0, bits = 0;
++	for (uint axis = 0; axis < 2; ++axis) {
++		int value = 0;
++		for (uint i = 0; i < count[axis]; ++i) {
++			bool wide = false;
++			if (!i) wide = (flags >> (4 + axis)) & 1;
++			else if (flags & 64) {
++				if (!bits) { cache = r.read(1); bits = 4; }
++				wide = cache & 1;
++				cache >>= 1;
++				--bits;
++			}
++			int d = wide ? signedValue(r.read((flags & 3) == 3 ? 4 : 3), (flags & 3) == 3 ? 16 : 12) : (int)r.u8();
++			value += d;
++			if (value < -32768 || value > 32767)
++				return false;
++			controls[axis].push_back(value);
++		}
++	}
++	r.align();
++	if (flags & 8) {
++		uint records = r.u8();
++		for (uint i = 0; i < records && r.ok; ++i) {
++			uint length = r.u8();
++			r.skip(length + 1);
++		}
++	}
++	Point p, previous;
++	bool first = true;
++	// The initial move's opcode is implicit; final low nibble is padding.
++	while (r.ok && r.left() > 1) {
++		uint op = first ? 6 : r.read(1);
++		first = false;
++		Segment s;
++		s.command = 1;
++		if (op <= 4) {
++			Point next = p;
++			if (!op) {
++				uint arg = r.read(1), axis = arg >> 3;
++				int steps = (arg & 4) ? (int)(arg & 7) - 8 : (int)(arg & 7) + 1;
++				int &v = axis ? next.y : next.x;
++				v = relativeControl(controls[axis], v, steps);
++			} else {
++				int d = op <= 2 ? signedValue(r.u8(), 8) : delta(r);
++				int &v = op & 1 ? next.x : next.y;
++				v = signedValue(v + d, 16);
++			}
++			s.points[0] = next;
++		} else if (op < 7) {
++			s.command = op == 6 ? 5 : 1;
++			s.points[0] = readPoint(r, r.read(1), p, p, controls);
++		} else {
++			s.command = 8;
++			uint encoding;
++			// Cubic families: horizontal/vertical tangents, or a
++			// reflected first control point. Expand compact modes.
++			if (op == 7) encoding = 0x8a2;
++			else if (op == 8) encoding = 0x2a8;
++			else if (op == 9 || op == 10) {
++				uint n = r.read(1);
++				uint a = (n & 8) ? 2 : 1, b = (n & 4) ? 2 : 1;
++				uint c = (n & 2) ? 2 : 1, d = (n & 1) ? 2 : 1;
++				encoding = op == 9 ? ((a * 4) << 8) | ((b * 4 + c) << 4) | d :
++						(a << 8) | ((b * 4 + c) << 4) | d * 4;
++			} else if (op == 11) {
++				uint n = r.u8();
++				encoding = (n & 3) | ((n & 60) << 2) | ((n & 192) << 4);
++			} else if (op == 12) encoding = r.u8() << 2;
++			else if (op == 13) {
++				// Dictionary of 16 compact three-point coordinate masks.
++				static const uint16 masks[] = {0xfff, 0x3aa, 0xcaa, 0xaa3, 0xaac, 0xaaa, 0x2aa, 0x8aa,
++					0xaa2, 0xaa8, 0x0aa, 0x555, 0x155, 0x455, 0x551, 0x554};
++				encoding = masks[r.read(1)];
++			} else if (op == 14) {
++				static const byte pairs[] = {1, 2, 4, 5, 6, 8, 9, 10};
++				static const byte both[] = {5, 6, 9, 10};
++				uint n = r.u8();
++				encoding = pairs[n & 7] | (both[(n >> 3) & 3] << 4) | (pairs[n >> 5] << 8);
++			} else encoding = r.read(3);
++			Point base = p;
++			Point initial = op >= 13 ? Point(signedValue(2 * p.x - previous.x, 16), signedValue(2 * p.y - previous.y, 16)) : p;
++			for (uint k = 0; k < 3; ++k) {
++				s.points[k] = readPoint(r, (encoding >> (4 * k)) & 15, base, k ? base : initial, controls);
++				base = s.points[k];
++			}
++		}
++		if (!r.ok || path.size() >= 8192) return false;
++		if (s.command != 5 && path.empty()) return false;
++		path.push_back(s);
++		previous = s.command == 8 ? s.points[1] : p;
++		p = s.points[s.command == 8 ? 2 : 0];
++	}
++	return r.ok && !path.empty();
++}
++
++static void axisTransform(Reader &r, uint mode, double &scale, double &offset) {
++	scale = mode == 5 ? 0 : (mode >= 3 ? r.u16() / 4096.0 : 1.0);
++	offset = (mode == 1 || mode == 3) ? signedValue(r.u8(), 8) :
++			(mode == 2 || mode == 4) ? signedValue(r.u16(), 16) : 0;
++}
++
++static bool glyph(const Bytes &data, uint gps, uint gpsSize, uint offset, uint length,
++		const Transform &transform, Bytes &out, uint depth, uint &budget) {
++	if (!budget || depth > 8 || offset > gpsSize || length > gpsSize - offset ||
++			transform.scaleX > 16 || transform.scaleX < 0 || transform.scaleY > 16 || transform.scaleY < 0 ||
++			transform.shiftX < -32768 || transform.shiftX > 32767 || transform.shiftY < -32768 || transform.shiftY > 32767)
++		return false;
++	--budget;
++	if (length <= 1) return true;
++	Reader r(data, gps + offset, length);
++	uint flags = r.u8();
++	if ((flags & 128) && (flags & 63)) {
++		uint count = flags & 63;
++		if (flags & 64) {
++			uint n = r.u8(); n |= r.u8() << 8;
++			for (uint i = 0; i < n && r.ok; ++i) { uint size = r.u8(); r.skip(size + 1); }
++		}
++		uint anchor = offset;
++		for (uint i = 0; i < count && r.ok; ++i) {
++			uint mode = r.u8();
++			Transform t;
++			axisTransform(r, mode % 6, t.scaleX, t.shiftX);
++			axisTransform(r, mode / 6 % 6, t.scaleY, t.shiftY);
++			uint type = mode / 36, addr = 0, size = 0;
++			if (type <= 2) {
++				size = type == 2 ? r.u16() : r.u8() + 256 * type;
++				if (size > anchor) return false;
++				addr = anchor -= size;
++			} else if (type <= 4) {
++				uint packed = r.u24();
++				size = packed >> 15;
++				addr = packed & 32767;
++				if (type == 3) { if (addr > anchor) return false; addr = anchor - addr; }
++			} else if (type == 5) {
++				uint packed = r.u16(); packed = (packed << 16) | r.u16();
++				size = packed >> 23;
++				addr = packed & 0x7fffff;
++			} else { size = r.u16(); addr = r.u24(); }
++			t.shiftX = transform.scaleX * t.shiftX + transform.shiftX;
++			t.shiftY = transform.scaleY * t.shiftY + transform.shiftY;
++			t.scaleX *= transform.scaleX;
++			t.scaleY *= transform.scaleY;
++			if (!r.ok || !glyph(data, gps, gpsSize, addr, size, t, out, depth + 1, budget)) return false;
++		}
++		return r.ok;
++	}
++	Common::Array<Segment> path;
++	if (!simple(r, flags, path)) return false;
++	for (const auto &s : path) {
++		if (out.size() > 65000) return false;
++		uint points = s.command == 8 ? 3 : 1;
++		out.push_back((s.command << 4) | 5); // absolute signed X, Y
++		for (uint i = 0; i < points; ++i) {
++			Point p = transform.apply(s.points[i]);
++			if (p.x < -32768 || p.x > 32767 || p.y < -32768 || p.y > 32767) return false;
++			put(out, p.x, 2); put(out, p.y, 2);
++			if (points == 3 && !i) out.push_back(0x55);
++		}
++	}
++	return true;
++}
++
++// Convert header, character descriptors and glyph programs. Preserve the
++// original logical matrix, bounds, metrics and auxiliary font names.
++static bool convert(const Bytes &data, Bytes &out, const char *family = nullptr) {
++	if (data.size() < 84 || data.size() > 4 * 1024 * 1024 ||
++			memcmp(data.data(), "PFR1", 4)) return false;
++	Reader header(data, 4, 54);
++	if (header.u16() != 4 || header.u16() != 0x0d0a || header.u16() != 58 ||
++			header.u16() != 7 || header.u16() != 58) return false;
++	uint logMax = header.u16(), logSize = header.u24(), logOffset = header.u24();
++	header.u16();
++	uint phySize = header.u24(), phyOffset = header.u24();
++	header.u16();
++	uint gpsSize = header.u24(), gpsOffset = header.u24();
++	// Only the common single-logical-font layout is supported for now.
++	if (data[58] != 0 || data[59] != 1 || data[77] != 0 ||
++			logMax != 19 || logSize != 19 || logOffset != 65 || phyOffset != 84 ||
++			phySize > data.size() - phyOffset || gpsOffset != phyOffset + phySize ||
++			gpsSize > data.size() - gpsOffset) return false;
++	Reader p(data, phyOffset, phySize);
++	p.skip(14);
++	uint flags = p.u8();
++	if (!(flags & 4) || flags & 1) return false;
++	Bytes phy;
++	for (uint i = phyOffset; i < phyOffset + 14; ++i) phy.push_back(data[i]);
++	phy.push_back(0xb6);
++	Bytes name;
++	if (flags & 128) {
++		uint n = p.u8();
++		for (uint i = 0; i < n && p.ok; ++i) {
++			uint len = p.u8(), type = p.u8();
++			if (type == 2) {
++				name.clear();
++				for (uint j = 0; j < len; ++j) name.push_back(p.u8());
++			} else p.skip(len);
++		}
++	}
++	if (!p.ok) return false;
++	if (family) {
++		uint n = strlen(family);
++		if (name.size() <= n || memcmp(name.data(), family, n) || name[n] != '_')
++			return false;
++	}
++	phy.push_back(name.empty() ? 0 : 1);
++	if (!name.empty()) {
++		phy.push_back(name.size()); phy.push_back(2);
++		for (byte b : name) phy.push_back(b);
++	}
++	uint auxStart = p.position(), auxSize = p.u24();
++	p.skip(auxSize);
++	uint blues = p.u8();
++	p.skip(blues * 2 + 6);
++	if (!p.ok) return false;
++	for (uint i = auxStart; i < p.position(); ++i) phy.push_back(data[i]);
++	uint chars = p.u16();
++	if (!chars || chars > 4096) return false;
++	put(phy, chars, 2);
++	Bytes gps;
++	int code = -1, advance = 0;
++	uint length = 0, offset = 0, largest = 0;
++	for (uint i = 0; i < chars; ++i) {
++		uint modes = p.u8(), c = modes & 3;
++		if (c == 3) return false;
++		code += 1 + (c == 2 ? p.u16() : c == 1 ? p.u8() : 0);
++		switch ((modes >> 2) & 3) {
++		case 1: advance += p.u8(); break;
++		case 2: advance -= p.u8(); break;
++		case 3: advance = signedValue(p.u16(), 16); break;
++		default: break;
++		}
++		uint next = offset + length;
++		uint m = (modes >> 4) & 3;
++		length = m == 3 ? p.u16() : p.u8() + 256 * m;
++		m = modes >> 6;
++		offset = m == 0 ? next : m == 1 ? next + p.u8() : m == 2 ? p.u16() : p.u24();
++		if (!p.ok || code > 65535 || advance < 0 || advance > 32767 ||
++				offset > gpsSize || length > gpsSize - offset) return false;
++		Bytes program;
++		program.push_back(0);
++		uint budget = 128;
++		if (!glyph(data, gpsOffset, gpsSize, offset, length, Transform(), program, 0, budget)) {
++			debug("PFR1: could not read glyph U+%04x, offset=%u size=%u", code, offset, length);
++			return false;
++		}
++		program.push_back(0);
++		put(phy, code, 2); put(phy, advance, 2); put(phy, program.size(), 2); put(phy, gps.size(), 3);
++		largest = MAX(largest, (uint)program.size());
++		for (byte b : program) gps.push_back(b);
++		if (gps.size() > 0xffffff) return false;
++	}
++	if (!p.ok || p.left() || phy.size() > 65535 || largest > 65535) return false;
++	out.clear();
++	for (uint i = 0; i < phyOffset; ++i) out.push_back(data[i]);
++	out[3] = '0';
++	patch(out, 22, phy.size(), 2); patch(out, 24, phy.size(), 3);
++	patch(out, 30, largest, 2); patch(out, 32, gps.size(), 3);
++	patch(out, 35, phyOffset + phy.size(), 3);
++	patch(out, 78, phy.size(), 2);
++	for (byte b : phy) out.push_back(b);
++	for (byte b : gps) out.push_back(b);
++	return true;
++}
++} // namespace Pfr1
++} // namespace Director
++
++#endif

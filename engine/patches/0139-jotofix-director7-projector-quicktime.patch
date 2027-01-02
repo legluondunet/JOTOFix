@@ -1,0 +1,47 @@
+diff --git a/engines/director/resource.cpp b/engines/director/resource.cpp
+--- a/engines/director/resource.cpp
++++ b/engines/director/resource.cpp
+@@ -64,6 +64,15 @@
+ 
+ 	if (g_director->getVersion() >= 500) {
+ 		loadXtrasFromPath();
++
++		// Jewels v3.0 embeds QT3Asset.X32 in the projector. The external
++		// Xtras scan misses it, but exitFrame needs it before the intro.
++		if (g_director->getVersion() == 700 && g_director->getPlatform() == Common::kPlatformWindows &&
++				!strcmp(g_director->getGameId(), "jewels1") && !g_lingo->_builtinFuncs.contains("QuickTimeVersion")) {
++			g_lingo->openXLib("QT3Asset", kXtraObj, Common::Path());
++			debug(0, "JOTOFix: projector QT3Asset, QuickTimeVersion registered=%d",
++					g_lingo->_builtinFuncs.contains("QuickTimeVersion") ? 1 : 0);
++		}
+ 	}
+ 	loadINIStream();
+ 	Common::Path path = findPath(movie);
+diff --git a/engines/director/lingo/xlibs/q/qtsupport.cpp b/engines/director/lingo/xlibs/q/qtsupport.cpp
+--- a/engines/director/lingo/xlibs/q/qtsupport.cpp
++++ b/engines/director/lingo/xlibs/q/qtsupport.cpp
+@@ -129,6 +129,11 @@
+ XOBJSTUB(QTSupport::m_mMessageList, "")
+ XOBJSTUB(QTSupport::m_qtRegisterAccessKey, "")
+ XOBJSTUB(QTSupport::m_qtUnRegisterAccessKey, "")
+-XOBJSTUB(QTSupport::m_quickTimeVersion, 4)
+ XOBJSTUB(QTSupport::m_useQuickTimeStreaming, "")
++
++// QuickTimeVersion() returns a Lingo float. Keep the existing QuickTime 4 profile.
++void QTSupport::m_quickTimeVersion(int nargs) {
++	g_lingo->push(4.0);
++}
++
+ } // End of namespace Director
+diff --git a/graphics/joto-about-panel.h b/graphics/joto-about-panel.h
+--- a/graphics/joto-about-panel.h
++++ b/graphics/joto-about-panel.h
+@@ -39,7 +39,7 @@
+ 	} else if (version && !strcmp(version, "v2.0.1") && gameLanguage() == Common::EN_ANY) {
+ 		cd.detail = Common::U32String("Version date · September 14, 1995");
+ 	} else if (version && !strcmp(version, "v3.0") && gameLanguage() == Common::EN_ANY) {
+-		cd.detail = Common::U32String("Reissued in 1999");
++		cd.detail = Common::U32String("Version date · April 1, 1999");
+ 	}
+ 	return cd;
+ }

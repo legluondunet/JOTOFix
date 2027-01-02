@@ -5,7 +5,11 @@ macro_rules! eprintln {
     ($($arg:tt)*) => { crate::logging::line(true, &format!($($arg)*)) };
 }
 mod logging;
+mod environment;
+mod cue;
+mod disc;
 mod iso;
+mod sector;
 mod install;
 mod launcher;
 #[cfg(all(feature = "integrated", any(target_os = "linux", target_os = "windows")))]
@@ -14,30 +18,13 @@ mod ne;
 mod oracle_icon;
 
 use std::env;
-use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 
-fn find_iso() -> io::Result<PathBuf> {
-    let exe = env::current_exe()?;
-    let dir = exe.parent().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Executable directory missing"))?;
-    let mut images = Vec::new();
-    for entry in fs::read_dir(dir)? {
-        let path = entry?.path();
-        if path.is_file() && path.extension().and_then(|ext| ext.to_str()).map_or(false, |ext| ext.eq_ignore_ascii_case("iso")) {
-            images.push(path);
-        }
-    }
-    if images.len() != 1 {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "Place exactly one ISO beside JOTOFix or use --inspect-iso PATH"));
-    }
-    Ok(images.remove(0))
-}
-
 fn inspect_iso(path: &Path) -> io::Result<u8> {
-    let files = iso::inspect(&mut File::open(path)?)?;
-    println!("ISO: {}\nInventory columns: size, path, byte offset", path.display());
+    let files = iso::inspect(&mut disc::open(path)?)?;
+    println!("ISO: {}\nInventory columns: size, path, logical byte offset", path.display());
     let (mut dxr, mut cmv, mut mov) = (0, 0, 0);
     let (mut jewels, mut navload, mut movieidx, mut catplayr) = (false, false, false, false);
     for entry in &files {
@@ -54,15 +41,26 @@ fn inspect_iso(path: &Path) -> io::Result<u8> {
     }
     let found = |present| if present { "found" } else { "missing" };
     println!("\nFiles: {}\nDXR: {dxr}\nCMV: {cmv}\nMOV: {mov}", files.len());
-    println!("JEWELS.EXE: {}\nNAVLOAD.DXR: {}\nMOVIEIDX.DLL: {}\nCATPLAYR.DLL: {}",
-        found(jewels), found(navload), found(movieidx), found(catplayr));
-    let candidate = jewels && navload && movieidx && catplayr && cmv > 0;
-    println!("Jewels Windows CD candidate: {}\nEdition: unverified", if candidate { "yes" } else { "no" });
+    if files.iter().any(|entry| entry.path.eq_ignore_ascii_case("joto/intro.dxr")) {
+        let shared = files.iter().any(|entry| entry.path.eq_ignore_ascii_case("joto/shared.cxt"));
+        println!("JEWELS.EXE: {}\nJOTO/INTRO.DXR: found\nJOTO/SHARED.CXT: {}", found(jewels), found(shared));
+    } else {
+        println!("JEWELS.EXE: {}\nNAVLOAD.DXR: {}\nMOVIEIDX.DLL: {}\nCATPLAYR.DLL: {}",
+            found(jewels), found(navload), found(movieidx), found(catplayr));
+    }
+    // Only a complete, unambiguous retail inventory can select a profile.
+    let edition = install::identify(&files);
+    let candidate = edition.is_ok();
+    println!("Jewels Windows CD candidate: {}", if candidate { "yes" } else { "no" });
+    match edition {
+        Ok(edition) => println!("Edition: {} (path and size inventory only)", edition.id()),
+        Err(_) => println!("Edition: unverified"),
+    }
     Ok(if candidate { 0 } else { 2 })
 }
 
 fn inspect_imports(path: &Path) -> io::Result<u8> {
-    let mut file = File::open(path)?;
+    let mut file = disc::open(path)?;
     let entries = iso::inspect(&mut file)?;
     let mut parsed = 0;
     let mut errors = 0;
@@ -111,10 +109,16 @@ fn run(mut args: Vec<std::ffi::OsString>) -> io::Result<u8> {
     let force_log = args.first().map_or(false, |arg| arg == "--log");
     if force_log { args.remove(0); }
     if force_log || !matches!(args.as_slice(), [arg] if arg == "--help" || arg == "--version") {
-        logging::init(force_log)?;
+        let session = logging::Session::new(launcher::root()?, force_log)?;
+        match args.as_slice() {
+            [] => return launcher::install_or_launch(&session, None),
+            [arg, path] if arg == "--install-only" =>
+                return launcher::install_or_launch(&session, Some(Path::new(path))),
+            [arg] if arg == "--launch-only" => session.runtime("launch")?,
+            _ => session.runtime("diagnostic")?,
+        }
     }
     match args.as_slice() {
-        [] => launcher::automatic(),
         [arg] if arg == "--version" => {
             println!("JOTOFix {} (installer prototype; revision {})", env!("CARGO_PKG_VERSION"), option_env!("JOTOFIX_BUILD_REVISION").unwrap_or("local"));
             Ok(0)
@@ -142,25 +146,31 @@ fn run(mut args: Vec<std::ffi::OsString>) -> io::Result<u8> {
             }
         }
         [arg] if arg == "--help" => {
+            println!("Place an ISO or a CUE/BIN pair beside JOTOFix. Image commands accept ISO and CUE paths.");
             println!("Usage: JOTOFix [--log] [--inspect-iso PATH | --inspect-imports PATH | --plan-install PATH | --install-only PATH | --verify | --launch-only | --extract-icon | --personalize-icon | --version | --help]");
             Ok(0)
         }
         [arg, path] if arg == "--inspect-iso" => inspect_iso(Path::new(path)),
         [arg, path] if arg == "--inspect-imports" => inspect_imports(Path::new(path)),
         [arg, path] if arg == "--plan-install" => { install::install(Path::new(path), true)?; Ok(0) }
-        [arg, path] if arg == "--install-only" => { install::install(Path::new(path), false)?; Ok(0) }
         _ => Err(io::Error::new(io::ErrorKind::InvalidInput, "Invalid arguments. See --help.")),
     }
 }
 
-fn main() -> ExitCode {
-    match run(env::args_os().skip(1).collect()) {
-        Ok(code) => ExitCode::from(code),
+fn execute(args: Vec<std::ffi::OsString>) -> u8 {
+    let code = match run(args) {
+        Ok(code) => code,
         Err(error) => {
             eprintln!("JOTOFix: {error}");
-            ExitCode::FAILURE
+            1
         }
-    }
+    };
+    logging::finish(code);
+    code
+}
+
+fn main() -> ExitCode {
+    ExitCode::from(execute(env::args_os().skip(1).collect()))
 }
 
 // Called once by the native C++ executable's main, before SDL is initialized.
@@ -185,13 +195,7 @@ pub unsafe extern "C" fn jotofix_rust_main(
             .collect();
         #[cfg(windows)]
         let args = std::env::args_os().skip(1).collect();
-        match run(args) {
-            Ok(code) => i32::from(code),
-            Err(error) => {
-                eprintln!("JOTOFix: {error}");
-                1
-            }
-        }
+        i32::from(execute(args))
     });
     result.unwrap_or(1)
 }

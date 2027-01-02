@@ -1,0 +1,72 @@
+diff --git a/engines/director/director.h b/engines/director/director.h
+--- a/engines/director/director.h
++++ b/engines/director/director.h
+@@ -349,6 +349,7 @@
+ 	Common::Rect _videoHandoffRect;
+ 	Common::Array<CastMemberID> _videoHandoffCastIds;
+ 	uint _videoHandoffDeferredDraws = 0;
++	uint _videoHandoffForeignUpdates = 0;
+ 	uint32 _videoHandoffFirstDeferredAt = 0;
+ 	Graphics::ManagedSurface *_surface;
+ 	Graphics::Primitives *_primitives;
+diff --git a/engines/director/graphics.cpp b/engines/director/graphics.cpp
+--- a/engines/director/graphics.cpp
++++ b/engines/director/graphics.cpp
+@@ -316,24 +316,33 @@
+ 	for (Channel *channel : score->_channels)
+ 		_videoHandoffCastIds.push_back(channel->_sprite ? channel->_sprite->_castId : CastMemberID());
+ 	_videoHandoffDeferredDraws = 0;
++	_videoHandoffForeignUpdates = 0;
+ }
+ 
+ void DirectorEngine::finishVideoHandoff(const char *reason) {
+ 	if (_videoHandoffWindow) {
+-		debug("Director video handoff: deferred=%u release=%s", _videoHandoffDeferredDraws, reason);
++		debug("Director video handoff: deferred=%u release=%s foreign=%u",
++				_videoHandoffDeferredDraws, reason, _videoHandoffForeignUpdates);
+ 		_videoHandoffWindow = nullptr;
+ 		_videoHandoffMovie = nullptr;
+ 		_videoHandoffChannel = nullptr;
+ 		_videoHandoffCastIds.clear();
+ 		_videoHandoffDeferredDraws = 0;
++		_videoHandoffForeignUpdates = 0;
+ 	}
+ }
+ 
+ void DirectorEngine::drawStageUpdate(Window *window) {
+ 	if (_videoHandoffWindow) {
+-		if (window != _videoHandoffWindow || window->getCurrentMovie() != _videoHandoffMovie) {
+-			// Another scene/window owns the current update; don't block it.
+-			finishVideoHandoff("window-change");
++		// updateStage composites the whole desktop, even when called by a
++		// different movie-in-a-window. A foreign update is not evidence that
++		// the originating video window has installed its replacement scene.
++		if (window != _videoHandoffWindow)
++			++_videoHandoffForeignUpdates;
++		if (!isWindowRegistered(_videoHandoffWindow)) {
++			finishVideoHandoff("owner-closed");
++		} else if (_videoHandoffWindow->getCurrentMovie() != _videoHandoffMovie) {
++			finishVideoHandoff("owner-movie-change");
+ 		} else {
+ 			Score *score = _videoHandoffMovie->getScore();
+ 			bool videoStillVisible = false;
+@@ -341,14 +350,16 @@
+ 			for (uint i = 0; i < score->_channels.size(); ++i) {
+ 				Channel *channel = score->_channels[i];
+ 				if (!channel->_visible || channel->_hideFromStage || !channel->_sprite || !channel->_sprite->_cast ||
+-						!channel->_widget || !channel->getBbox().contains(_videoHandoffRect))
++						!channel->_widget || channel->_needsDraw ||
++						!channel->getBbox().contains(_videoHandoffRect) ||
++						!channel->_lastRenderedBbox.contains(_videoHandoffRect))
+ 					continue;
+ 
+ 				if (channel == _videoHandoffChannel && channel->_sprite->_cast->_type == kCastDigitalVideo)
+ 					videoStillVisible = true;
+ 
+-				// This is evaluated after render(), not when the cast is assigned.
+-				// A changed bitmap covering the old video is the new scene.
++				// On foreign updates in particular, a changed cast is not enough:
++				// require that its channel has completed rendering in the owner.
+ 				if (channel->_sprite->_cast->_type == kCastBitmap &&
+ 						(i >= _videoHandoffCastIds.size() || channel->_sprite->_castId != _videoHandoffCastIds[i]))
+ 					backgroundReady = true;

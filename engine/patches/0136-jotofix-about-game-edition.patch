@@ -1,0 +1,92 @@
+diff --git a/engines/director/detection_tables.h b/engines/director/detection_tables.h
+--- a/engines/director/detection_tables.h
++++ b/engines/director/detection_tables.h
+@@ -48,9 +48,9 @@
+ 		"JEWELS.EXE", "342a30a28575249a6f18ce409e15fc26", 712515,
+ 		"CIPHER/NAVLOAD.DXR", "8c11e4282c40a82107e6638112d7b495", 765030,
+ 		Common::EN_ANY, Common::kPlatformWindows, GF_TRUECOLOR, 404),
+-	// German Windows CD. Upstream identifies both files by their leading bytes.
++	// German Windows CD. VERSION.TXT confirms v2.00 (June 22, 1995).
+ 	// Use the retail path to keep the separate demo's NAVLOAD out of detection.
+-	{ { "jewels1", "",
++	{ { "jewels1", "v2.00",
+ 		AD_ENTRY2s("JEWELS.EXE", "bb6d81471d166088260090472c6c3a87", 800395,
+ 			"CIPHER/NAVLOAD.DXR", "e7dfda887f9040bb29ad822717a11cc7", 405236),
+ 		Common::DE_DEU, Common::kPlatformWindows, (GF_TRUECOLOR | SUPPORT_STATUS), GUIO1(GUIO_NOASPECT) }, GID_GENERIC, 404 },
+diff --git a/engines/director/events.cpp b/engines/director/events.cpp
+--- a/engines/director/events.cpp
++++ b/engines/director/events.cpp
+@@ -196,8 +196,10 @@
+ 		if (_jotoAboutRequested) {
+ 			_jotoAboutRequested = false;
+ 			PauseToken pause = pauseEngine();
+-			debug("JOTOFix About: %s", JOTOFIX_ABOUT_TEXT);
+-			Joto::AboutPanel about;
++			// getExtra() is the detected CD release. getVersion() describes Director.
++			const Common::U32String edition = Joto::gameEdition(getExtra());
++			debug("JOTOFix About: %s game=%s", JOTOFIX_ABOUT_TEXT, edition.encode().c_str());
++			Joto::AboutPanel about(edition);
+ 			if (about.run()) {
+ 				// Launch only after restoring the game's overlay and input mapping.
+ 				const bool opened = g_system->openUrl(Joto::projectUrl());
+diff --git a/graphics/joto-about-panel.h b/graphics/joto-about-panel.h
+--- a/graphics/joto-about-panel.h
++++ b/graphics/joto-about-panel.h
+@@ -12,10 +12,21 @@
+ 	return "https://github.com/legluondunet/JOTOFix";
+ }
+ 
++inline Common::U32String gameEdition(const char *version) {
++	Common::U32String title("Jewels of the Oracle");
++	if (version && *version) {
++		title += ' ';
++		title += Common::U32String(version);
++	}
++	title += label(" (English)", " (français)", " (Deutsch)");
++	return title;
++}
++
+ // Only a pointer click on the link can open the project website.
+ // Keyboard confirmation and cancellation can only close the panel.
+ class AboutPanel : private Overlay {
+ 	enum Choice { None = -1, Website, Close };
++	const Common::U32String _edition;
+ 	Choice _pressed = None;
+ 	bool _done = false, _openSite = false;
+ 
+@@ -34,19 +45,20 @@
+ 
+ 	void draw() override {
+ 		_surface.fillRect(Common::Rect(W, H), rgba(153));
+-		text(Common::U32String("JOTOFix"), 24, 46, W - 48, true, 2);
+-		text(Common::U32String("Version " JOTOFIX_VERSION_TEXT), 24, 87, W - 48, true);
+-		text(label("by Legluondunet", "par Legluondunet", "von Legluondunet"), 24, 108, W - 48, true);
++		text(Common::U32String("JOTOFix"), 24, 36, W - 48, true, 2);
++		text(Common::U32String("Version " JOTOFIX_VERSION_TEXT), 24, 77, W - 48, true);
++		text(label("by Legluondunet", "par Legluondunet", "von Legluondunet"), 24, 98, W - 48, true);
++		text(_edition, 24, 128, W - 48, true);
+ 
+ 		text(label("Uses ScummVM's Director engine",
+ 			"Utilise le moteur Director de ScummVM",
+-			"Nutzt die Director-Engine von ScummVM"), 24, 153, W - 48, true);
++			"Nutzt die Director-Engine von ScummVM"), 24, 159, W - 48, true);
+ 		text(label("and its Lingo interpreter.",
+ 			"et son interpr\xc3\xa9teur Lingo.",
+-			"und den zugehörigen Lingo-Interpreter."), 24, 173, W - 48, true);
++			"und den zugehörigen Lingo-Interpreter."), 24, 179, W - 48, true);
+ 		text(label("License: GPL-3.0-or-later (GPL-3.0+)",
+ 			"Licence : GPL-3.0 ou ult\xc3\xa9rieure (GPL-3.0+)",
+-			"Lizenz: GPL-3.0 oder neuer (GPL-3.0+)"), 24, 208, W - 48, true);
++			"Lizenz: GPL-3.0 oder neuer (GPL-3.0+)"), 24, 210, W - 48, true);
+ 
+ 		const Choice focused = hit(_pointer);
+ 		button(bounds(Website), Common::U32String(projectUrl()), focused == Website, true);
+@@ -83,6 +95,8 @@
+ 	}
+ 
+ public:
++	explicit AboutPanel(const Common::U32String &edition) : _edition(edition) {}
++
+ 	bool run() {
+ 		Common::EventManager *events = g_system->getEventManager();
+ 		if (events->shouldQuit() || events->shouldReturnToLauncher())

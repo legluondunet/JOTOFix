@@ -1,0 +1,17 @@
+diff --git a/engines/director/detection_tables.h b/engines/director/detection_tables.h
+index 7604d4d..135d92b 100644
+--- a/engines/director/detection_tables.h
++++ b/engines/director/detection_tables.h
+@@ -42,6 +42,12 @@ static const DirectorGameDescription gameDescriptions[] = {
+ 		AD_ENTRY2s("JEWELS.EXE", "t:a3c4be6eb9803f577ed1d80d51e236e1", 800395,
+ 			"CIPHER/NAVLOAD.DXR", "ff8446121236a1cbfb1fe431fea5bc09", 405042),
+ 		Common::EN_ANY, Common::kPlatformWindows, (GF_TRUECOLOR | SUPPORT_STATUS), GUIO1(GUIO_NOASPECT) }, GID_GENERIC, 404 },
++	// English Windows CD v2.00: individual QuickTime movies (hybrid PC/Mac CD).
++	// Both tail hashes verified from the original user's ISO.
++	GENGAME2t_("jewels1", "v2.00",
++		"JEWELS.EXE", "342a30a28575249a6f18ce409e15fc26", 712515,
++		"CIPHER/NAVLOAD.DXR", "8c11e4282c40a82107e6638112d7b495", 765030,
++		Common::EN_ANY, Common::kPlatformWindows, GF_TRUECOLOR, 404),
+ 	{ AD_TABLE_END_MARKER, GID_GENERIC, 0 }
+ };
+ 

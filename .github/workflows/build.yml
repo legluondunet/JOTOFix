@@ -28,6 +28,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  logging-tests:
+    name: Linux launcher logging tests (no package)
+    if: inputs.platform == 'linux' || inputs.platform == 'windows' || inputs.platform == 'both'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          cargo +stable test --locked --offline --bin JOTOFix
+          cargo +stable build --locked --offline --bin JOTOFix
+          python3 tools/test-logging.py target/debug/JOTOFix
   audit:
     if: inputs.platform == 'audit'
     name: Audit embedded resource sizes (no build)
@@ -95,6 +108,9 @@ jobs:
           else
             bash tools/build-engine.sh
           fi
+      - name: Check native-overlay trial backend is compiled
+        run: |
+          grep -Eq '^#define[[:space:]]+USE_OPENGL([[:space:]]|$)' build/director-source/config.h
       - name: Stage development artifact
         run: |
           test -x build/engine/JOTOFix
@@ -206,25 +222,42 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Install Rust GNU target
-        shell: pwsh
-        run: rustup target add --toolchain stable x86_64-pc-windows-gnu
       - uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           path-type: inherit
           update: true
           install: >-
-            git make mingw-w64-x86_64-gcc
-            mingw-w64-x86_64-pkgconf
-            mingw-w64-x86_64-cmake
-            mingw-w64-x86_64-ninja
-            mingw-w64-x86_64-python
-            mingw-w64-x86_64-freetype
-            mingw-w64-x86_64-libpng
-            mingw-w64-x86_64-libjpeg-turbo
-            mingw-w64-x86_64-zlib
-            mingw-w64-x86_64-giflib
+            git make mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-freetype
+            mingw-w64-ucrt-x86_64-libpng
+            mingw-w64-ucrt-x86_64-libjpeg-turbo
+            mingw-w64-ucrt-x86_64-zlib
+            mingw-w64-ucrt-x86_64-giflib
+            mingw-w64-ucrt-x86_64-rust
+      - name: Verify native UCRT64 toolchain
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          test "$MSYSTEM" = UCRT64
+          test "$MINGW_PREFIX" = /ucrt64
+          /ucrt64/bin/gcc.exe --version
+          /ucrt64/bin/rustc.exe -vV
+          /ucrt64/bin/cargo.exe --version
+          /ucrt64/bin/rustc.exe -vV | tr -d '\r' | grep -Fx 'host: x86_64-pc-windows-gnu'
+          /ucrt64/bin/pkgconf.exe --static --libs freetype2 libpng libjpeg zlib
+          test -f /ucrt64/lib/libgif.a
+      - name: Test installer and CD track reader
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          export RUSTC="$(cygpath -m /ucrt64/bin/rustc.exe)"
+          export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$(cygpath -m /ucrt64/bin/gcc.exe)"
+          /ucrt64/bin/cargo.exe test --locked --offline --bin JOTOFix
       - name: Build pinned static SDL3
         shell: msys2 {0}
         run: |
@@ -276,8 +309,8 @@ jobs:
             }
           done < build/engine/docs/linked-libraries.txt
           # Preserve notices and exact package versions for the static build.
-          if test -d /mingw64/share/licenses; then
-            cp -R /mingw64/share/licenses build/engine/docs/third-party-licenses
+          if test -d /ucrt64/share/licenses; then
+            cp -R /ucrt64/share/licenses build/engine/docs/third-party-licenses
           fi
           pacman -Q | tee build/engine/docs/build-packages.txt
           if grep -Ei '^SDL[23]\\.dll' build/engine/docs/linked-libraries.txt; then
@@ -342,6 +375,12 @@ jobs:
           for id in 004e20 004e21 004e22 004e23 004e24 004e25 004e26; do
             grep -E "Entry: ID: 0x${id}," build/icon-test/resources.txt
           done
+      - name: Test installer and runtime logging without game data
+        shell: pwsh
+        run: python tools/test-logging.py build/engine/JOTOFix.exe
+      - name: Test CUE/BIN installation with synthetic CD data
+        shell: pwsh
+        run: python tools/test-cue-bin.py build/engine/JOTOFix.exe
       - name: Test packaged executable outside MSYS2
         shell: pwsh
         run: |

@@ -1,0 +1,22 @@
+diff --git a/engines/director/castmember/digitalvideo.cpp b/engines/director/castmember/digitalvideo.cpp
+--- a/engines/director/castmember/digitalvideo.cpp
++++ b/engines/director/castmember/digitalvideo.cpp
+@@ -280,7 +280,17 @@
+ 
+ 	_filename = path;
+ 
+-	Common::Path location = findPath(path);
++	// Jewels 3.0 passes extensionless QuickTime links to the Xtra.
++	// Keep the script's original name for reloads and let the path
++	// resolver prefer an exact match before it tries the MOV suffix.
++	const char *movExtensions[] = { ".mov", nullptr };
++	const char **extensions = nullptr;
++	if (_isXtra && g_director->getVersion() == 700 && !strcmp(g_director->getGameId(), "jewels1")) {
++		const Common::String name = getFileName(convertPath(path));
++		if (!name.empty() && !name.contains('.'))
++			extensions = movExtensions;
++	}
++	Common::Path location = findPath(path, true, true, false, extensions);
+ 	if (location.empty()) {
+ 		warning("DigitalVideoCastMember::loadVideo(): unable to resolve path %s", path.c_str());
+ 		return false;

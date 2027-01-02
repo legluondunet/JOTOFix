@@ -60,10 +60,34 @@ fn record(bytes: &[u8]) -> io::Result<(Record, &[u8])> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Encoding { Primary, Joliet }
 
+// Primary identifiers are historically byte strings. Do not guess a legacy
+// encoding (e.g. MacRoman or a DOS code page), and do not use lossy UTF-8.
+// Preserve valid UTF-8, and encode each non-ASCII byte of invalid UTF-8 as
+// %HH. Reserve '%' in every primary name so literal percent sequences never
+// collide with the escaped byte values. These are inventory keys, not filenames
+// written to disk (installation writes only reference manifest paths).
+fn primary_name(raw: &[u8]) -> String {
+    if let Ok(name) = std::str::from_utf8(raw) {
+        return name.replace('%', "%25");
+    }
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut name = String::with_capacity(raw.len());
+    for &byte in raw {
+        if byte >= 128 || byte == b'%' {
+            name.push('%');
+            name.push(char::from(HEX[usize::from(byte >> 4)]));
+            name.push(char::from(HEX[usize::from(byte & 15)]));
+        } else {
+            // Leave ASCII separators/controls visible to the shared path check.
+            name.push(char::from(byte));
+        }
+    }
+    name
+}
+
 fn file_name(raw: &[u8], encoding: Encoding) -> io::Result<String> {
     let decoded = match encoding {
-        Encoding::Primary => std::str::from_utf8(raw)
-            .map_err(|_| invalid("Non-UTF8 primary ISO identifier"))?.to_owned(),
+        Encoding::Primary => primary_name(raw),
         Encoding::Joliet => {
             if raw.len() % 2 != 0 {
                 return Err(invalid("Odd-length Joliet identifier"));
@@ -89,6 +113,7 @@ fn file_name(raw: &[u8], encoding: Encoding) -> io::Result<String> {
 struct Scanner<'a, R> {
     reader: &'a mut R,
     volume_size: u64,
+    image_size: u64,
     directories: HashSet<(u32, u32)>,
     encoding: Encoding,
     paths: HashMap<String, Vec<Record>>,
@@ -97,10 +122,24 @@ struct Scanner<'a, R> {
 }
 
 impl<R: Read + Seek> Scanner<'_, R> {
-    fn check_extent(&self, rec: Record) -> io::Result<u64> {
+    fn check_extent(&self, rec: Record, path: &str) -> io::Result<u64> {
         let start = u64::from(rec.extent) * BLOCK;
-        if start > self.volume_size || u64::from(rec.size) > self.volume_size - start {
-            return Err(invalid("ISO9660 extent outside volume"));
+        let end = start + u64::from(rec.size);
+        // Hybrid / legacy discs can have regular file data beyond the
+        // declared ISO volume, but no read may exceed the physical image.
+        // Keep directory metadata within its declared volume.
+        let error = if end > self.image_size {
+            Some("ISO9660 extent outside image")
+        } else if rec.directory && end > self.volume_size {
+            Some("ISO9660 directory extent outside volume")
+        } else {
+            None
+        };
+        if let Some(message) = error {
+            return Err(invalid(&format!(
+                "{message}: path={:?}, tree={:?}, LBA={}, size={} bytes, end={} bytes, declared volume={} bytes, image={} bytes",
+                if path.is_empty() { "/" } else { path }, self.encoding, rec.extent,
+                rec.size, end, self.volume_size, self.image_size)));
         }
         Ok(start)
     }
@@ -112,7 +151,7 @@ impl<R: Read + Seek> Scanner<'_, R> {
         if !self.directories.insert((rec.extent, rec.size)) {
             return Err(invalid("Repeated or cyclic ISO9660 directory"));
         }
-        let start = self.check_extent(rec)?;
+        let start = self.check_extent(rec, parent)?;
         self.reader.seek(SeekFrom::Start(start))?;
         let mut bytes = vec![0; rec.size as usize];
         self.reader.read_exact(&mut bytes)?;
@@ -134,7 +173,10 @@ impl<R: Read + Seek> Scanner<'_, R> {
             let name = file_name(raw, self.encoding)?;
             let path = if parent.is_empty() { name } else { format!("{parent}/{name}") };
             let key = path.to_ascii_lowercase();
-            let offset = self.check_extent(child)?;
+            let offset = self.check_extent(child, &path)?;
+            if self.encoding == Encoding::Primary && std::str::from_utf8(raw).is_err() {
+                eprintln!("JOTOFix: ISO9660 warning: non-UTF8 primary identifier represented with %HH byte escapes: path={path:?}, LBA={}", child.extent);
+            }
             self.entry_count += 1;
             if self.entry_count > MAX_ENTRIES {
                 return Err(invalid("ISO directory entry limit exceeded"));
@@ -154,6 +196,11 @@ impl<R: Read + Seek> Scanner<'_, R> {
             if child.directory {
                 self.walk(child, &path, depth + 1)?;
             } else {
+                let end = offset + u64::from(child.size);
+                if end > self.volume_size {
+                    eprintln!("JOTOFix: ISO9660 warning: file outside declared volume but inside image: path={path:?}, tree={:?}, LBA={}, size={} bytes, end={end} bytes, declared volume={} bytes, image={} bytes",
+                        self.encoding, child.extent, child.size, self.volume_size, self.image_size);
+                }
                 self.files.push(Entry { path, size: child.size, offset });
             }
         }
@@ -186,7 +233,7 @@ pub fn inspect<R: Read + Seek>(reader: &mut R) -> io::Result<Vec<Entry>> {
             }
             let volume_size = u64::from(both_u32(&sector[80..88])?) * BLOCK;
             if volume_size > image_size || volume_size < 17 * BLOCK {
-                return Err(invalid("ISO9660 declared volume exceeds image or is too small"));
+                return Err(invalid(&format!("ISO9660 invalid declared volume: descriptor LBA={index}, declared volume={volume_size} bytes, image={image_size} bytes")));
             }
             let len = sector[156] as usize;
             let (root, _) = record(&sector[156..156 + len])?;
@@ -206,7 +253,7 @@ pub fn inspect<R: Read + Seek>(reader: &mut R) -> io::Result<Vec<Entry>> {
         None => (primary_size, primary_root, Encoding::Primary),
     };
     let mut scanner = Scanner {
-        reader, volume_size, encoding, directories: HashSet::new(),
+        reader, volume_size, image_size, encoding, directories: HashSet::new(),
         paths: HashMap::new(), entry_count: 0, files: Vec::new(),
     };
     scanner.walk(root, "", 0)?;
@@ -313,6 +360,121 @@ mod tests {
         let mut iso = image();
         iso.truncate(23*2048);
         assert!(inspect(&mut Cursor::new(iso)).is_err());
+    }
+
+    #[test]
+    fn file_extent_beyond_declared_volume_is_readable_within_image() {
+        let mut iso = image();
+        let rec = make_record(b"MOVIE1.CMV;1", 25, 100, false);
+        iso[22*2048..22*2048+rec.len()].copy_from_slice(&rec);
+        iso.resize(28*2048, 0);
+        // Synthetic payload verifies that the inventory retains its real offset,
+        // rather than clipping or relocating the extent to the declared volume.
+        iso[25*2048..25*2048+100].fill(42);
+        let mut reader = Cursor::new(iso);
+        let files = inspect(&mut reader).unwrap();
+        let entry = files.iter().find(|f| f.path == "VIDEO/MOVIE1.CMV").unwrap();
+        assert_eq!(entry.offset, 25*2048);
+        assert_eq!(entry.size, 100);
+        reader.seek(SeekFrom::Start(entry.offset)).unwrap();
+        let mut payload = [0; 100];
+        reader.read_exact(&mut payload).unwrap();
+        assert_eq!(payload, [42; 100]);
+    }
+
+    #[test]
+    fn physically_truncated_extent_is_rejected_with_both_limits() {
+        let mut iso = image();
+        let rec = make_record(b"MOVIE1.CMV;1", 25, 100, false);
+        iso[22*2048..22*2048+rec.len()].copy_from_slice(&rec);
+        // The entire declared volume is present, but part of the referenced file is missing.
+        iso.resize(25*2048+99, 0);
+        let msg = inspect(&mut Cursor::new(&iso)).unwrap_err().to_string();
+        assert!(msg.contains("extent outside image"));
+        assert!(msg.contains("VIDEO/MOVIE1.CMV"));
+        assert!(msg.contains("LBA=25"));
+        assert!(msg.contains("declared volume=49152 bytes"));
+        assert!(msg.contains("image=51299 bytes"));
+        iso.resize(25*2048+100, 0);
+        assert!(inspect(&mut Cursor::new(iso)).is_ok());
+    }
+
+    #[test]
+    fn out_of_volume_directory_is_still_rejected() {
+        let mut iso = image();
+        let rec = make_record(b"EXTRA", 25, 2048, true);
+        let old_len = usize::from(iso[22*2048]);
+        iso[22*2048..22*2048+old_len].fill(0);
+        iso[22*2048..22*2048+rec.len()].copy_from_slice(&rec);
+        iso.resize(28*2048, 0);
+        let msg = inspect(&mut Cursor::new(iso)).unwrap_err().to_string();
+        assert!(msg.contains("directory extent outside volume"));
+        assert!(msg.contains("VIDEO/EXTRA"));
+    }
+
+    #[test]
+    fn file_crossing_declared_boundary_is_retained() {
+        let mut iso = image();
+        let rec = make_record(b"MOVIE1.CMV;1", 23, 2049, false);
+        iso[22*2048..22*2048+rec.len()].copy_from_slice(&rec);
+        iso.resize(25*2048, 0);
+        let files = inspect(&mut Cursor::new(iso)).unwrap();
+        let entry = files.iter().find(|f| f.path == "VIDEO/MOVIE1.CMV").unwrap();
+        assert_eq!(entry.offset, 23*2048);
+        assert_eq!(entry.size, 2049);
+    }
+
+    #[test]
+    fn primary_legacy_names_are_lossless_and_distinct() {
+        let cases: &[(&[u8], &str)] = &[
+            (b"CAF\xe9.TXT;1", "CAF%E9.TXT"),
+            (b"CAF\x8e.TXT;1", "CAF%8E.TXT"),
+            (b"CAF%E9.TXT;1", "CAF%25E9.TXT"),
+            ("CAFé.TXT;1".as_bytes(), "CAFé.TXT"),
+            (b"JEWELS.EXE;1", "JEWELS.EXE"),
+        ];
+        let mut keys = HashSet::new();
+        for &(raw, expected) in cases {
+            let name = file_name(raw, Encoding::Primary).unwrap();
+            assert_eq!(name, expected);
+            assert!(keys.insert(name.to_ascii_lowercase()));
+        }
+        // Every high byte has a distinct representation.
+        let mut keys = HashSet::new();
+        for byte in 128..=255u8 {
+            assert!(keys.insert(file_name(&[b'X', byte], Encoding::Primary).unwrap()));
+        }
+    }
+
+    #[test]
+    fn primary_legacy_name_does_not_bypass_path_validation() {
+        for raw in [b"../X\xff".as_slice(), b"X\xff\\Y", b"X\xff:Y", b"X\xff\x00Y", b"X\xff\x01Y"] {
+            assert!(file_name(raw, Encoding::Primary).is_err());
+        }
+    }
+
+    #[test]
+    fn legacy_directory_and_files_do_not_block_primary_inventory() {
+        let mut iso = image();
+        let directory = make_record(b"VID\x8eO", 22, 2048, true);
+        let root = [
+            make_record(&[0], 20, 2048, true),
+            make_record(b"JEWELS.EXE;1", 21, 100, false),
+            directory,
+        ].concat();
+        iso[20*2048..21*2048].fill(0);
+        iso[20*2048..20*2048+root.len()].copy_from_slice(&root);
+        let legacy = [
+            make_record(b"CAF\xe9.DLL;1", 23, 100, false),
+            make_record(b"CAF%E9.DLL;1", 23, 100, false),
+        ].concat();
+        iso[22*2048..23*2048].fill(0);
+        iso[22*2048..22*2048+legacy.len()].copy_from_slice(&legacy);
+        let files = inspect(&mut Cursor::new(iso)).unwrap();
+        assert_eq!(files.len(), 3);
+        assert!(files.iter().any(|f| f.path == "JEWELS.EXE"));
+        assert!(files.iter().any(|f| f.path == "VID%8EO/CAF%E9.DLL"));
+        assert!(files.iter().any(|f| f.path == "VID%8EO/CAF%25E9.DLL"));
     }
 
     #[test]

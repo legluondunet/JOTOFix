@@ -1,0 +1,317 @@
+diff --git a/engines/director/joto-save-dialog.h b/engines/director/joto-save-dialog.h
+--- a/engines/director/joto-save-dialog.h
++++ b/engines/director/joto-save-dialog.h
+@@ -19,7 +19,7 @@
+ 	enum Mode { List, NewSave, Replace, Delete, DeleteFailed, LoadFailed };
+ 	enum ListFocus { Rows, CancelButton, DeleteButton, SubmitButton };
+ 	enum { Visible = 7 };
+-	const bool _save, _fr, _saveAs;
++	const bool _save, _fr, _saveAs, _jmb;
+ 	const Common::String _prefix, _suffix, _mask, _level;
+ 	Common::StringArray _files;
+ 	Common::String _pending, _result;
+@@ -177,7 +177,7 @@
+ 	void prepareOpen(const Common::String &file) {
+ 		Common::InSaveFile *stream = g_system->getSavefileManager()->openForLoading(file);
+ 		const int64 bytes = stream ? stream->size() : -1;
+-		_loadError = stream ? JotoSaveValidation::inspect(*stream) : JotoSaveValidation::ReadError;
++		_loadError = stream ? JotoSaveValidation::inspect(*stream, _jmb) : JotoSaveValidation::ReadError;
+ 		delete stream;
+ 		debug("JOTOFix saves: validate file=%s bytes=%lld result=%s", file.c_str(),
+ 			(long long)bytes, JotoSaveValidation::reason(_loadError));
+@@ -357,8 +357,8 @@
+ 
+ public:
+ 	JotoSaveDialog(bool save, bool french, const Common::String &prefix, const Common::String &suffix,
+-			const Common::String &mask, const Common::String &level, bool saveAs)
+-		: _save(save), _fr(french), _saveAs(save && saveAs), _prefix(prefix), _suffix(suffix),
++			const Common::String &mask, const Common::String &level, bool saveAs, bool jmb = false)
++		: _save(save), _fr(french), _saveAs(save && saveAs), _jmb(jmb), _prefix(prefix), _suffix(suffix),
+ 		  _mask(mask), _level(level.empty() ? tr("Game", "Partie", "Spiel") : level) {
+ 		if (!_save) _selected = -1;
+ 		refreshFiles();
+diff --git a/engines/director/joto-save-transaction.h b/engines/director/joto-save-transaction.h
+--- a/engines/director/joto-save-transaction.h
++++ b/engines/director/joto-save-transaction.h
+@@ -14,16 +14,20 @@
+ // SaveToFile writes the terminator as its last line, followed by a CR.
+ // A merely partially serialized buffer must never replace a previous save.
+ inline Result commit(Common::SaveFileManager &manager, const Common::String &filename,
+-		const byte *data, uint32 size) {
++		const byte *data, uint32 size, bool jmb = false) {
+ 	static const char end[] = "\rEND FILE\r";
+ 	const uint footer = sizeof(end) - 1;
+-	if (!data || size < footer)
++	if (!data || !size)
+ 		return Incomplete;
+-	for (uint i = 0; i < footer; ++i)
+-		if (data[size - footer + i] != (byte)end[i])
++	if (!jmb) {
++		if (size < footer)
+ 			return Incomplete;
++		for (uint i = 0; i < footer; ++i)
++			if (data[size - footer + i] != (byte)end[i])
++				return Incomplete;
++	}
+ 	Common::MemoryReadStream check(data, size);
+-	if (JotoSaveValidation::inspect(check) != JotoSaveValidation::Valid)
++	if (JotoSaveValidation::inspect(check, jmb) != JotoSaveValidation::Valid)
+ 		return Incomplete;
+ 	return manager.writeSavefileAtomically(filename, data, size) ? Saved : IOFailure;
+ }
+diff --git a/engines/director/joto-save-validation.h b/engines/director/joto-save-validation.h
+--- a/engines/director/joto-save-validation.h
++++ b/engines/director/joto-save-validation.h
+@@ -19,11 +19,53 @@
+ 	return "unknown";
+ }
+ 
++// The D7 shared cast writes --JMB, three digits and SG, followed by
++// 24 puzzle results and a two-digit room. The room has no trailing CR.
++// Validate the whole stream before handing any state to loadGame.
++inline Result inspectJmb(Common::SeekableReadStream &file) {
++	const int64 size = file.size();
++	if (size < 0 || !file.seek(0))
++		return ReadError;
++	char data[11 + 24 * 9 + 2];
++	if (size < 13 || size > (int64)sizeof(data))
++		return InvalidHeader;
++	const uint length = (uint)size;
++	if (file.read(data, length) != length || file.err() || !file.seek(0))
++		return ReadError;
++	if (memcmp(data, "--JMB", 5) != 0 || memcmp(data + 8, "SG\r", 3) != 0)
++		return InvalidHeader;
++	for (uint i = 5; i < 8; ++i)
++		if (data[i] < '0' || data[i] > '9')
++			return InvalidHeader;
++	uint pos = 11;
++	for (uint i = 0; i < 24; ++i) {
++		const uint start = pos;
++		while (pos < length && data[pos] != '\r')
++			++pos;
++		if (pos == length)
++			return InvalidHeader;
++		const uint n = pos - start;
++		if (!((n == 8 && !memcmp(data + start, "unsolved", 8)) ||
++				(n == 6 && !memcmp(data + start, "solved", 6)) ||
++				(n == 7 && !memcmp(data + start, "forfeit", 7))))
++			return InvalidHeader;
++		++pos;
++	}
++	if (length != pos + 2 || data[pos] < '0' || data[pos] > '9' ||
++			data[pos + 1] < '0' || data[pos + 1] > '9')
++		return InvalidHeader;
++	// goNextPuzzle also visits two special movies after puzzle 24.
++	const int room = (data[pos] - '0') * 10 + data[pos + 1] - '0';
++	return (room <= 24 || room == 33 || room == 99) ? Valid : InvalidHeader;
++}
++
+ // The original openGame handler verifies the header, then executes each
+ // CR-terminated line until it sees END FILE. An incomplete save would cause
+ // that handler to loop forever at EOF. Validate before executing any lines,
+ // never repair/truncate the user's file, and rewind a valid stream.
+-inline Result inspect(Common::SeekableReadStream &file) {
++inline Result inspect(Common::SeekableReadStream &file, bool jmb = false) {
++	if (jmb)
++		return inspectJmb(file);
+ 	static const char header[] = "JEWELS FILE\r";
+ 	static const char footer[] = "END FILE";
+ 	const uint headerSize = sizeof(header) - 1;
+diff --git a/engines/director/lingo/xlibs/f/fileio.cpp b/engines/director/lingo/xlibs/f/fileio.cpp
+--- a/engines/director/lingo/xlibs/f/fileio.cpp
++++ b/engines/director/lingo/xlibs/f/fileio.cpp
+@@ -168,7 +168,7 @@
+ 	{ "readToken",				FileIO::m_readToken,		 2, 2,	200 },	// D2
+ 	{ "readPict",				FileIO::m_readPict,			 0, 0,	300 },	// D3
+ 	{ "readWord",				FileIO::m_readWord,			 0, 0,	200 },	// D2
+-	{ "setFinderInfo",			FileIO::m_setFinderInfo,	 2, 2,	200 },	// D2
++	{ "setFinderInfo",			FileIO::m_setFinderInfo,	 1, 2,	200 },	// D2
+ 	{ "setPosition",			FileIO::m_setPosition,		 1, 1,	200 },	// D2
+ 	{ "status",					FileIO::m_status,			 0, 0,	200 },	// D2
+ 	{ "writeChar",				FileIO::m_writeChar,		 1, 1,	200 },	// D2
+@@ -247,7 +247,8 @@
+ 		!g_lingo || !g_lingo->_state || g_lingo->_state->callstack.empty())
+ 		return false;
+ 	const CFrame *frame = g_lingo->_state->callstack.back();
+-	return frame && frame->sp.name && frame->sp.name->equalsIgnoreCase("openGame");
++	return frame && frame->sp.name && (frame->sp.name->equalsIgnoreCase("openGame") ||
++			(jotoUsesJmbSaves() && frame->sp.name->equalsIgnoreCase("readFromFile")));
+ }
+ 
+ static bool jotoSaveHandler() {
+@@ -268,6 +269,14 @@
+ 	Common::SaveFileManager *saves = g_system->getSavefileManager();
+ 	Common::String path = origpath;
+ 	Common::String option = mode;
++	// D7 uses createFile followed by openFile(path, 0). Normally mode 0
++	// appends, but a newly created file must start empty. Defer replacement
++	// until the entire JMB payload has passed validation at closeFile.
++	const bool creatingJmb = !_jmbCreatePath.empty() && _jmbCreatePath == origpath &&
++			mode.equalsIgnoreCase("append");
++	_jmbCreatePath.clear();
++	if (creatingJmb)
++		option = "write";
+ 	char dirSeparator = g_director->_dirSeparator;
+ 
+ 	Common::String prefix = savePrefix();
+@@ -309,7 +318,7 @@
+ 		if (jotoRestore) {
+ 			const int64 bytes = _inStream ? _inStream->size() : -1;
+ 			const JotoSaveValidation::Result valid = _inStream ?
+-				JotoSaveValidation::inspect(*_inStream) : JotoSaveValidation::ReadError;
++				JotoSaveValidation::inspect(*_inStream, jotoUsesJmbSaves()) : JotoSaveValidation::ReadError;
+ 			debug("JOTOFix restore: FileIO opened=%s bytes=%lld result=%s", filename.c_str(),
+ 				(long long)bytes, JotoSaveValidation::reason(valid));
+ 			if (valid != JotoSaveValidation::Valid) {
+@@ -352,9 +361,10 @@
+ 	}
+ 
+ 	_filename = new Common::String(filename);
+-	_jotoSaveWrite = Common::String(g_director->getGameId()) == "jewels1" &&
++	_jmbWrite = jotoUsesJmbSaves() && option.equalsIgnoreCase("write") && (creatingJmb || jotoSaveHandler());
++	_jotoSaveWrite = _jmbWrite || (Common::String(g_director->getGameId()) == "jewels1" &&
+ 		option.equalsIgnoreCase("write") && (mode.hasPrefix("?") || jotoSaveHandler() ||
+-			filename.hasSuffixIgnoreCase(".jot.txt"));
++			filename.hasSuffixIgnoreCase(".jot.txt")));
+ 	if (_jotoSaveWrite)
+ 		debug("JOTOFix save: begin transaction file=%s", filename.c_str());
+ 	return kErrorNone;
+@@ -372,7 +382,7 @@
+ 		} else if (_jotoSaveWrite) {
+ 			using namespace JotoSaveTransaction;
+ 			const Result result = bytes > 0 && bytes <= 0xffffffffLL && !_outStream->err() ?
+-				commit(*g_system->getSavefileManager(), *_filename, _outStream->getData(), (uint32)bytes) : Incomplete;
++				commit(*g_system->getSavefileManager(), *_filename, _outStream->getData(), (uint32)bytes, _jmbWrite) : Incomplete;
+ 			failed = result != Saved;
+ 			debug("JOTOFix save: transaction file=%s bytes=%lld result=%s", _filename->c_str(),
+ 				(long long)bytes, result == Saved ? "committed" : result == Incomplete ? "incomplete (not written)" : "I/O failure (previous file retained)");
+@@ -412,6 +422,8 @@
+ 		_inStream = nullptr;
+ 	}
+ 	_jotoSaveWrite = false;
++	_jmbWrite = false;
++	_jmbCreatePath.clear();
+ 
+ 	// An explicit save failure is reported in the existing in-game panel.
+ 	// Destruction on shutdown must never create a new dialog.
+@@ -503,8 +515,17 @@
+ 	me->clear(true);
+ }
+ 
+-// FIXME: split out filename-to-savegame logic from open() so we can implement createFile
+-XOBJSTUB(FileIO::m_createFile, 0)
++void FileIO::m_createFile(int nargs) {
++	if (jotoUsesJmbSaves() && nargs == 1) {
++		FileObject *me = static_cast<FileObject *>(g_lingo->_state->me.u.obj);
++		me->_jmbCreatePath = g_lingo->pop().asString();
++		me->_lastError = kErrorNone;
++	} else {
++		g_lingo->printSTUBWithArglist("FileIO::m_createFile", nargs);
++		g_lingo->dropStack(nargs);
++	}
++	g_lingo->push(Datum(0));
++}
+ 
+ void FileIO::m_displayOpen(int nargs) {
+ 	g_lingo->push(getFileNameFromModal(false, Common::String(), Common::String(), "txt"));
+@@ -844,6 +865,13 @@
+ // Non-standard extensions
+ XOBJSTUBNR(FileIO::m_setOverrideDrive)
+ 
+-XOBJSTUB(FileIO::m_getOSDirectory, "")
++void FileIO::m_getOSDirectory(int nargs) {
++	// Only the drive designator is used for the proposed name. The actual
++	// selection and I/O always use the local save manager.
++	if (!jotoUsesJmbSaves())
++		g_lingo->printSTUBWithArglist("FileIO::m_getOSDirectory", nargs);
++	g_lingo->dropStack(nargs);
++	g_lingo->push(Datum(jotoUsesJmbSaves() ? "C:\\Windows\\" : ""));
++}
+ 
+ } // End of namespace Director
+diff --git a/engines/director/lingo/xlibs/f/fileio.h b/engines/director/lingo/xlibs/f/fileio.h
+--- a/engines/director/lingo/xlibs/f/fileio.h
++++ b/engines/director/lingo/xlibs/f/fileio.h
+@@ -58,6 +58,8 @@
+ 	Common::MemoryWriteStreamDynamic *_outStream;
+ 	FileIOError _lastError;
+ 	bool _jotoSaveWrite = false;
++	bool _jmbWrite = false;
++	Common::String _jmbCreatePath;
+ 
+ public:
+ 	FileObject(ObjectType objType);
+diff --git a/engines/director/resource.cpp b/engines/director/resource.cpp
+--- a/engines/director/resource.cpp
++++ b/engines/director/resource.cpp
+@@ -64,6 +64,14 @@
+ 
+ 	if (g_director->getVersion() >= 500) {
+ 		loadXtrasFromPath();
++
++		// The 1999 projector supplies FileIO internally. Register the built-in
++		// Xtra before Lingo calls new(xtra("fileio")) in the shared cast.
++		if (jotoUsesJmbSaves()) {
++			g_lingo->openXLib("FileIO", kXtraObj, Common::Path());
++			debug(0, "JOTOFix: projector FileIO, getOSDirectory registered=%d",
++					g_lingo->_builtinFuncs.contains("getOSDirectory") ? 1 : 0);
++		}
+ 
+ 		// Jewels v3.0 embeds QT3Asset.X32 in the projector. The external
+ 		// Xtras scan misses it, but exitFrame needs it before the intro.
+diff --git a/engines/director/util.cpp b/engines/director/util.cpp
+--- a/engines/director/util.cpp
++++ b/engines/director/util.cpp
+@@ -1129,9 +1129,23 @@
+ 	}
+ }
+ 
++bool jotoUsesJmbSaves() {
++	return g_director->getVersion() == 700 && g_director->getPlatform() == Common::kPlatformWindows &&
++			!strcmp(g_director->getGameId(), "jewels1");
++}
++
+ static Common::String jotoSaveLocation(bool fr) {
+ 	const bool de = g_director->getLanguage() == Common::DE_DEU;
+ 	const Common::String movie = jotoMovieName(g_director->getCurrentMovie());
++	if (jotoUsesJmbSaves()) {
++		// The D7 puzzle numbers differ from the D4 stone numbers.
++		const Common::String stem = JotoLocation::movieStem(movie);
++		if (stem == "puz00") return "Altar";
++		if (stem == "puz15") return "Connections";
++		if (stem.size() == 5 && stem.hasPrefix("puz") && JotoLocation::digit(stem[3]) && JotoLocation::digit(stem[4]))
++			return Common::String("Puzzle ") + stem.substr(3);
++		return "Game";
++	}
+ 	int puzzle = JotoLocation::puzzleFromMovie(movie);
+ 	const char *title = JotoLocation::puzzleTitle(puzzle, fr, de);
+ 	Common::String location;
+@@ -1226,11 +1240,16 @@
+ 	const bool french = g_director->getLanguage() == Common::FR_FRA;
+ 	const Common::String location = save ? jotoSaveLocation(french) : Common::String();
+ 	(void)suggested;
+-	JotoSaveDialog browser(save, french, prefix, suffix, mask, location, saveAs);
++	// The single D7 Save button calls saveAsGame even for an overwrite.
++	const bool jmb = jotoUsesJmbSaves();
++	JotoSaveDialog browser(save, french, prefix, suffix, mask, location, saveAs && !jmb, jmb);
+ 	return browser.run();
+ }
+ 
+ Common::String savePrefix() {
++	// Keep the same saves directory, with disjoint masks for the two formats.
++	if (jotoUsesJmbSaves())
++		return "jewels1v300-";
+ 	return g_director->getTargetName() + '-';
+ }
+ 
+diff --git a/engines/director/util.h b/engines/director/util.h
+--- a/engines/director/util.h
++++ b/engines/director/util.h
+@@ -56,6 +56,7 @@
+ Common::Path findAudioPath(const Common::String &path, bool currentFolder = true, bool searchPaths = true);
+ 
+ Common::String getFileNameFromModal(bool save, const Common::String &suggested, const Common::String &title, const char *ext = "txt");
++bool jotoUsesJmbSaves();
+ Common::String savePrefix();
+ 
+ bool hasExtension(Common::String filename);

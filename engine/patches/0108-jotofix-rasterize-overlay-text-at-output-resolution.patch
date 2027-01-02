@@ -1,0 +1,301 @@
+diff --git a/graphics/joto-overlay-text.h b/graphics/joto-overlay-text.h
+new file mode 100644
+index 0000000..cf64e4c
+--- /dev/null
++++ b/graphics/joto-overlay-text.h
+@@ -0,0 +1,39 @@
++/* JOTOFix native overlay text geometry and straight-alpha composition. GPL-3.0-or-later. */
++#ifndef GRAPHICS_JOTO_OVERLAY_TEXT_H
++#define GRAPHICS_JOTO_OVERLAY_TEXT_H
++
++namespace Joto {
++
++// Logical UI coordinates remain independent of the actual overlay size.
++inline int overlayTextCoordinate(int logical, int pixels, int logicalExtent) {
++	return logical * pixels / logicalExtent;
++}
++
++inline int overlayTextSize(int logicalSize, int pixels, int logicalExtent) {
++	const int rounded = (logicalSize * pixels + logicalExtent / 2) / logicalExtent;
++	return rounded > 0 ? rounded : 1;
++}
++
++struct OverlayTextColor {
++	unsigned a, r, g, b;
++};
++
++// Straight-alpha source-over: white glyph with coverage s over destination.
++// Keep RGB unassociated with alpha until the backend blends the panel onto the
++// game image. This avoids applying antialias coverage twice on a dark veil.
++inline OverlayTextColor overlayWhiteOver(unsigned s, unsigned a,
++		unsigned r, unsigned g, unsigned b) {
++	if (s == 0)
++		return { a, r, g, b };
++	const unsigned oldWeight = a * (255 - s);
++	const unsigned newWeight = 255 * s;
++	const unsigned total = oldWeight + newWeight;
++	const unsigned white = newWeight * 255;
++	return { (total + 127) / 255,
++		(white + r * oldWeight + total / 2) / total,
++		(white + g * oldWeight + total / 2) / total,
++		(white + b * oldWeight + total / 2) / total };
++}
++
++} // namespace Joto
++#endif
+diff --git a/graphics/joto-overlay.h b/graphics/joto-overlay.h
+index 1465ac6..dccb8b6 100644
+--- a/graphics/joto-overlay.h
++++ b/graphics/joto-overlay.h
+@@ -6,11 +6,13 @@
+ #include "common/events.h"
+ #include "common/config-manager.h"
+ #include "common/algorithm.h"
++#include "common/array.h"
+ #include "common/system.h"
+ #include "graphics/cursorman.h"
+ #include "graphics/font.h"
+ #include "graphics/fontman.h"
+ #include "graphics/joto-ui-font.h"
++#include "graphics/joto-overlay-text.h"
+ #include "graphics/joto-menu-style.h"
+ #include "graphics/macgui/macwindowmanager.h"
+ #include "common/debug.h"
+@@ -21,6 +23,15 @@ namespace Joto {
+ class Overlay {
+ 	Overlay *_previous = nullptr;
+ 	Graphics::Font *_bodyFont = nullptr, *_headingFont = nullptr;
++	Graphics::Font *_nativeBody = nullptr, *_nativeHeading = nullptr;
++	int _nativeWidth = 0;
++	struct TextRun {
++		Common::U32String label;
++		int x, y, w;
++		bool center;
++		int scale;
++	};
++	Common::Array<TextRun> _textRuns;
+ 	bool _mapped = false, _mouseVisible = false, _cursorLocked = false;
+ 	static Overlay *&active() {
+ 		static Overlay *current = nullptr;
+@@ -29,6 +40,8 @@ class Overlay {
+ 
+ protected:
+ 	virtual ~Overlay() {
++		delete _nativeHeading;
++		delete _nativeBody;
+ 		delete _headingFont;
+ 		delete _bodyFont;
+ 	}
+@@ -81,7 +94,7 @@ protected:
+ 		return _surface.format.ARGBToColor(a, gray, gray, gray);
+ 	}
+ 
+-	void text(const Common::U32String &label, int x, int y, int w, bool center = false, int scale = 1) {
++	void rasterText(const Common::U32String &label, int x, int y, int w, bool center, int scale) {
+ 		const Graphics::Font *font = uiFont(scale);
+ 		scale = rasterScale(scale);
+ 		const Graphics::TextAlign align = center ? Graphics::kTextAlignCenter : Graphics::kTextAlignLeft;
+@@ -102,6 +115,17 @@ protected:
+ 		glyphs.free();
+ 	}
+ 
++	// The panel geometry and layout still use the 480x360 coordinate system.
++	// All current custom panels place their labels over non-overlapping
++	// backgrounds; draw scalable text after enlarging those backgrounds.
++	void text(const Common::U32String &label, int x, int y, int w, bool center = false, int scale = 1) {
++		if (_bodyFont) {
++			_textRuns.push_back(TextRun{ label, x, y, w, center, scale });
++		} else {
++			rasterText(label, x, y, w, center, scale);
++		}
++	}
++
+ 	void text(const Common::String &s, int x, int y, int w, bool center = false, int scale = 1) {
+ 		text(Common::U32String(s), x, y, w, center, scale);
+ 	}
+@@ -120,6 +144,7 @@ protected:
+ 	// OpenGL exposes a straight-alpha overlay. SDL's software graphics path
+ 	// instead captures the game on clearOverlay(), so compose over that capture.
+ 	void resetFrame() {
++		_textRuns.clear();
+ 		_frame.free();
+ 		_background.free();
+ 		_pointer = g_system->getEventManager()->getMousePos();
+@@ -149,21 +174,102 @@ protected:
+ 			(b * a + bb * (255 - a) + 127) / 255));
+ 	}
+ 
++	bool prepareNativeFonts(int w, int h) {
++#ifdef USE_FREETYPE2
++		if (!_bodyFont || w <= 0 || h <= 0)
++			return false;
++		if (_nativeWidth != w) {
++			delete _nativeBody; delete _nativeHeading;
++			_nativeBody = _nativeHeading = nullptr;
++			_nativeWidth = w;
++			const int bodySize = overlayTextSize(14, w, W);
++			const int headingSize = overlayTextSize(26, w, W);
++			Common::String description;
++			loadPanelFonts(bodySize, headingSize, _nativeBody, _nativeHeading, description);
++			debug("JOTOFix UI raster: target=%dx%d body=%d heading=%d mode=%s", w, h,
++				bodySize, headingSize, _nativeBody ? "native" : "logical fallback");
++		}
++		return _nativeBody != nullptr;
++#else
++		return false;
++#endif
++	}
++
++	void drawNativeText(Graphics::Surface &target, const TextRun &run) const {
++		const Graphics::Font *font = run.scale == 2 ? _nativeHeading : _nativeBody;
++		const int x = overlayTextCoordinate(run.x, target.w, W);
++		const int y = overlayTextCoordinate(run.y, target.h, H);
++		const int width = overlayTextCoordinate(run.x + run.w, target.w, W) - x;
++		if (width <= 0 || run.label.empty())
++			return;
++		const Graphics::TextAlign align = run.center ? Graphics::kTextAlignCenter : Graphics::kTextAlignLeft;
++		const Common::Rect bounds = font->getBoundingBox(run.label, 0, 0, width, align, 0, true);
++		if (bounds.width() <= 0 || bounds.height() <= 0)
++			return;
++		// Rasterize white on opaque black to obtain a coverage mask, including
++		// overlaps between kerned glyphs. Then apply coverage exactly once
++		// to the straight-alpha panel rather than to already-darkened RGB.
++		// Preserve overhanging glyphs and accents as in the original text draw.
++		const int padX = MAX(0, -(int)bounds.left);
++		const int padY = MAX(0, -(int)bounds.top);
++		Graphics::Surface mask;
++		mask.create(MAX(width, (int)bounds.right) + padX,
++			MAX(font->getFontHeight(), (int)bounds.bottom) + padY,
++			Graphics::PixelFormat::createFormatRGBA32());
++		mask.fillRect(Common::Rect(mask.w, mask.h), mask.format.ARGBToColor(255, 0, 0, 0));
++		font->drawString(&mask, run.label, padX, padY, width,
++			mask.format.ARGBToColor(255, 255, 255, 255), align, 0, true);
++
++		const int originX = x - padX, originY = y - padY;
++		const int limitX = MIN((int)mask.w, (int)target.w - originX);
++		const int limitY = MIN((int)mask.h, (int)target.h - originY);
++		for (int my = MAX(0, -originY); my < limitY; ++my) {
++			for (int mx = MAX(0, -originX); mx < limitX; ++mx) {
++				byte coverage, unusedG, unusedB;
++				mask.format.colorToRGB(mask.getPixel(mx, my), coverage, unusedG, unusedB);
++				if (!coverage)
++					continue;
++				const int tx = originX + mx, ty = originY + my;
++				byte a, r, g, b;
++				target.format.colorToARGB(target.getPixel(tx, ty), a, r, g, b);
++				const OverlayTextColor out = overlayWhiteOver(coverage, a, r, g, b);
++				target.setPixel(tx, ty, target.format.ARGBToColor(out.a, out.r, out.g, out.b));
++			}
++		}
++		mask.free();
++	}
++
+ 	void compose() {
+-		if (!_frame.w || !_frame.h) return;
++		if (!_frame.w || !_frame.h) {
++			_textRuns.clear();
++			return;
++		}
+ 		Common::Rect safe = g_system->getSafeOverlayArea();
+ 		int w = safe.width(), h = w * H / W;
+ 		if (h > safe.height()) {
+ 			h = safe.height();
+ 			w = h * W / H;
+ 		}
+-		if (w <= 0 || h <= 0) return;
++		if (w <= 0 || h <= 0) {
++			_textRuns.clear();
++			return;
++		}
+ 		const int left = safe.left + (safe.width() - w) / 2;
+ 		const int top = safe.top + (safe.height() - h) / 2;
+ 		_area = Common::Rect(left, top, left + w, top + h);
+-		if (_area.left < 0 || _area.top < 0 || _area.right > _frame.w || _area.bottom > _frame.h)
++		if (_area.left < 0 || _area.top < 0 || _area.right > _frame.w || _area.bottom > _frame.h) {
++			_textRuns.clear();
+ 			return;
++		}
++		const bool nativeText = !_textRuns.empty() && prepareNativeFonts(w, h);
++		if (!nativeText)
++			for (const TextRun &run : _textRuns)
++				rasterText(run.label, run.x, run.y, run.w, run.center, run.scale);
+ 		Graphics::Surface *scaled = _surface.scale(w, h);
++		if (nativeText)
++			for (const TextRun &run : _textRuns)
++				drawNativeText(*scaled, run);
++		_textRuns.clear();
+ 		if (_alpha) {
+ 			_frame.fillRect(Common::Rect(_frame.w, _frame.h), _frame.format.ARGBToColor(153, 0, 0, 0));
+ 			if (scaled->format == _frame.format) {
+@@ -199,31 +305,42 @@ protected:
+ 		return true;
+ 	}
+ 
+-	void begin() {
++	// Keep the logical fonts for layout calculations. Rasterize a second
++	// pair using the real overlay dimensions and cache it until they change.
+ #ifdef USE_FREETYPE2
+-		if (!_bodyFont) {
+-			const Common::Path path = systemFontPath();
+-			Common::String description = path.toString(Common::Path::kNativeSeparator);
+-			_bodyFont = loadSystemFont(path, 14);
+-			_headingFont = loadSystemFont(path, 26);
++	bool loadPanelFonts(int bodySize, int headingSize, Graphics::Font *&body,
++			Graphics::Font *&heading, Common::String &description) {
++		const Common::Path path = systemFontPath();
++		description = path.toString(Common::Path::kNativeSeparator);
++		body = loadSystemFont(path, bodySize);
++		heading = body ? loadSystemFont(path, headingSize) : nullptr;
+ #ifdef WIN32
+-			if (!_bodyFont || !_headingFont) {
+-				delete _bodyFont; delete _headingFont;
+-				Common::String bodyFace, headingFace;
+-				_bodyFont = loadSystemFont(systemFontStream(bodyFace), 14);
+-				_headingFont = _bodyFont ? loadSystemFont(systemFontStream(headingFace), 26) : nullptr;
+-				if (_bodyFont && _headingFont && bodyFace == headingFace)
+-					description = Common::String::format("system GDI (%s)", bodyFace.c_str());
+-				else {
+-					delete _bodyFont; delete _headingFont;
+-					_bodyFont = _headingFont = nullptr;
+-				}
++		if (!body || !heading) {
++			delete body; delete heading;
++			Common::String bodyFace, headingFace;
++			body = loadSystemFont(systemFontStream(bodyFace), bodySize);
++			heading = body ? loadSystemFont(systemFontStream(headingFace), headingSize) : nullptr;
++			if (body && heading && bodyFace == headingFace)
++				description = Common::String::format("system GDI (%s)", bodyFace.c_str());
++			else {
++				delete body; delete heading;
++				body = heading = nullptr;
+ 			}
++		}
+ #endif
+-			if (!_bodyFont || !_headingFont) {
+-				delete _bodyFont; delete _headingFont;
+-				_bodyFont = _headingFont = nullptr;
+-			}
++		if (!body || !heading) {
++			delete body; delete heading;
++			body = heading = nullptr;
++		}
++		return body != nullptr;
++	}
++#endif
++
++	void begin() {
++#ifdef USE_FREETYPE2
++		if (!_bodyFont) {
++			Common::String description;
++			loadPanelFonts(14, 26, _bodyFont, _headingFont, description);
+ 			debug("JOTOFix UI font: %s", _bodyFont ? description.c_str() : "builtin fallback");
+ 		}
+ #endif
+@@ -264,6 +381,7 @@ protected:
+ 	}
+ 
+ 	void end() {
++		_textRuns.clear();
+ 		_surface.free();
+ 		_frame.free();
+ 		_background.free();

@@ -1,0 +1,59 @@
+diff --git a/engines/director/lingo/lingo-bytecode.cpp b/engines/director/lingo/lingo-bytecode.cpp
+--- a/engines/director/lingo/lingo-bytecode.cpp
++++ b/engines/director/lingo/lingo-bytecode.cpp
+@@ -28,6 +28,7 @@
+ #include "director/debugger.h"
+ #include "director/movie.h"
+ #include "director/window.h"
++#include "director/util.h"
+ #include "director/castmember/castmember.h"
+ #include "director/castmember/script.h"
+ #include "director/lingo/lingo-code.h"
+@@ -1009,6 +1010,30 @@
+ 	g_lingo->push(d);
+ }
+ 
++// Jewels of the Oracle 3.0 has a mismatched destination in the Navigation
++// script: both the original pose and video point to D3, three tiles from D6.
++// Fix only the verified literal in this handler, never the constant table.
++static bool isJewelsNavigationMove(const Common::String &archName, const Common::String &handlerName,
++		const byte *code, uint32 length, uint32 instruction, const Common::Array<Datum> &constants) {
++	if (g_director->getVersion() != 700 || strcmp(g_director->getGameId(), "jewels1") ||
++			!getFileName(archName).equalsIgnoreCase("puz07.dxr") || !handlerName.equalsIgnoreCase("tellLegalMoves") ||
++			length != 824 || instruction != 525)
++		return false;
++
++	// Confirm the three literal operands and the conditional branch.
++	auto isLiteral = [&](uint32 offset, const char *value) {
++		if (code[offset] != 0x84)
++			return false;
++		uint16 operand = READ_BE_UINT16(code + offset + 1);
++		if (operand % 8 || operand / 8 >= constants.size())
++			return false;
++		const Datum &d = constants[operand / 8];
++		return d.type == STRING && d.u.s && *d.u.s == value;
++	};
++	return isLiteral(518, "D6") && code[521] == 0x0f && code[522] == 0x95 &&
++			READ_BE_UINT16(code + 523) == 17 && isLiteral(525, "D4") && isLiteral(528, "A6");
++}
++
+ ScriptContext *LingoCompiler::compileLingoV4(Common::SeekableReadStreamEndian &stream, uint16 lctxIndex, LingoArchive *archive, const Common::String &archName, uint16 version) {
+ 	if (stream.size() < 0x5c) {
+ 		warning("Lscr header too small");
+@@ -1515,7 +1540,15 @@
+ 					codeFloat(constant.u.f);
+ 					break;
+ 				case STRING:
+-					codeString(constant.u.s->c_str());
++					if (opcode == 0x84 && constEntrySize == 8 && nameIndex >= 0 &&
++							(uint)nameIndex < archive->names.size() &&
++							isJewelsNavigationMove(archName, archive->names[nameIndex], codeStore + (startOffset - codeStoreOffset),
++								length, pointer - (startOffset - codeStoreOffset) - 3, _assemblyContext->_constants)) {
++						codeString("D3");
++						debug("JOTOFix D7: corrected Navigation D6 destination to D3");
++					} else {
++						codeString(constant.u.s->c_str());
++					}
+ 					break;
+ 				default:
+ 					error("Unknown constant type %d", constant.type);

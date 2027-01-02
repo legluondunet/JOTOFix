@@ -1,0 +1,37 @@
+diff --git a/engines/director/detection_tables.h b/engines/director/detection_tables.h
+--- a/engines/director/detection_tables.h
++++ b/engines/director/detection_tables.h
+@@ -54,6 +54,12 @@
+ 		AD_ENTRY2s("JEWELS.EXE", "bb6d81471d166088260090472c6c3a87", 800395,
+ 			"CIPHER/NAVLOAD.DXR", "e7dfda887f9040bb29ad822717a11cc7", 405236),
+ 		Common::DE_DEU, Common::kPlatformWindows, (GF_TRUECOLOR | SUPPORT_STATUS), GUIO1(GUIO_NOASPECT) }, GID_GENERIC, 404 },
++	// English 1999 reissue. The D7 projector must come first. Use the
++	// upstream per-file signatures (projector tail, intro data fork).
++	{ { "jewels1", "v3.0",
++		AD_ENTRY2s("Jewels.exe", "t:b362017d018a849198bd0a4f3c469e0a", 2023828,
++			"JOTO/intro.dxr", "d:f5a9969070ef59b66aa4474bc8ef684e", 21136),
++		Common::EN_ANY, Common::kPlatformWindows, (GF_TRUECOLOR | SUPPORT_STATUS), GUIO1(GUIO_NOASPECT) }, GID_GENERIC, 700 },
+ 	{ AD_TABLE_END_MARKER, GID_GENERIC, 0 }
+ };
+ 
+diff --git a/graphics/joto-about-panel.h b/graphics/joto-about-panel.h
+--- a/graphics/joto-about-panel.h
++++ b/graphics/joto-about-panel.h
+@@ -13,7 +13,7 @@
+ }
+ 
+ // Keep the original release year separate from the individual CD dates.
+-// These are the four Windows profiles in Director's detection table.
++// Match the Windows profiles in Director's detection table.
+ struct GameEdition {
+ 	Common::U32String version, detail, credits;
+ };
+@@ -38,6 +38,8 @@
+ 		}
+ 	} else if (version && !strcmp(version, "v2.0.1") && gameLanguage() == Common::EN_ANY) {
+ 		cd.detail = Common::U32String("Version date · September 14, 1995");
++	} else if (version && !strcmp(version, "v3.0") && gameLanguage() == Common::EN_ANY) {
++		cd.detail = Common::U32String("Reissued in 1999");
+ 	}
+ 	return cd;
+ }

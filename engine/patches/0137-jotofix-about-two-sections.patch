@@ -1,0 +1,141 @@
+diff --git a/engines/director/events.cpp b/engines/director/events.cpp
+--- a/engines/director/events.cpp
++++ b/engines/director/events.cpp
+@@ -197,8 +197,10 @@
+ 			_jotoAboutRequested = false;
+ 			PauseToken pause = pauseEngine();
+ 			// getExtra() is the detected CD release. getVersion() describes Director.
+-			const Common::U32String edition = Joto::gameEdition(getExtra());
+-			debug("JOTOFix About: %s game=%s", JOTOFIX_ABOUT_TEXT, edition.encode().c_str());
++			const Joto::GameEdition edition = Joto::gameEdition(getExtra());
++			debug("JOTOFix About: %s game=Jewels of the Oracle (1995) %s%s%s | %s", JOTOFIX_ABOUT_TEXT,
++				edition.version.encode().c_str(), edition.detail.empty() ? "" : " | ",
++				edition.detail.encode().c_str(), edition.credits.encode().c_str());
+ 			Joto::AboutPanel about(edition);
+ 			if (about.run()) {
+ 				// Launch only after restoring the game's overlay and input mapping.
+diff --git a/graphics/joto-about-panel.h b/graphics/joto-about-panel.h
+--- a/graphics/joto-about-panel.h
++++ b/graphics/joto-about-panel.h
+@@ -12,27 +12,48 @@
+ 	return "https://github.com/legluondunet/JOTOFix";
+ }
+ 
+-inline Common::U32String gameEdition(const char *version) {
+-	Common::U32String title("Jewels of the Oracle");
++// Keep the original release year separate from the individual CD dates.
++// These are the four Windows profiles in Director's detection table.
++struct GameEdition {
++	Common::U32String version, detail, credits;
++};
++
++inline GameEdition gameEdition(const char *version) {
++	GameEdition cd;
+ 	if (version && *version) {
+-		title += ' ';
+-		title += Common::U32String(version);
++		cd.version = Common::U32String("Version ");
++		cd.version += Common::U32String(version[0] == 'v' ? version + 1 : version);
++		cd.version += Common::U32String(" · ");
+ 	}
+-	title += label(" (English)", " (français)", " (Deutsch)");
+-	return title;
++	cd.version += label("English", "Français", "Deutsch");
++	cd.credits = Common::U32String("ELOI Productions Inc. · Discis");
++	// Dates and local publisher identifiers from the respective VERSION.TXT.
++	if (version && !strcmp(version, "v2.00")) {
++		if (gameLanguage() == Common::DE_DEU) {
++			cd.detail = Common::U32String("Versionsdatum · 22. Juni 1995");
++			cd.credits += Common::U32String(" · NAVIGO");
++		} else if (gameLanguage() == Common::FR_FRA) {
++			cd.detail = Common::U32String("Date de version · 4 juillet 1995");
++			cd.credits += Common::U32String(" · UBISOFT");
++		}
++	} else if (version && !strcmp(version, "v2.0.1") && gameLanguage() == Common::EN_ANY) {
++		cd.detail = Common::U32String("Version date · September 14, 1995");
++	}
++	return cd;
+ }
+ 
+ // Only a pointer click on the link can open the project website.
+ // Keyboard confirmation and cancellation can only close the panel.
+ class AboutPanel : private Overlay {
+ 	enum Choice { None = -1, Website, Close };
+-	const Common::U32String _edition;
++	const GameEdition _edition;
++	enum { Left = 55, Right = W - Left, Width = Right - Left };
+ 	Choice _pressed = None;
+ 	bool _done = false, _openSite = false;
+ 
+ 	Common::Rect bounds(Choice choice) const {
+-		return choice == Website ? Common::Rect(36, 242, 444, 279) :
+-			Common::Rect(178, 296, 302, 332);
++		return choice == Website ? Common::Rect(Left, 292, 224, 322) :
++			Common::Rect(319, 292, Right, 322);
+ 	}
+ 
+ 	Choice hit(Common::Point p) const {
+@@ -43,25 +64,40 @@
+ 		return None;
+ 	}
+ 
++	void heading(const char *name, const char *value, int y) {
++		const Common::U32String title(name), tag(value);
++		const int tagWidth = MAX(56, uiFont()->getStringWidth(tag) + 10);
++		const int titleWidth = Width - tagWidth - 8;
++		const int scale = uiFont(2)->getStringWidth(title) * rasterScale(2) <= titleWidth ? 2 : 1;
++		text(title, Left, y + (26 - textHeight(scale)) / 2, titleWidth, false, scale);
++		text(tag, Right - tagWidth, y + (26 - textHeight()) / 2, tagWidth, true);
++	}
++
+ 	void draw() override {
+ 		_surface.fillRect(Common::Rect(W, H), rgba(153));
+-		text(Common::U32String("JOTOFix"), 24, 36, W - 48, true, 2);
+-		text(Common::U32String("Version " JOTOFIX_VERSION_TEXT), 24, 77, W - 48, true);
+-		text(label("by Legluondunet", "par Legluondunet", "von Legluondunet"), 24, 98, W - 48, true);
+-		text(_edition, 24, 128, W - 48, true);
++		heading("Jewels of the Oracle", "1995", 39);
++		text(_edition.version, Left, 73, Width);
++		// The English v2.00 disc has no release date. Keep the credits adjacent.
++		int row = 94;
++		if (!_edition.detail.empty()) {
++			text(_edition.detail, Left, row, Width);
++			row += 21;
++		}
++		text(_edition.credits, Left, row, Width);
++		_surface.fillRect(Common::Rect(Left, 150, Right, 151), rgba(100, 255));
+ 
+-		text(label("Uses ScummVM's Director engine",
+-			"Utilise le moteur Director de ScummVM",
+-			"Nutzt die Director-Engine von ScummVM"), 24, 159, W - 48, true);
+-		text(label("and its Lingo interpreter.",
+-			"et son interpr\xc3\xa9teur Lingo.",
+-			"und den zugehörigen Lingo-Interpreter."), 24, 179, W - 48, true);
+-		text(label("License: GPL-3.0-or-later (GPL-3.0+)",
+-			"Licence : GPL-3.0 ou ult\xc3\xa9rieure (GPL-3.0+)",
+-			"Lizenz: GPL-3.0 oder neuer (GPL-3.0+)"), 24, 210, W - 48, true);
++		heading("JOTOFix", JOTOFIX_RELEASE_TEXT, 170);
++		Common::U32String author = label("by Legluondunet", "par Legluondunet", "von Legluondunet");
++		author += Common::U32String(" · " JOTOFIX_BUILD_TEXT);
++		text(author, Left, 204, Width);
++		text(label("ScummVM · Director engine and Lingo interpreter",
++			"ScummVM · Moteur Director et interpréteur Lingo",
++			"ScummVM · Director-Engine und Lingo-Interpreter"), Left, 225, Width);
++		text(label("License · GPL-3.0-or-later", "Licence · GPL-3.0-or-later",
++			"Lizenz · GPL-3.0-or-later"), Left, 246, Width);
+ 
+ 		const Choice focused = hit(_pointer);
+-		button(bounds(Website), Common::U32String(projectUrl()), focused == Website, true);
++		button(bounds(Website), label("JOTOFix on GitHub", "JOTOFix sur GitHub", "JOTOFix auf GitHub"), focused == Website, true);
+ 		button(bounds(Close), label("Close", "Fermer", "Schließen"), focused == Close, true);
+ 		compose();
+ 	}
+@@ -95,7 +131,7 @@
+ 	}
+ 
+ public:
+-	explicit AboutPanel(const Common::U32String &edition) : _edition(edition) {}
++	explicit AboutPanel(const GameEdition &edition) : _edition(edition) {}
+ 
+ 	bool run() {
+ 		Common::EventManager *events = g_system->getEventManager();

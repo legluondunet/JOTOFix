@@ -1,0 +1,113 @@
+diff --git a/engines/director/castmember/digitalvideo.h b/engines/director/castmember/digitalvideo.h
+--- a/engines/director/castmember/digitalvideo.h
++++ b/engines/director/castmember/digitalvideo.h
+@@ -59,7 +59,7 @@
+ 	void stopVideo();
+ 	void rewindVideo();
+ 	bool endOfVideo();
+-	void reloadVideo();
++	bool reloadVideo();
+ 	void clearFailedPlayback();
+ 	void tracePlayback(const char *action, double requested = 0.0);
+ 
+@@ -106,6 +106,7 @@
+ 	bool _showControls;
+ 	bool _directToStage;
+ 	bool _avimovie, _qtmovie;
++	bool _isXtra = false;
+ 	bool _dirty;
+ 	bool _emptyFile;
+ 	bool _useLinkedPath;
+diff --git a/engines/director/castmember/digitalvideo.cpp b/engines/director/castmember/digitalvideo.cpp
+--- a/engines/director/castmember/digitalvideo.cpp
++++ b/engines/director/castmember/digitalvideo.cpp
+@@ -42,6 +42,7 @@
+ #include "director/castmember/digitalvideo.h"
+ #include "director/castmember/xtra.h"
+ #include "director/lingo/lingo-the.h"
++#include "director/lingo/lingo.h"
+ 
+ namespace Director {
+ 
+@@ -190,6 +191,7 @@
+ 	_directToStage = source._directToStage;
+ 	_avimovie = source._avimovie;
+ 	_qtmovie = source._qtmovie;
++	_isXtra = source._isXtra;
+ 	_dirty = source._dirty;
+ 	_useLinkedPath = source._useLinkedPath;
+ 	_frameRateType = source._frameRateType;
+@@ -239,6 +241,7 @@
+ CastMember *DigitalVideoCastMember::createFromXtra(Cast *cast, uint16 castId, XtraCastMember *xtra) {
+ 	DigitalVideoCastMember *dv = new DigitalVideoCastMember(cast, castId);
+ 	dv->_qtmovie = true;
++	dv->_isXtra = true;
+ 	const Common::Array<byte> &data = xtra->getXtraData();
+ 	if (data.size() >= 8) {
+ 		uint32 flags = READ_BE_UINT32(&data[4]);
+@@ -862,6 +865,15 @@
+ 	Datum d;
+ 
+ 	switch (field) {
++	case kTheCastType:
++	case kTheType:
++		// The decoder is shared, but Lingo distinguishes QuickTime Asset
++		// members from legacy digital videos, including older QuickTime clips.
++		if (!_isXtra)
++			return CastMember::getField(field);
++		d = Datum("quickTimeMedia");
++		d.type = SYMBOL;
++		break;
+ 	case kTheCenter:
+ 		d = _center;
+ 		break;
+@@ -951,7 +963,11 @@
+ 		if (_needsReload) {
+ 			_needsReload = false;
+ 			_useLinkedPath = true;
+-			reloadVideo();
++			const bool loaded = reloadVideo();
++			// Jewels v3.0 checks "the result" immediately after replacing
++			// fileName. Do not let a previous command mask a successful load.
++			if (_isXtra && g_director->getVersion() == 700 && !strcmp(g_director->getGameId(), "jewels1"))
++				g_lingo->_theResult = Datum(loaded ? 0 : -1);
+ 			if (_channel) {
+ 				Common::Rect rect = getInitialRect();
+ 				_channel->setWidth(rect.width());
+@@ -1009,12 +1025,12 @@
+ 	return _cast->_version >= kFileVer400 && _cast->_version < kFileVer1100;
+ }
+ 
+-void DigitalVideoCastMember::reloadVideo() {
++bool DigitalVideoCastMember::reloadVideo() {
+ 	_emptyFile = false;
+ 
+ 	if (!loadVideoFromCast()) {
+ 		clearFailedPlayback();
+-		return;
++		return false;
+ 	}
+ 
+ 	debugC(2, kDebugLoading, "DigitalVideoCastMember::reloadVideo(): cast %d now uses %s", _castId, _filename.c_str());
+@@ -1029,6 +1045,7 @@
+ 	}
+ 
+ 	_dirty = true;
++	return true;
+ }
+ 
+ uint32 DigitalVideoCastMember::getCastDataSize() {
+diff --git a/engines/director/lingo/lingo-the.cpp b/engines/director/lingo/lingo-the.cpp
+--- a/engines/director/lingo/lingo-the.cpp
++++ b/engines/director/lingo/lingo-the.cpp
+@@ -286,6 +286,10 @@
+ 	{ kTheCast,		"duration",		kTheDuration,	300 },//		D3.1 p
+ 	{ kTheCast,		"frameRate",	kTheFrameRate,	400 },//				D4 p
+ 	{ kTheCast,		"loop",			kTheLoop,		300 },//		D3.1 p
++	// Director 7 QuickTime sprite scripts use these short property names.
++	// Keep the canonical names last for field2str().
++	{ kTheSprite,	"mRate",		kTheMovieRate,	700 },
++	{ kTheSprite,	"mTime",		kTheMovieTime,	700 },
+ 	{ kTheSprite,	"movieRate",	kTheMovieRate,	300 },//		D3.1 P
+ 	{ kTheSprite,	"movieTime",	kTheMovieTime,	300 },//		D3.1 P
+ 	{ kTheCast,		"pausedAtStart",kThePausedAtStart,400 },//				D4 p
