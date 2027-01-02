@@ -1083,7 +1083,8 @@ for patch_name in \
     0155-jewels-v300-correct-navigation-d6-destination.patch \
     0156-director-handle-unresolved-empty-linked-bitmaps.patch \
     0157-director-skip-expired-sprite-behavior-events.patch \
-    0158-director7-retain-transferred-behavior-drag-source.patch; do
+    0158-director7-retain-transferred-behavior-drag-source.patch \
+    0159-director-share-visual-drag-release-ownership.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply

@@ -16,6 +16,7 @@ cast = resolve[resolve.index("\tcase kCastHandler:"):resolve.index("\tcase kFram
 prefix = resolve[resolve.index("\tuint16 spriteId = 0;"):resolve.index("\t\t// Fetch the sprite underneath the mouse cursor.")]
 fallback = resolve[resolve.index("\tif (event.channelId == 0) {"):].split("\n\t}\n", 1)[0] + "\n\t}\n"
 events = sorted(set(re.findall(r"\bkEvent[A-Z]\w+", queue + cast)) - {"kEventScript"})
+deferred = re.search(r"static const int kDeferredBehaviorRelease = -?\d+;", text).group(0)
 source = r'''
 #include <cassert>
 #include <cstdint>
@@ -28,6 +29,7 @@ enum LEvent { ''' + ", ".join(events) + r''' };
 enum Source { kPrimaryHandler, kSpriteHandler, kCastHandler, kFrameHandler, kMovieHandler };
 enum ScriptType { kNoScript, kEventScript, kScoreScript, kCastScript };
 const int DEFAULT_CAST_LIB = 1;
+''' + deferred + r'''
 namespace Common {
 struct Point {
     int x, y;
@@ -151,17 +153,32 @@ int main(int argc, char **argv) {
             for (LEvent edge : {kEventMouseDown,kEventMouseUp}) {
                 Common::Queue<LingoEvent> q;
                 m.queueEvent(q,edge,0,{167,212});
-                assert(q.size()==count+4);
+                // Presses retain their indexed behavior targets. Releases
+                // carry one marker, expanded only after the press has run.
+                assert(q.size()==(edge==kEventMouseUp ? 5 : count+4));
                 for (const auto &ev : q.data) {
                     assert(ev.event==edge && ev.eventId==q.data.front().eventId);
                 }
-                for (unsigned i=0; i<count; ++i) {
+                if (edge==kEventMouseUp) {
+                    const auto &ev=q.data[1];
+                    assert(ev.eventHandlerSourceType==kSpriteHandler && ev.channelId==1);
+                    assert(ev.behaviorIndex==kDeferredBehaviorRelease);
+                    assert(q.data[2].eventHandlerSourceType==kCastHandler);
+                } else for (unsigned i=0; i<count; ++i) {
                     const auto &ev=q.data[i+1];
                     assert(ev.eventHandlerSourceType==kSpriteHandler && ev.channelId==1);
                     assert(ev.behaviorIndex==int(i) && ev.pass==(i+1<count));
                 }
             }
         }
+        // A release over background still needs the marker: the actual
+        // pressed behavior may have hidden its source before release.
+        score.hit=0;
+        Common::Queue<LingoEvent> background;
+        m.queueEvent(background,kEventMouseUp,0,{1,1});
+        assert(background.size()==5 && background.data[1].channelId==0);
+        assert(background.data[1].behaviorIndex==kDeferredBehaviorRelease);
+        score.hit=1;
         // Unscripted immediate sprites still use the legacy pair.
         score.sprites[1]._behaviors.clear();
         score.channels[1]._scriptInstanceList.clear();

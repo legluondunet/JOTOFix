@@ -1,0 +1,311 @@
+diff --git a/engines/director/d4-drag-release.h b/engines/director/d4-drag-release.h
+--- a/engines/director/d4-drag-release.h
++++ b/engines/director/d4-drag-release.h
+@@ -36,10 +36,10 @@
+ 	return (unpaired || backgroundPress) && hasMouseDown && hasMouseUp;
+ }
+ 
+-// A D4 script may hide its pressed channel and create a visible copy for
++// A score script or behavior may hide its pressed channel and create a visible copy for
+ // dragging. Capture only an unambiguous transfer to a newly visible copy,
+ // then keep the selected channel stable throughout the release event chain.
+-class D4DragRelease {
++class SpriteDragRelease {
+ public:
+ 	void reset() {
+ 		_pressed = 0;
+diff --git a/engines/director/events.cpp b/engines/director/events.cpp
+--- a/engines/director/events.cpp
++++ b/engines/director/events.cpp
+@@ -412,8 +412,8 @@
+ 	case Common::EVENT_RBUTTONDOWN:
+ 		pos = event.mouse;
+ 		if (sc->_waitForClick) {
+-			_d4DragRelease.reset();
+-			_d4VisiblePressCopies.clear();
++			_spriteDragRelease.reset();
++			_dragVisiblePressCopies.clear();
+ 			sc->_waitForClick = false;
+ 			sc->renderCursor(pos, true);
+ 		} else {
+diff --git a/engines/director/lingo/lingo-events.cpp b/engines/director/lingo/lingo-events.cpp
+--- a/engines/director/lingo/lingo-events.cpp
++++ b/engines/director/lingo/lingo-events.cpp
+@@ -140,45 +140,69 @@
+ 	return true;
+ }
+ 
+-// A behavior can transfer its visual to a temporary drag sprite and hide
+-// its own channel. Track only a real named press/release behavior. A live
+-// object is authoritative, rather than a cast number or score script ID.
++// The visual transfer is identical for classic score scripts and behaviors.
++// Record copies already visible before the handler, then look for exactly
++// one newly visible, noninteractive channel carrying the same cast member.
++static void snapshotDragVisuals(Score &score, CastMemberID member, Common::Array<uint8> &visibleCopies) {
++	visibleCopies.clear();
++	visibleCopies.resize(score._channels.size());
++	for (uint i = 1; i < score._channels.size(); ++i) {
++		Channel *ch = score._channels[i];
++		visibleCopies[i] = ch && ch->_sprite && ch->_visible && ch->_sprite->_castId == member;
++	}
++}
++
++static bool isHiddenDragSource(const Channel *source, CastMemberID member) {
++	return source && source->_sprite && !source->_visible && source->_sprite->_castId == member;
++}
++
++static unsigned countNewDragVisuals(Score &score, const Channel *source, CastMemberID member,
++		const Common::Array<uint8> &visibleCopies, uint16 &copyId) {
++	unsigned copies = 0;
++	copyId = 0;
++	for (uint i = 1; i < score._channels.size(); ++i) {
++		Channel *copy = score._channels[i];
++		if (!copy || copy == source || !copy->_sprite || !copy->_visible ||
++				copy->_sprite->_castId != member || copy->_sprite->respondsToMouse())
++			continue;
++		if (i < visibleCopies.size() && visibleCopies[i])
++			continue;
++		++copies;
++		copyId = i;
++	}
++	return copies;
++}
++
++// The behavior adapter records ownership only when a live named handler
++// actually runs. Classic score scripts establish it in the primary event.
+ static void rememberBehaviorDrag(Movie &movie, const LingoEvent &event, Score &score) {
+ 	if (event.event != kEventMouseDown || event.scriptType != kScoreScript ||
+-			!event.channelId || !event.scriptInstance || movie._behaviorDragSource)
++			!event.channelId || !event.scriptInstance || movie._spriteDragRelease.pressed())
+ 		return;
+ 	Channel *source = score.getChannelById(event.channelId);
+ 	if (!source || !source->_sprite || !source->_visible || !source->_sprite->_castId.member ||
+ 			event.scriptInstance->getMethod("mouseDown").type == VOIDSYM ||
+ 			event.scriptInstance->getMethod("mouseUp").type == VOIDSYM)
+ 		return;
+-	movie._behaviorDragSource = event.channelId;
++	movie._spriteDragRelease.begin(event.channelId);
+ 	movie._behaviorDragMember = source->_sprite->_castId;
+ 	movie._behaviorDragOwner = event.scriptInstance;
+-	movie._behaviorDragVisibleCopies.resize(score._channels.size());
+-	for (uint i = 1; i < score._channels.size(); ++i) {
+-		Channel *ch = score._channels[i];
+-		movie._behaviorDragVisibleCopies[i] = ch && ch->_sprite && ch->_visible &&
+-				ch->_sprite->_castId == movie._behaviorDragMember;
+-	}
++	snapshotDragVisuals(score, movie._behaviorDragMember, movie._dragVisiblePressCopies);
+ }
+ 
+ static void clearBehaviorDrag(Movie &movie) {
+-	movie._behaviorDragSource = 0;
+ 	movie._behaviorDragOwner = nullptr;
+-	movie._behaviorDragVisibleCopies.clear();
+-}
+-
+-// Select a release owner only if the same live behavior is still attached
+-// to the hidden source and exactly one new noninteractive visual copy
+-// exists. Ordinary clicks, drop targets and mouseUp-only handlers retain
+-// their usual routing. Never dereference an expired behavior pointer.
+-static uint16 finishBehaviorDrag(Movie &movie, Score &score) {
+-	const uint16 id = movie._behaviorDragSource;
++	movie._dragVisiblePressCopies.clear();
++}
++
++// Validate the associated live behavior without dereferencing an expired
++// pointer. Both script models use the same visual and release criteria.
++static uint16 finishBehaviorDrag(Movie &movie, Score &score, int eventId) {
++	const uint16 id = movie._spriteDragRelease.pressed();
+ 	Channel *source = id && id < score._channels.size() ? score._channels[id] : nullptr;
++	const bool hiddenSource = isHiddenDragSource(source, movie._behaviorDragMember);
+ 	bool liveOwner = false;
+-	if (source && source->_sprite && !source->_visible &&
+-			source->_sprite->_castId == movie._behaviorDragMember) {
++	if (hiddenSource) {
+ 		for (const Datum &instance : source->_scriptInstanceList) {
+ 			if (instance.type == OBJECT && instance.u.obj && instance.u.obj == movie._behaviorDragOwner &&
+ 					instance.u.obj->getMethod("mouseUp").type != VOIDSYM) {
+@@ -187,21 +211,11 @@
+ 			}
+ 		}
+ 	}
+-	unsigned copies = 0;
+-	if (liveOwner) {
+-		for (uint i = 1; i < score._channels.size(); ++i) {
+-			Channel *copy = score._channels[i];
+-			if (!copy || copy == source || !copy->_sprite || !copy->_visible ||
+-					copy->_sprite->_castId != movie._behaviorDragMember ||
+-					copy->_sprite->respondsToMouse())
+-				continue;
+-			if (i < movie._behaviorDragVisibleCopies.size() && movie._behaviorDragVisibleCopies[i])
+-				continue;
+-			++copies;
+-		}
+-	}
++	uint16 copyId = 0;
++	const unsigned copies = liveOwner ? countNewDragVisuals(score, source, movie._behaviorDragMember,
++			movie._dragVisiblePressCopies, copyId) : 0;
+ 	clearBehaviorDrag(movie);
+-	return liveOwner && copies == 1 ? id : 0;
++	return movie._spriteDragRelease.finish(eventId, hiddenSource, liveOwner, copies);
+ }
+ 
+ // A D7 release's indexed behaviors must be selected after preceding
+@@ -237,9 +251,8 @@
+ 		if (mouseDown) {
+ 			if (_vm->getVersion() == 700 && event.event == kEventMouseDown &&
+ 					event.eventHandlerSourceType == kPrimaryHandler) {
++				_spriteDragRelease.reset();
+ 				clearBehaviorDrag(*this);
+-				_behaviorDragReleaseId = -1;
+-				_behaviorDragReleaseTarget = 0;
+ 			}
+ 			// A mouseDown handler can hide its own sprite. Do not lose the
+ 			// pressed channel when resolving later (possibly skipped)
+@@ -247,19 +260,13 @@
+ 			if (!director4 || event.eventHandlerSourceType == kPrimaryHandler)
+ 				_lastClickedSpriteId = spriteId;
+ 		} else if (mouseUp) {
+-			if (_vm->getVersion() == 700 && event.event == kEventMouseUp) {
+-				if (event.eventHandlerSourceType == kPrimaryHandler) {
+-					_behaviorDragReleaseId = event.eventId;
+-					_behaviorDragReleaseTarget = finishBehaviorDrag(*this, *_score);
+-					if (_behaviorDragReleaseTarget)
+-						debug("Director behavior drag: movie=%s frame=%d release=%d source=%u hit=%u",
+-								_macName.c_str(), _score->getCurrentFrameNum(), event.eventId,
+-								(uint)_behaviorDragReleaseTarget, (uint)spriteId);
+-				}
+-				if (_behaviorDragReleaseId == event.eventId && _behaviorDragReleaseTarget) {
+-					spriteId = _behaviorDragReleaseTarget;
+-					event.channelId = spriteId; // clickOn must name the original channel
+-				}
++			const bool behaviorRelease = _vm->getVersion() == 700 && event.event == kEventMouseUp;
++			if (behaviorRelease && event.eventHandlerSourceType == kPrimaryHandler) {
++				const uint16 owner = finishBehaviorDrag(*this, *_score, event.eventId);
++				if (owner)
++					debug("Director behavior drag: movie=%s frame=%d release=%d source=%u hit=%u",
++							_macName.c_str(), _score->getCurrentFrameNum(), event.eventId,
++							(uint)owner, (uint)spriteId);
+ 			}
+ 			// D4 drag scripts can hide the clicked sprite and display a
+ 			// non-interactive copy until their mouseUp handler restores it.
+@@ -270,42 +277,30 @@
+ 			// interactive sprite. No movie-specific dispatch override.
+ 			if (director4 && event.eventHandlerSourceType == kPrimaryHandler) {
+ 				if (event.unpairedD4Release)
+-					_d4DragRelease.reset();
+-				const uint16 pressedId = _d4DragRelease.pressed();
++					_spriteDragRelease.reset();
++				const uint16 pressedId = _spriteDragRelease.pressed();
+ 				Channel *pressed = pressedId && pressedId < _score->_channels.size() ?
+ 						_score->_channels[pressedId] : nullptr;
+ 				// Ownership is determined in Lingo queue order, not by the
+ 				// last release received by the OS (several may already be queued).
+-				const bool hiddenSource = pressed && pressed->_sprite && !pressed->_visible &&
+-						pressed->_sprite->_castId == _currentMouseDownCastID &&
++				const bool hiddenSource = isHiddenDragSource(pressed, _currentMouseDownCastID) &&
+ 						pressed->_sprite->_scriptId == _currentMouseDownSpriteScriptID;
+ 				ScriptContext *script = hiddenSource ?
+ 						getScriptContext(kScoreScript, _currentMouseDownSpriteScriptID) : nullptr;
+ 				const bool namedRelease = script && script->_eventHandlers.contains(event.event);
+-				unsigned copies = 0;
+ 				uint16 proxyId = 0;
+-				if (namedRelease) {
+-					for (uint i = 1; i < _score->_channels.size(); ++i) {
+-						Channel *proxy = _score->_channels[i];
+-						if (proxy == pressed || !proxy || !proxy->_sprite || !proxy->_visible ||
+-								proxy->_sprite->_castId != _currentMouseDownCastID ||
+-								proxy->_sprite->respondsToMouse())
+-							continue;
+-						if (i < _d4VisiblePressCopies.size() && _d4VisiblePressCopies[i])
+-							continue; // already visible at the beginning of mouseDown
+-						++copies;
+-						proxyId = i;
+-					}
+-				}
+-				if (_d4DragRelease.finish(event.eventId, hiddenSource, namedRelease, copies))
++				const unsigned copies = namedRelease ? countNewDragVisuals(*_score, pressed,
++						_currentMouseDownCastID, _dragVisiblePressCopies, proxyId) : 0;
++				if (_spriteDragRelease.finish(event.eventId, hiddenSource, namedRelease, copies))
+ 					debug("Director D4 drag: movie=%s release=%d source=%d proxy=%d hit=%d",
+ 							_macName.c_str(), event.eventId, pressedId, proxyId, spriteId);
+ 				else if (pressedId && (hiddenSource || pressedId != spriteId))
+ 					debug("Director D4 drag trial: movie=%s release=%d source=%d hidden=%d named_release=%d copies=%u hit=%d",
+ 							_macName.c_str(), event.eventId, pressedId, (int)hiddenSource, (int)namedRelease, copies, spriteId);
+-				_d4VisiblePressCopies.clear();
+-			}
+-			const uint16 capturedSource = director4 ? _d4DragRelease.target(event.eventId) : 0;
++				_dragVisiblePressCopies.clear();
++			}
++			// Captured releases keep their owner and clickOn throughout the event chain.
++			const uint16 capturedSource = (director4 || behaviorRelease) ? _spriteDragRelease.target(event.eventId) : 0;
+ 			if (capturedSource) {
+ 				spriteId = capturedSource;
+ 				event.channelId = capturedSource;
+@@ -397,20 +392,14 @@
+ 			if (_vm->getVersion() >= 400 && _vm->getVersion() < 500) {
+ 				// Take a snapshot before executing any mouseDown script.
+ 				// A copy already visible at press time is not evidence of a drag.
+-				_d4VisiblePressCopies.clear();
++				_dragVisiblePressCopies.clear();
+ 				ScriptContext *script = _currentMouseDownSpriteScriptID.member ?
+ 						getScriptContext(kScoreScript, _currentMouseDownSpriteScriptID) : nullptr;
+ 				const bool mayCaptureDrag = event.channelId && script && script->_eventHandlers.contains(event.event) &&
+ 						script->_eventHandlers.contains(kEventMouseUp);
+-				_d4DragRelease.begin(event.channelId, mayCaptureDrag);
+-				if (mayCaptureDrag) {
+-					_d4VisiblePressCopies.resize(_score->_channels.size());
+-					for (uint i = 1; i < _score->_channels.size(); ++i) {
+-						Channel *channel = _score->_channels[i];
+-						_d4VisiblePressCopies[i] = channel && channel->_sprite && channel->_visible &&
+-								channel->_sprite->_castId == _currentMouseDownCastID;
+-					}
+-				}
++				_spriteDragRelease.begin(event.channelId, mayCaptureDrag);
++				if (mayCaptureDrag)
++					snapshotDragVisuals(*_score, _currentMouseDownCastID, _dragVisiblePressCopies);
+ 			}
+ 
+ 		} else if ((event.event == kEventMouseUp) || (event.event == kEventRightMouseUp)) {
+@@ -520,7 +509,7 @@
+ 				// A background press, however, cannot establish a named
+ 				// sprite press/release pair. Keep standalone mouseUp and
+ 				// frame/movie handlers eligible. No title or channel IDs.
+-				const bool backgroundPress = _d4DragRelease.beganOnBackground(event.eventId);
++				const bool backgroundPress = _spriteDragRelease.beganOnBackground(event.eventId);
+ 				if (_vm->getVersion() >= 400 && _vm->getVersion() < 500 && event.event == kEventMouseUp &&
+ 						skipUnpairedD4SpriteRelease(event.unpairedD4Release,
+ 								script->_eventHandlers.contains(kEventMouseDown), script->_eventHandlers.contains(kEventMouseUp), backgroundPress)) {
+@@ -1064,8 +1053,8 @@
+ 
+ 		if (el.event == kEventMouseUp && el.eventHandlerSourceType == kSpriteHandler &&
+ 				el.behaviorIndex == kDeferredBehaviorRelease) {
+-			if (movie->_behaviorDragReleaseId == el.eventId && movie->_behaviorDragReleaseTarget)
+-				el.channelId = movie->_behaviorDragReleaseTarget;
++			if (const uint16 owner = movie->_spriteDragRelease.target(el.eventId))
++				el.channelId = owner;
+ 			Channel *channel = el.channelId && el.channelId < sc->_channels.size() ?
+ 					sc->_channels[el.channelId] : nullptr;
+ 			if (channel) {
+diff --git a/engines/director/movie.h b/engines/director/movie.h
+--- a/engines/director/movie.h
++++ b/engines/director/movie.h
+@@ -168,15 +168,12 @@
+ 	uint8 _nativeInputTraceCount = 0;
+ 	PointerReleaseOwner _pointerReleaseOwner;
+ 	PointerReleaseOwner _d4ScriptPressOwner; // physical presses submitted to the Lingo queue
+-	D4DragRelease _d4DragRelease;
+-	Common::Array<uint8> _d4VisiblePressCopies;
+-	// D7 behavior drag ownership, resolved in Lingo queue order.
+-	uint16 _behaviorDragSource = 0;
++	// One visual transfer and release owner for classic scripts and behaviors.
++	SpriteDragRelease _spriteDragRelease;
++	Common::Array<uint8> _dragVisiblePressCopies;
++	// Behavior-specific identity: the same live object must own the release.
+ 	CastMemberID _behaviorDragMember;
+ 	AbstractObject *_behaviorDragOwner = nullptr; // compare only with a live instance
+-	Common::Array<uint8> _behaviorDragVisibleCopies;
+-	int _behaviorDragReleaseId = -1;
+-	uint16 _behaviorDragReleaseTarget = 0;
+ 	uint16 _currentHoveredSpriteId;
+ 	uint _currentSpriteNum;
+ 	CastMemberID _currentMouseDownCastID;
