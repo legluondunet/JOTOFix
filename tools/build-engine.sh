@@ -1079,7 +1079,9 @@ for patch_name in \
     0151-director7-read-all-xmed-text-records.patch \
     0152-director7-mask-transparent-text-xtras.patch \
     0153-director7-decode-embedded-pfr1-and-xmed-styles.patch \
-    0154-director7-correct-pfr1-tangent-control-coordinates.patch; do
+    0154-director7-correct-pfr1-tangent-control-coordinates.patch \
+    0155-jewels-v300-correct-navigation-d6-destination.patch \
+    0156-director-handle-unresolved-empty-linked-bitmaps.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply
@@ -1114,6 +1116,8 @@ python3 "$root/tools/test-director7-xmed.py" "$source_dir"
 python3 "$root/tools/test-director7-text-ink.py" "$source_dir"
 python3 "$root/tools/test-director7-xmed-style.py" "$source_dir"
 python3 "$root/tools/test-director7-pfr1.py" "$source_dir"
+python3 "$root/tools/test-director7-navigation.py" "$source_dir"
+python3 "$root/tools/test-empty-linked-bitmaps.py" "$source_dir"
 # Keep debug info in the executable itself (no unpackaged .dwo files).
 # The configure probe will reject the deliberately disabled DWARF packer.
 sdl_major="${JOTOFIX_SDL_MAJOR:-3}"
