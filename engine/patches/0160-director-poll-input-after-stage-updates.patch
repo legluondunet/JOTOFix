@@ -1,0 +1,88 @@
+diff --git a/engines/director/lingo/lingo.h b/engines/director/lingo/lingo.h
+--- a/engines/director/lingo/lingo.h
++++ b/engines/director/lingo/lingo.h
+@@ -529,6 +529,8 @@
+ 	LingoState *_state;
+ 	// Input dispatch must also account for execution in other windows.
+ 	uint _executionDepth = 0;
++	// Explicit updateStage may cost many milliseconds even in a short script.
++	bool _stageUpdatedForInput = false;
+ 
+ 	bool _freezeState;
+ 	bool _freezePlay;
+diff --git a/engines/director/lingo/lingo.cpp b/engines/director/lingo/lingo.cpp
+--- a/engines/director/lingo/lingo.cpp
++++ b/engines/director/lingo/lingo.cpp
+@@ -635,6 +635,10 @@
+ 	} executionScope(_executionDepth);
+ 	uint localCounter = 0;
+ 	uint lastUpdate = 0;
++	uint32 lastEventPoll = g_system->getMillis();
++	uint32 dragTraceStart = 0;
++	uint dragUpdates = 0, dragExtraPolls = 0;
++	uint32 dragMaxPollGap = 0;
+ 	uint32 lastRestoreTrace = 0;
+ 	uint32 lastLongExecutionTrace = g_system->getMillis();
+ 	Common::EventManager *events = g_system->getEventManager();
+@@ -668,11 +672,48 @@
+ 			break;
+ 		}
+ 
+-		// process events every so often
+-		if (localCounter > 0 && localCounter % 100 == 0) {
++		// A scripted drag can redraw the stage several times in 100 opcodes.
++		// Refresh input after an explicit stage update when enough real time
++		// has elapsed, so Lingo's next mouseH/mouseV/mouseDown sees newer input.
++		// Keep the normal opcode-based housekeeping and its presentation
++		// cadence separate; an extra input poll must not redraw the stage.
++		const bool instructionPoll = localCounter > 0 && localCounter % 100 == 0;
++		const bool stageUpdated = _stageUpdatedForInput;
++		_stageUpdatedForInput = false;
++		const uint32 now = (stageUpdated || instructionPoll) ? g_system->getMillis() : lastEventPoll;
++		const bool stagePoll = stageUpdated && now - lastEventPoll >= 8;
++
++		// Read-only, bounded sampling of explicit stage updates during held
++		// pointer input. Report at most once per second, never per opcode.
++		if (stageUpdated) {
++			if (events->getButtonState() & Common::EventManager::LBUTTON) {
++				if (!dragUpdates)
++					dragTraceStart = now;
++				++dragUpdates;
++				if (stagePoll && !instructionPoll)
++					++dragExtraPolls;
++				dragMaxPollGap = MAX(dragMaxPollGap, now - lastEventPoll);
++				if (now - dragTraceStart >= 1000) {
++					Movie *activeMovie = _vm->getCurrentMovie();
++					debug("Director stage input cadence: movie=%s elapsed_ms=%u updates=%u extra_polls=%u max_poll_gap_ms=%u",
++						activeMovie ? activeMovie->getMacName().c_str() : "<none>",
++						(unsigned)(now - dragTraceStart), dragUpdates, dragExtraPolls, (unsigned)dragMaxPollGap);
++					dragUpdates = dragExtraPolls = 0;
++					dragMaxPollGap = 0;
++				}
++			} else {
++				dragUpdates = dragExtraPolls = 0;
++				dragMaxPollGap = 0;
++			}
++		}
++
++		if (instructionPoll || stagePoll) {
+ 			_vm->processSysEvents();
++			lastEventPoll = g_system->getMillis();
+ 			if (exitRequested())
+ 				break;
++		}
++		if (instructionPoll) {
+ 			// A long-running restore must be distinguishable from a file picker
+ 			// failure. Report the active handler at most once every 3 seconds.
+ 			if (localCounter % 20000 == 0) {
+diff --git a/engines/director/lingo/lingo-builtins.cpp b/engines/director/lingo/lingo-builtins.cpp
+--- a/engines/director/lingo/lingo-builtins.cpp
++++ b/engines/director/lingo/lingo-builtins.cpp
+@@ -3935,6 +3935,7 @@
+ 	}
+ 
+ 	g_director->drawStageUpdate(window);
++	g_lingo->_stageUpdatedForInput = true;
+ 
+ 	if (debugChannelSet(-1, kDebugFewFramesOnly)) {
+ 		g_director->_framesRan++;
