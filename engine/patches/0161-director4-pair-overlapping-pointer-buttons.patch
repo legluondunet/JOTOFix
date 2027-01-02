@@ -1,0 +1,79 @@
+diff --git a/engines/director/d4-drag-release.h b/engines/director/d4-drag-release.h
+--- a/engines/director/d4-drag-release.h
++++ b/engines/director/d4-drag-release.h
+@@ -9,7 +9,7 @@
+ namespace Director {
+ 
+ // A window that received a physical press owns routing of the release.
+-// This is not an input admission filter: every press/release is forwarded.
++// Track physical buttons separately even when they share one Lingo gesture.
+ class PointerReleaseOwner {
+ public:
+ 	enum Button { kLeft = 1, kRight = 2 };
+@@ -20,6 +20,7 @@
+ 		return owned;
+ 	}
+ 	bool owns(Button button) const { return (_buttons & button) != 0; }
++	bool anyPressed() const { return _buttons != 0; }
+ 	void reconcile(bool left, bool right) {
+ 		_buttons &= (left ? kLeft : 0) | (right ? kRight : 0);
+ 	}
+diff --git a/engines/director/events.cpp b/engines/director/events.cpp
+--- a/engines/director/events.cpp
++++ b/engines/director/events.cpp
+@@ -64,8 +64,7 @@
+ 	Common::Event event;
+ 	while (true) {
+ 		if (!pollEvent(event)) {
+-			// A modal UI can consume releases. Clear stale routing ownership;
+-			// this never changes which gameplay actions enter the Lingo queue.
++			// A modal UI can consume releases. Clear stale physical and script ownership.
+ 			if (getVersion() >= 400 && getVersion() < 500) {
+ 				const int buttons = g_system->getEventManager()->getButtonState();
+ 				for (Window *window : _windowList) {
+@@ -297,7 +296,7 @@
+ 		return false;
+ 	}
+ 	// Preserve physical window ownership and separately remember whether
+-	// each button press actually entered this movie's Lingo input queue.
++	// each button participates in this movie's logical Lingo press.
+ 	// A click that only ends a Score wait does not start a script gesture.
+ 	const bool director4 = _vm->getVersion() >= 400 && _vm->getVersion() < 500;
+ 	const PointerReleaseOwner::Button button =
+@@ -412,10 +411,20 @@
+ 	case Common::EVENT_RBUTTONDOWN:
+ 		pos = event.mouse;
+ 		if (sc->_waitForClick) {
+-			_spriteDragRelease.reset();
+-			_dragVisiblePressCopies.clear();
++			// Ending a score wait with the other button must not forget a live drag.
++			if (!director4 || !_d4ScriptPressOwner.anyPressed()) {
++				_spriteDragRelease.reset();
++				_dragVisiblePressCopies.clear();
++			}
+ 			sc->_waitForClick = false;
+ 			sc->renderCursor(pos, true);
++		} else if (director4 && _d4ScriptPressOwner.anyPressed()) {
++			// D4 maps both buttons to mouseDown, and the mouseDown property
++			// stays true while either is held. A second queued press can hit
++			// the background after the first handler has hidden its sprite.
++			// Keep physical capture for both but deliver one logical gesture.
++			_d4ScriptPressOwner.press(button);
++			debug("Director D4 button overlap: movie=%s phase=join button=%d", _macName.c_str(), (int)button);
+ 		} else {
+ 			pos = event.mouse;
+ 
+@@ -486,6 +495,13 @@
+ 				}
+ 			}
+ 
++			// Only the last participating release ends the gesture. An orphan
++			// release on the other button must not reset its drag owner either.
++			if (director4 && _d4ScriptPressOwner.anyPressed()) {
++				debug("Director D4 button overlap: movie=%s phase=held button=%d", _macName.c_str(), (int)button);
++				sc->renderCursor(pos);
++				return result;
++			}
+ 			if (unpairedD4Release)
+ 				debug("Director D4 unpaired release: movie=%s button=%d pos=%d,%d", _macName.c_str(), (int)button, pos.x, pos.y);
+ 			result = processInputEvent(ev, 0, pos, unpairedD4Release);

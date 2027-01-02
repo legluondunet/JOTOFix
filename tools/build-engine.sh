@@ -1085,7 +1085,8 @@ for patch_name in \
     0157-director-skip-expired-sprite-behavior-events.patch \
     0158-director7-retain-transferred-behavior-drag-source.patch \
     0159-director-share-visual-drag-release-ownership.patch \
-    0160-director-poll-input-after-stage-updates.patch; do
+    0160-director-poll-input-after-stage-updates.patch \
+    0161-director4-pair-overlapping-pointer-buttons.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply
@@ -1101,6 +1102,7 @@ python3 "$root/tools/test-cast-name-cache.py" "$source_dir"
 # Verify the score behavior handoff and dispatch of physical pointer events together.
 python3 "$root/tools/test-director7-behaviors.py" "$source_dir"
 python3 "$root/tools/test-director7-behavior-drag-release.py" "$source_dir"
+python3 "$root/tools/test-director4-button-overlap.py" "$source_dir"
 python3 "$root/tools/test-director-stage-input-cadence.py" "$source_dir"
 python3 "$root/tools/test-key-event-focus.py" "$source_dir"
 python3 "$root/tools/test-sdl3-last-used-controller.py" "$source_dir"
