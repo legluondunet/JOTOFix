@@ -1082,7 +1082,8 @@ for patch_name in \
     0154-director7-correct-pfr1-tangent-control-coordinates.patch \
     0155-jewels-v300-correct-navigation-d6-destination.patch \
     0156-director-handle-unresolved-empty-linked-bitmaps.patch \
-    0157-director-skip-expired-sprite-behavior-events.patch; do
+    0157-director-skip-expired-sprite-behavior-events.patch \
+    0158-director7-retain-transferred-behavior-drag-source.patch; do
     patch_path="$root/engine/patches/$patch_name"
     if sed 's/\r$//' "$patch_path" | git apply --check; then
         sed 's/\r$//' "$patch_path" | git apply
@@ -1097,6 +1098,7 @@ python3 "$root/tools/test-lingo-thaw.py" "$source_dir"
 python3 "$root/tools/test-cast-name-cache.py" "$source_dir"
 # Verify the score behavior handoff and dispatch of physical pointer events together.
 python3 "$root/tools/test-director7-behaviors.py" "$source_dir"
+python3 "$root/tools/test-director7-behavior-drag-release.py" "$source_dir"
 python3 "$root/tools/test-key-event-focus.py" "$source_dir"
 python3 "$root/tools/test-sdl3-last-used-controller.py" "$source_dir"
 python3 "$root/tools/test-overlay-text.py" "$source_dir"

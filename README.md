@@ -4,6 +4,8 @@ A dedicated native Jewels of the Oracle runtime derived from the GPL-3.0-or-late
 
 ## Current development baseline
 
+- Director 7 v3.0 Multi-Matching (build 201 tester regression): all 31 press/release pairs reached the movie after its opening release, but several source tiles remained hidden after dragging. The locally supplied PUZ20 confirms that its behavior hides the pressed channel, transfers its cast visual to a separate drag channel, and relies on its own mouseUp handler and clickOn to restore or swap the tile. Patch 0158 tracks a live named press/release behavior, detects a unique newly visible noninteractive copy, and defers D7 release behavior indices until earlier Lingo input has run. It preserves the captured source and clickOn for that release only, with ordinary release routing unchanged in the absence of a demonstrated transfer. No modification of the game data, puzzle-specific override or change to Director 4. Synthetic regression checks include a release over another interactive sprite, multi-behavior order, pending input, ambiguous/pre-existing copies and expired instances. Native Windows/Linux gameplay validation pending.
+
 - Linux x86_64 and Windows x64: one integrated executable containing the Rust ISO and CUE/BIN installer, C++ Director/Lingo runtime, MOV/CMV decoders and statically linked SDL 3.4.18.
 - No installed ScummVM, Wine, OTVDM or Apple QuickTime required.
 - Original JEWELS.EXE and original DLLs are read as game data, not executed.
