@@ -1,0 +1,89 @@
+diff --git a/engines/director/lingo/lingo-events.cpp b/engines/director/lingo/lingo-events.cpp
+--- a/engines/director/lingo/lingo-events.cpp
++++ b/engines/director/lingo/lingo-events.cpp
+@@ -119,6 +119,27 @@
+ 	mainArchive->replaceCode(code, kEventScript, event);
+ }
+ 
++// A queued D6+ sprite event may outlive its behavior instance when the
++// score advances. Do not select a score script without a live object.
++static bool resolveLiveSpriteBehavior(LingoEvent &event, const Channel &channel) {
++	if (event.behaviorIndex < 0 ||
++			(uint)event.behaviorIndex >= channel._scriptInstanceList.size())
++		return false;
++
++	const Datum &instance = channel._scriptInstanceList[event.behaviorIndex];
++	if (instance.type != OBJECT || !instance.u.obj)
++		return false;
++
++	event.scriptType = kScoreScript;
++	event.scriptInstance = instance.u.obj;
++	// The live object is authoritative for dispatch. Score metadata is
++	// optional here; do not reject a valid instance merely because a
++	// puppet sprite's behavior list has already changed.
++	if (channel._sprite && (uint)event.behaviorIndex < channel._sprite->_behaviors.size())
++		event.scriptId = channel._sprite->_behaviors[event.behaviorIndex].memberID;
++	return true;
++}
++
+ void Movie::resolveScriptEvent(LingoEvent &event) {
+ 	// Resolve the script details of an event.
+ 	// This must be done at execution time, as it relies on
+@@ -361,7 +382,6 @@
+ 
+ 			CastMemberID scriptId;
+ 			bool immediate = false;
+-			Common::String initializerParams;
+ 			// Before D4, mouseUp goes to the mouseDown sprite; from D4 on it goes
+ 			// to the sprite under the mouse at release (see T_EVNT21 in D4-unit).
+ 			if (((event.event == kEventMouseUp) || (event.event == kEventRightMouseUp)) && _vm->getVersion() < 400) {
+@@ -383,35 +403,25 @@
+ 					return;
+ 
+ 				if (_vm->getVersion() >= 600) {
+-					if (event.behaviorIndex >= 0) {
+-						if (event.behaviorIndex >= (int)sprite->_behaviors.size()) {
+-							warning("Movie::resolveScriptEvent: invalid behavior index %d, ignoring", event.behaviorIndex);
+-						} else {
+-							scriptId = sprite->_behaviors[event.behaviorIndex].memberID;
+-							initializerParams = sprite->_behaviors[event.behaviorIndex].initializerParams;
+-						}
+-					} else {
++					if (event.behaviorIndex < 0)
+ 						return;
++					const Channel *channel = _score->getChannelById(event.channelId);
++					if (channel && !resolveLiveSpriteBehavior(event, *channel)) {
++						// Leave kNoneScript so processEvents can continue on
++						// to other handlers instead of consuming this event.
++						debug("Director behavior: skipped unavailable instance movie=%s frame=%d event=%s channel=%u index=%d behaviors=%u instances=%u",
++								_macName.c_str(), _score->getCurrentFrameNum(), leventType2str(event.event),
++								(uint)event.channelId, event.behaviorIndex, (uint)sprite->_behaviors.size(),
++								(uint)channel->_scriptInstanceList.size());
+ 					}
+-				} else {
+-					if (!sprite->_scriptId.member) {
+-						return;
+-					}
+-
+-					scriptId = sprite->_scriptId;
++					return;
+ 				}
+ 
+-				immediate = sprite->_immediate;
+-			}
++				if (!sprite->_scriptId.member)
++					return;
+ 
+-			if (_vm->getVersion() >= 600) {
+-				event.scriptType = kScoreScript;
+-				event.scriptId = scriptId;
+-				if (event.behaviorIndex >= 0 && event.behaviorIndex < (int)_score->_channels[event.channelId]->_scriptInstanceList.size())
+-					event.scriptInstance = _score->_channels[event.channelId]->_scriptInstanceList[event.behaviorIndex].u.obj;
+-				else
+-					warning("resolveScriptEvent: behaviorIndex %d out of range", event.behaviorIndex);
+-				return;
++				scriptId = sprite->_scriptId;
++				immediate = sprite->_immediate;
+ 			}
+ 
+ 			// Sprite (score) script
