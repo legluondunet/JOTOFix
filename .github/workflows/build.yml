@@ -1,19 +1,6 @@
 name: Build JOTOFix
 
 on:
-  push:
-    branches:
-      - validation/jotofix-director7-windows
-    paths:
-      - .github/workflows/build.yml
-      - 'src/**'
-      - 'data/*-inventory.tsv'
-      - tools/test-cue-bin.py
-      - tools/test-logging.py
-      - tools/test-overlay-text.py
-      - 'engine/patches/**'
-      - tools/build-engine.sh
-      - tools/test-video-handoff.py
   workflow_dispatch:
     inputs:
       platform:
@@ -43,7 +30,7 @@ concurrency:
 jobs:
   logging-tests:
     name: Linux launcher logging tests (no package)
-    if: github.event_name == 'push' || inputs.platform == 'linux' || inputs.platform == 'both'
+    if: inputs.platform == 'linux' || inputs.platform == 'windows' || inputs.platform == 'both'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -218,7 +205,7 @@ jobs:
           retention-days: 1
           compression-level: 9
   windows:
-    if: github.event_name == 'push' || inputs.platform == 'windows' || inputs.platform == 'both'
+    if: inputs.platform == 'windows' || inputs.platform == 'both'
     name: Windows x64 (SDL3 static dependencies)
     runs-on: windows-latest
     timeout-minutes: 60
